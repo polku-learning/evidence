@@ -6,7 +6,7 @@ import type { Locator, Page, TestInfo } from "@playwright/test";
 import { assertEvidenceEqual } from "./compare.ts";
 import type { SpecId } from "./index.ts";
 import { validateHeader } from "./types.ts";
-import type { Evidence, Immutable, NonEmptySpec, SyncOnly } from "./types.ts";
+import type { Evidence, Immutable, SyncOnly } from "./types.ts";
 
 const localRequire = createRequire(import.meta.url);
 
@@ -33,19 +33,19 @@ export interface WalkContext {
   readonly testInfo: TestInfo;
 }
 
-export type WalkOptions<R, E extends Immutable<R>, X = void, Spec extends string = SpecId> = (
+export type WalkOptions<R, E extends Immutable<R>, X = void> = (
   | { readonly cases: readonly [X, ...X[]] }
   | { readonly cases?: never }
 ) & {
   readonly name: string;
   readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
-  readonly spec: NonEmptySpec<Spec>;
+  readonly spec: readonly [SpecId, ...SpecId[]];
   readonly timeout?: number;
   readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 };
 
-export function walk<const R, const E extends Immutable<R>, X = void, Spec extends string = SpecId>(
-  options: WalkOptions<R, E, X, Spec>
+export function walk<const R, const E extends Immutable<R>, X = void>(
+  options: WalkOptions<R, E, X>
 ): void {
   const title = validateHeader(options.spec, options.name, "walk");
   const pw = loadPlaywright();
