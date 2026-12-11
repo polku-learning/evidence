@@ -9,14 +9,25 @@
     "url": "https://github.com/polku-learning/evidence.git"
   },
   "files": [
+    "dist",
     "src"
   ],
   "exports": {
-    ".": "./src/index.ts",
-    "./harness": "./src/harness.ts",
-    "./playwright": "./src/playwright.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./harness": {
+      "types": "./dist/harness.d.ts",
+      "default": "./dist/harness.js"
+    },
+    "./playwright": {
+      "types": "./dist/playwright.d.ts",
+      "default": "./dist/playwright.js"
+    }
   },
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit --pretty false",
     "test": "vitest run"
   },

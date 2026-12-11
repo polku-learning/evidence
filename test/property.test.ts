@@ -94,3 +94,15 @@ custom.property({
     upper: word === "alpha" ? "ALPHA" : word === "beta" ? "BETA" : "GAMMA",
   }),
 });
+
+declare const BRAND: unique symbol;
+type BrandedCents = number & { readonly [BRAND]: "cents" };
+const cents = (n: number): BrandedCents => n as BrandedCents;
+
+property({
+  cases: [100, 250],
+  name: "preserves branded primitives without mapping their prototype methods",
+  run: (n) => ({ amount: cents(n) }),
+  spec: ["evidence.prop.branded"],
+  want: (n) => ({ amount: cents(n) }),
+});

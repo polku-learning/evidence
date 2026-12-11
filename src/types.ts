@@ -15,7 +15,9 @@ export type Evidence<T> = [Extract<T, Bad>] extends [never]
   ? true extends IsEmpty<T> ? never : unknown
   : never;
 
-export type Immutable<T> = T extends Date | RegExp | Uint8Array | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>
+export type Immutable<T> = T extends
+  | string | number | boolean | bigint | symbol | null | undefined
+  | Date | RegExp | Uint8Array | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>
   ? T
   : T extends object ? { readonly [K in keyof T]: Immutable<T[K]> } : T;
 
