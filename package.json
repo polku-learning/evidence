@@ -1,0 +1,44 @@
+{
+  "name": "@polku/evidence",
+  "version": "0.1.0",
+  "description": "Zero-assertion run/want test dialect: property, scenario, walk, and capability-sealed runtime boundaries.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/polku-learning/evidence.git"
+  },
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./harness": "./src/harness.ts",
+    "./playwright": "./src/playwright.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit --pretty false",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "fast-check": "^4.10.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "^22.0.0",
+    "typescript": "7.0.2",
+    "vitest": "4.1.12"
+  },
+  "peerDependencies": {
+    "@playwright/test": ">=1.50.0 <2",
+    "vitest": ">=4.0.0 <6"
+  },
+  "peerDependenciesMeta": {
+    "@playwright/test": {
+      "optional": true
+    },
+    "vitest": {
+      "optional": true
+    }
+  }
+}

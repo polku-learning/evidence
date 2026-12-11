@@ -1,0 +1,146 @@
+import { enterBoundary, getController, leaveBoundary } from "../src/boundary-store.ts";
+import { assertEvidenceEqual, assertValidEvidence } from "../src/compare.ts";
+import { mintRuntimeBoundary } from "../src/harness.ts";
+import { arb, property, scenario } from "../src/index.ts";
+import type { RuntimeBoundary } from "../src/index.ts";
+
+const captureMessage = (fn: () => void): string => {
+  try {
+    fn();
+    return "";
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+};
+
+property({
+  cases: [undefined, null, true, false, Symbol("s"), () => 1, {}, []],
+  name: "rejects bad or empty runtime evidence with clear one-sentence guidance",
+  run: (bad) => ({
+    message: captureMessage(() => {
+      assertValidEvidence(bad, "run");
+    }),
+  }),
+  spec: ["evidence.runtime.guard"],
+  want: () => ({
+    message:
+      "run did not return evidence. Return a concrete value on every path; on early failure, return the failure object itself.",
+  }),
+});
+
+property({
+  cases: ["diff-check", "diff-check-2"],
+  name: "reports all mismatched fields in structural diff",
+  run: () => {
+    const msg = captureMessage(() => {
+      assertEvidenceEqual(
+        {
+          extra: "oops",
+          facts: [["notification", "delivered", "usr_wrong"]],
+          status: 503,
+        },
+        {
+          facts: [["notification", "delivered", ":supporter"]],
+          required: "yes",
+          status: 200,
+        },
+        { id: 7 }
+      );
+    });
+    return {
+      hasExtra: msg.includes(".extra: extra 'oops'"),
+      hasFact: msg.includes('.facts[0][2]: expected \':supporter\', received \'usr_wrong\''),
+      hasInput: msg.includes("Input: { id: 7 }"),
+      hasMissing: msg.includes(".required: missing (expected 'yes')"),
+      hasStatus: msg.includes(".status: expected 200, received 503"),
+    };
+  },
+  spec: ["evidence.runtime.diff"],
+  want: () => ({
+    hasExtra: true,
+    hasFact: true,
+    hasInput: true,
+    hasMissing: true,
+    hasStatus: true,
+  }),
+});
+
+property({
+  cases: ["forged-1", "forged-2"],
+  name: "rejects forged RuntimeBoundary tokens",
+  run: (name) => {
+    const forged = { kind: "pg" } as unknown as RuntimeBoundary<"pg", number>;
+    return {
+      message: captureMessage(() => {
+        scenario({
+          boundary: forged,
+          name,
+          run: () => ({ ok: 1 }),
+          spec: ["evidence.runtime.forged"],
+          want: () => ({ ok: 1 }),
+        });
+      }),
+    };
+  },
+  spec: ["evidence.runtime.forged"],
+  want: (name) => ({
+    message: `scenario "${name}" requires a RuntimeBoundary from mintRuntimeBoundary()`,
+  }),
+});
+
+property({
+  cases: [1, 2],
+  name: "rejects single-value arb.constantFrom at runtime",
+  run: () => {
+    const call = arb.constantFrom as unknown as (v: number) => unknown;
+    return {
+      message: captureMessage(() => {
+        call(1);
+      }),
+    };
+  },
+  spec: ["evidence.runtime.arb"],
+  want: () => ({
+    message: "arb.constantFrom() requires at least 2 values",
+  }),
+});
+
+const lifecycleCheckBoundary = mintRuntimeBoundary({
+  kind: "meta",
+  open: () => ({ ready: true }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "invokes open once per active span and close once when last user leaves",
+  run: async () => {
+    const events: string[] = [];
+    const target = mintRuntimeBoundary({
+      close: async (world) => {
+        events.push(`close:${world.id}`);
+      },
+      kind: "ephemeral",
+      open: async () => {
+        events.push("open");
+        return { id: 1 };
+      },
+    });
+    const ctrl = getController(target, "lifecycle");
+    const w1 = await enterBoundary(ctrl);
+    const w2 = await enterBoundary(ctrl);
+    await leaveBoundary(ctrl);
+    const afterFirstLeave = [...events];
+    await leaveBoundary(ctrl);
+    return {
+      afterFirstLeave,
+      finalEvents: events,
+      sameInstance: w1 === w2,
+    };
+  },
+  spec: ["evidence.runtime.lifecycle"],
+  want: () => ({
+    afterFirstLeave: ["open"],
+    finalEvents: ["open", "close:1"],
+    sameInstance: true,
+  }),
+});
