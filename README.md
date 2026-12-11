@@ -51,7 +51,6 @@ scenario({
   name: "projects dynamic IDs to role tokens for readable diffs",
   boundary: dbBoundary,
   arb: gateSpecArb,
-  numRuns: 20,
   run: async (db, c) => {
     const lesson = await db.seed(c);
     const tag = (id: string) => (id === lesson.supporterId ? ":supporter" : id);

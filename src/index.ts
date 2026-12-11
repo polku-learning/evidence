@@ -2,7 +2,7 @@ import * as fc from "fast-check";
 import { afterAll, beforeAll, test } from "vitest";
 import { arb } from "./arb.ts";
 import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.ts";
-import { assertEvidenceEqual } from "./compare.ts";
+import { assertEvidenceEqual, stableKey } from "./compare.ts";
 import { validateHeader } from "./types.ts";
 import type {
   Evidence, Immutable, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions,
@@ -14,6 +14,10 @@ export type SpecId = keyof SpecRegistry extends never
   ? string
   : Extract<keyof SpecRegistry, string>;
 
+const MIN_DISTINCT = 20;
+const SCENARIO_RUNS = 20;
+const TOP_UP_BUDGET = 200;
+
 const isPromiseLike = (v: unknown): v is PromiseLike<unknown> =>
   (typeof v === "object" || typeof v === "function") && v !== null && "then" in v && typeof (v as { then?: unknown }).then === "function";
 
@@ -22,6 +26,14 @@ const fcParams = (numRuns: number | undefined, seed: number | undefined): fc.Par
   if (numRuns !== undefined) params.numRuns = numRuns;
   if (seed !== undefined) params.seed = seed;
   return params;
+};
+
+const assertMinDistinct = (distinctCount: number, kind: string, name: string): void => {
+  if (distinctCount < MIN_DISTINCT) {
+    throw new RangeError(
+      `${kind} "${name}" observed only ${distinctCount} distinct arb inputs (minimum ${MIN_DISTINCT}); widen the arbitrary or use cases for small finite sets.`
+    );
+  }
 };
 
 const addTest = (title: string, fn: () => void | Promise<void>, timeout: number | undefined): void => {
@@ -46,7 +58,31 @@ const runProperty = <Spec extends string, X, const R, const E extends Immutable<
   }
   const arbitrary = options.arb;
   if (!arbitrary) throw new TypeError("property() requires arb or cases");
-  addTest(title, () => { fc.assert(fc.property(arbitrary, check), fcParams(options.numRuns, options.seed)); }, options.timeout);
+  addTest(
+    title,
+    () => {
+      const seen = new Set<string>();
+      fc.assert(
+        fc.property(arbitrary, (input) => {
+          seen.add(stableKey(input));
+          check(input);
+        }),
+        fcParams(undefined, options.seed)
+      );
+      if (seen.size < MIN_DISTINCT) {
+        const extra = fc.sample(arbitrary, { numRuns: TOP_UP_BUDGET, ...(options.seed !== undefined ? { seed: options.seed + 1 } : {}) });
+        for (const input of extra) {
+          const key = stableKey(input);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          check(input);
+          if (seen.size >= MIN_DISTINCT) break;
+        }
+      }
+      assertMinDistinct(seen.size, "property", options.name);
+    },
+    options.timeout
+  );
 };
 
 const runScenario = <Spec extends string, W, const R, const E extends Immutable<R>, X = void>(
@@ -81,12 +117,28 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
     async () => {
       const world = await acquireBoundary(ctrl);
       if ("arb" in options && options.arb !== undefined) {
+        const seen = new Set<string>();
+        const check = async (input: X): Promise<void> => {
+          assertEvidenceEqual(await options.run(world, input), options.want(input), input);
+        };
         await fc.assert(
           fc.asyncProperty(options.arb, async (input) => {
-            assertEvidenceEqual(await options.run(world, input), options.want(input), input);
+            seen.add(stableKey(input));
+            await check(input);
           }),
-          fcParams(options.numRuns, options.seed)
+          fcParams(SCENARIO_RUNS, options.seed)
         );
+        if (seen.size < MIN_DISTINCT) {
+          const extra = fc.sample(options.arb, { numRuns: TOP_UP_BUDGET, ...(options.seed !== undefined ? { seed: options.seed + 1 } : {}) });
+          for (const input of extra) {
+            const key = stableKey(input);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            await check(input);
+            if (seen.size >= MIN_DISTINCT) break;
+          }
+        }
+        assertMinDistinct(seen.size, "scenario", options.name);
         return;
       }
       if ("cases" in options && options.cases !== undefined) {

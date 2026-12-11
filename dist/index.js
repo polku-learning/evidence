@@ -2,8 +2,11 @@ import * as fc from "fast-check";
 import { afterAll, beforeAll, test } from "vitest";
 import { arb } from "./arb.js";
 import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
-import { assertEvidenceEqual } from "./compare.js";
+import { assertEvidenceEqual, stableKey } from "./compare.js";
 import { validateHeader } from "./types.js";
+const MIN_DISTINCT = 20;
+const SCENARIO_RUNS = 20;
+const TOP_UP_BUDGET = 200;
 const isPromiseLike = (v) => (typeof v === "object" || typeof v === "function") && v !== null && "then" in v && typeof v.then === "function";
 const fcParams = (numRuns, seed) => {
     const params = {};
@@ -12,6 +15,11 @@ const fcParams = (numRuns, seed) => {
     if (seed !== undefined)
         params.seed = seed;
     return params;
+};
+const assertMinDistinct = (distinctCount, kind, name) => {
+    if (distinctCount < MIN_DISTINCT) {
+        throw new RangeError(`${kind} "${name}" observed only ${distinctCount} distinct arb inputs (minimum ${MIN_DISTINCT}); widen the arbitrary or use cases for small finite sets.`);
+    }
 };
 const addTest = (title, fn, timeout) => {
     if (timeout !== undefined)
@@ -38,7 +46,26 @@ const runProperty = (options) => {
     const arbitrary = options.arb;
     if (!arbitrary)
         throw new TypeError("property() requires arb or cases");
-    addTest(title, () => { fc.assert(fc.property(arbitrary, check), fcParams(options.numRuns, options.seed)); }, options.timeout);
+    addTest(title, () => {
+        const seen = new Set();
+        fc.assert(fc.property(arbitrary, (input) => {
+            seen.add(stableKey(input));
+            check(input);
+        }), fcParams(undefined, options.seed));
+        if (seen.size < MIN_DISTINCT) {
+            const extra = fc.sample(arbitrary, { numRuns: TOP_UP_BUDGET, ...(options.seed !== undefined ? { seed: options.seed + 1 } : {}) });
+            for (const input of extra) {
+                const key = stableKey(input);
+                if (seen.has(key))
+                    continue;
+                seen.add(key);
+                check(input);
+                if (seen.size >= MIN_DISTINCT)
+                    break;
+            }
+        }
+        assertMinDistinct(seen.size, "property", options.name);
+    }, options.timeout);
 };
 const runScenario = (options) => {
     const title = validateHeader(options.spec, options.name, "scenario");
@@ -71,9 +98,27 @@ const runScenario = (options) => {
     addTest(title, async () => {
         const world = await acquireBoundary(ctrl);
         if ("arb" in options && options.arb !== undefined) {
-            await fc.assert(fc.asyncProperty(options.arb, async (input) => {
+            const seen = new Set();
+            const check = async (input) => {
                 assertEvidenceEqual(await options.run(world, input), options.want(input), input);
-            }), fcParams(options.numRuns, options.seed));
+            };
+            await fc.assert(fc.asyncProperty(options.arb, async (input) => {
+                seen.add(stableKey(input));
+                await check(input);
+            }), fcParams(SCENARIO_RUNS, options.seed));
+            if (seen.size < MIN_DISTINCT) {
+                const extra = fc.sample(options.arb, { numRuns: TOP_UP_BUDGET, ...(options.seed !== undefined ? { seed: options.seed + 1 } : {}) });
+                for (const input of extra) {
+                    const key = stableKey(input);
+                    if (seen.has(key))
+                        continue;
+                    seen.add(key);
+                    await check(input);
+                    if (seen.size >= MIN_DISTINCT)
+                        break;
+                }
+            }
+            assertMinDistinct(seen.size, "scenario", options.name);
             return;
         }
         if ("cases" in options && options.cases !== undefined) {

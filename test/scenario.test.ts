@@ -69,7 +69,6 @@ scenario({
   arb: arb.integer({ max: 50, min: 1 }),
   boundary: memoryBoundary,
   name: "runs async property over runtime boundary with arb",
-  numRuns: 10,
   run: async (world, n) => ({
     openCount: world.openCalls(),
     stored: await world.put(`k-${n}`, n * 2),

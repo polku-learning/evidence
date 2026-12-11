@@ -28,6 +28,7 @@ export const assertValidEvidence = (v: unknown, phase: "run" | "want"): void => 
 
 const show = (v: unknown): string => inspect(v, { compact: false, depth: null, sorted: true });
 const inline = (v: unknown): string => inspect(v, { compact: true, depth: 3, sorted: true });
+export const stableKey = (v: unknown): string => inspect(v, { compact: true, depth: null, sorted: true });
 
 const collectDiffs = (actual: unknown, expected: unknown, path: string, out: string[]): void => {
   if (isDeepStrictEqual(actual, expected)) return;

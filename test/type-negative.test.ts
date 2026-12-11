@@ -67,6 +67,8 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2820", fixture: "unknown-spec-id.ts" },
   { expectedCode: "TS2322", fixture: "unknown-tag.ts" },
   { expectedCode: "TS2322", fixture: "spec-registry-dist.ts" },
+  { expectedCode: "TS2353", fixture: "num-runs-property.ts" },
+  { expectedCode: "TS2353", fixture: "num-runs-scenario.ts" },
 ];
 
 property({

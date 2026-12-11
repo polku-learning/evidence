@@ -1,3 +1,6 @@
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+
 import { enterBoundary, getController, leaveBoundary } from "../src/boundary-store.ts";
 import { assertEvidenceEqual, assertValidEvidence } from "../src/compare.ts";
 import { mintRuntimeBoundary } from "../src/harness.ts";
@@ -197,5 +200,41 @@ scenario({
     closed: 0,
     hasOpening: false,
     outcome: "rejected",
+  }),
+});
+
+property({
+  cases: [
+    "small arb property fails minDistinct",
+    "small arb scenario fails minDistinct",
+  ],
+  name: "enforces minDistinct >= 20 on arb for both property and scenario",
+  run: (testName) => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const res = spawnSync(
+      vitestBin,
+      [
+        "run",
+        "--config",
+        "test/fixtures/negative/vitest.fixture.config.ts",
+        "-t",
+        testName,
+      ],
+      { cwd: root, encoding: "utf8" }
+    );
+    const output = `${res.stdout ?? ""}${res.stderr ?? ""}`;
+    return {
+      exitZero: res.status === 0,
+      hasMinDistinctError: output.includes(
+        "observed only 3 distinct arb inputs (minimum 20)"
+      ),
+    };
+  },
+  spec: ["evidence.runtime.min-distinct"],
+  timeout: 30_000,
+  want: () => ({
+    exitZero: false,
+    hasMinDistinctError: true,
   }),
 });

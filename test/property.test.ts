@@ -85,7 +85,7 @@ type CustomSpec = "custom.spec.1" | "custom.spec.2";
 const custom = createDialect<CustomSpec>();
 
 custom.property({
-  arb: custom.arb.constantFrom("alpha", "beta", "gamma"),
+  cases: ["alpha", "beta", "gamma"],
   name: "enforces custom SpecId union",
   run: (word) => ({ length: word.length, upper: word.toUpperCase() }),
   spec: ["custom.spec.1"],

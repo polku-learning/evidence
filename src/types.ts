@@ -41,7 +41,6 @@ export type PropertyOptions<Spec extends string, X, R, E extends Immutable<R>> =
   | { readonly arb?: never; readonly cases: readonly [X, X, ...X[]] }
 ) & {
   readonly name: string;
-  readonly numRuns?: number;
   readonly run: (x: X) => R & Evidence<R> & SyncOnly<R>;
   readonly seed?: number;
   readonly spec: NonEmptySpec<Spec>;
@@ -56,7 +55,6 @@ export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>
 ) & {
   readonly boundary: RuntimeBoundary<string, W>;
   readonly name: string;
-  readonly numRuns?: number;
   readonly run: (world: W, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
   readonly seed?: number;
   readonly spec: NonEmptySpec<Spec>;

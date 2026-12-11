@@ -21,6 +21,7 @@ export const assertValidEvidence = (v, phase) => {
 };
 const show = (v) => inspect(v, { compact: false, depth: null, sorted: true });
 const inline = (v) => inspect(v, { compact: true, depth: 3, sorted: true });
+export const stableKey = (v) => inspect(v, { compact: true, depth: null, sorted: true });
 const collectDiffs = (actual, expected, path, out) => {
     if (isDeepStrictEqual(actual, expected))
         return;
