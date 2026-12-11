@@ -58,6 +58,9 @@ export const assertEvidenceEqual = (actual: unknown, expected: unknown, input?: 
   if (isDeepStrictEqual(actual, expected)) return;
   const diffs: string[] = [];
   collectDiffs(actual, expected, "$", diffs);
+  if (diffs.length === 0) {
+    diffs.push(`  $: expected ${inline(expected)}, received ${inline(actual)}`);
+  }
   const lines = ["Evidence mismatch:"];
   if (input !== undefined) lines.push(`Input: ${inline(input)}`);
   lines.push("Diff:", ...diffs, "Expected:", show(expected), "Received:", show(actual));

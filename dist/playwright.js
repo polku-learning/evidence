@@ -16,7 +16,7 @@ const loadPlaywright = () => {
     }
     return localRequire("@playwright/test");
 };
-export const walk = (options) => {
+export function walk(options) {
     const title = validateHeader(options.spec, options.name, "walk");
     const pw = loadPlaywright();
     const dom = (target, messageOrOptions) => pw.expect(target, messageOrOptions);
@@ -33,4 +33,4 @@ export const walk = (options) => {
         }
         assertEvidenceEqual(await options.run(ctx, undefined), options.want(undefined));
     });
-};
+}

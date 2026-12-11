@@ -1,15 +1,13 @@
 import type { Arbitrary } from "fast-check";
-export interface SpecRegistry {
-}
-export type SpecId = keyof SpecRegistry extends never ? string : Extract<keyof SpecRegistry, string>;
+import type { SpecId } from "./index.ts";
 export type NonEmptySpec<Spec extends string = SpecId> = readonly [Spec, ...Spec[]];
-type Bad = undefined | void | null | boolean | symbol | ((...args: never[]) => unknown);
-type IsEmpty<T> = T extends readonly [] ? true : T extends object ? (keyof T extends never ? true : false) : false;
-export type Evidence<T> = [Extract<T, Bad>] extends [never] ? true extends IsEmpty<T> ? never : unknown : never;
-export type Immutable<T> = T extends string | number | boolean | bigint | symbol | null | undefined | Date | RegExp | Uint8Array | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown> ? T : T extends object ? {
+type Bad = undefined | void | null | boolean | symbol | Function;
+type IsEmpty<T> = T extends readonly [] ? true : T extends object ? {} extends T ? true : false : false;
+export type Evidence<T> = [unknown] extends [T] ? never : [Extract<T, Bad>] extends [never] ? true extends IsEmpty<T> ? never : unknown : never;
+export type Immutable<T> = T extends string | number | boolean | bigint | symbol | null | undefined | Function | Date | RegExp | Uint8Array | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown> ? T : T extends object ? {
     readonly [K in keyof T]: Immutable<T[K]>;
 } : T;
-export type SyncOnly<R> = [Extract<R, PromiseLike<unknown>>] extends [never] ? unknown : never;
+export type SyncOnly<R> = [unknown] extends [R] ? never : [Extract<R, PromiseLike<unknown>>] extends [never] ? unknown : never;
 declare const BOUNDARY_BRAND: unique symbol;
 declare const BOUNDARY_WORLD: unique symbol;
 export interface RuntimeBoundary<K extends string = string, W = unknown> {
@@ -30,7 +28,7 @@ export type PropertyOptions<Spec extends string, X, R, E extends Immutable<R>> =
     readonly seed?: number;
     readonly spec: NonEmptySpec<Spec>;
     readonly timeout?: number;
-    readonly want: (x: X) => E & Evidence<E>;
+    readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 };
 export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>> = ({
     readonly arb: Arbitrary<X>;
@@ -49,7 +47,7 @@ export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>
     readonly seed?: number;
     readonly spec: NonEmptySpec<Spec>;
     readonly timeout?: number;
-    readonly want: (x: X) => E & Evidence<E>;
+    readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 };
 export declare const validateHeader: (spec: readonly string[], name: string, kind: string) => string;
 export {};

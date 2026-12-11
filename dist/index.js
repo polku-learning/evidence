@@ -19,7 +19,7 @@ const addTest = (title, fn, timeout) => {
     else
         test(title, fn);
 };
-const makeProperty = () => (options) => {
+const runProperty = (options) => {
     const title = validateHeader(options.spec, options.name, "property");
     const check = (input) => {
         const actual = options.run(input);
@@ -40,15 +40,34 @@ const makeProperty = () => (options) => {
         throw new TypeError("property() requires arb or cases");
     addTest(title, () => { fc.assert(fc.property(arbitrary, check), fcParams(options.numRuns, options.seed)); }, options.timeout);
 };
-const makeScenario = () => (options) => {
+const runScenario = (options) => {
     const title = validateHeader(options.spec, options.name, "scenario");
     const ctrl = getController(options.boundary, options.name);
     let entered = false;
-    beforeAll(async () => { await enterBoundary(ctrl); entered = true; });
-    afterAll(async () => { if (entered) {
+    const openHook = async () => {
+        entered = true;
+        try {
+            await enterBoundary(ctrl);
+        }
+        catch (error) {
+            entered = false;
+            throw error;
+        }
+    };
+    const closeHook = async () => {
+        if (!entered)
+            return;
         entered = false;
         await leaveBoundary(ctrl);
-    } });
+    };
+    if (options.timeout !== undefined) {
+        beforeAll(openHook, options.timeout);
+        afterAll(closeHook, options.timeout);
+    }
+    else {
+        beforeAll(openHook);
+        afterAll(closeHook);
+    }
     addTest(title, async () => {
         const world = await acquireBoundary(ctrl);
         if ("arb" in options && options.arb !== undefined) {
@@ -67,11 +86,17 @@ const makeScenario = () => (options) => {
         assertEvidenceEqual(await options.run(world, undefined), options.want(undefined));
     }, options.timeout);
 };
-export const createDialect = () => ({
-    arb,
-    property: makeProperty(),
-    scenario: makeScenario(),
-});
-export const property = makeProperty();
-export const scenario = makeScenario();
+export function createDialect() {
+    return {
+        arb,
+        property: (options) => { runProperty(options); },
+        scenario: (options) => { runScenario(options); },
+    };
+}
+export function property(options) {
+    runProperty(options);
+}
+export function scenario(options) {
+    runScenario(options);
+}
 export { arb };

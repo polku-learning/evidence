@@ -56,11 +56,17 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2322", fixture: "boolean-evidence.ts" },
   { expectedCode: "TS2322", fixture: "empty-object.ts" },
   { expectedCode: "TS2322", fixture: "empty-array.ts" },
+  { expectedCode: "TS2322", fixture: "early-return-empty-object.ts" },
   { expectedCode: "TS2322", fixture: "async-property.ts" },
+  { expectedCode: "TS2741", fixture: "async-want.ts" },
+  { expectedCode: "TS2322", fixture: "unknown-return.ts" },
+  { expectedCode: "TS2322", fixture: "promise-unknown.ts" },
+  { expectedCode: "TS2322", fixture: "function-evidence.ts" },
   { expectedCode: "TS2322", fixture: "single-case-property.ts" },
   { expectedCode: "TS2345", fixture: "dom-non-locator.ts" },
   { expectedCode: "TS2820", fixture: "unknown-spec-id.ts" },
   { expectedCode: "TS2322", fixture: "unknown-tag.ts" },
+  { expectedCode: "TS2322", fixture: "spec-registry-dist.ts" },
 ];
 
 property({
@@ -68,7 +74,9 @@ property({
   name: "rejects all adversarial negative fixtures with expected tsc error codes",
   run: (entry) => {
     const result = runTsc(entry.fixture);
-    const srcErrors = result.lines.filter((line) => line.startsWith("src/"));
+    const srcErrors = result.lines.filter(
+      (line) => line.startsWith("src/") || line.startsWith("dist/")
+    );
     const fixtureLine = result.lines.find(
       (line) =>
         line.includes(`test/fixtures/negative/${entry.fixture}`) &&

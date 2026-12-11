@@ -1,6 +1,7 @@
 import type * as PlaywrightModule from "@playwright/test";
 import type { Locator, Page, TestInfo } from "@playwright/test";
-import type { Evidence, Immutable, NonEmptySpec, SpecId } from "./types.ts";
+import type { SpecId } from "./index.ts";
+import type { Evidence, Immutable, NonEmptySpec, SyncOnly } from "./types.ts";
 export type DomExpect = <T extends Locator | Page>(target: T, messageOrOptions?: string | {
     readonly message?: string;
 }) => ReturnType<typeof PlaywrightModule.expect<T>>;
@@ -18,6 +19,6 @@ export type WalkOptions<R, E extends Immutable<R>, X = void, Spec extends string
     readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
     readonly spec: NonEmptySpec<Spec>;
     readonly timeout?: number;
-    readonly want: (x: X) => E & Evidence<E>;
+    readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 };
-export declare const walk: <const R, const E extends Immutable<R>, X = void, Spec extends string = SpecId>(options: WalkOptions<R, E, X, Spec>) => void;
+export declare function walk<const R, const E extends Immutable<R>, X = void, Spec extends string = SpecId>(options: WalkOptions<R, E, X, Spec>): void;

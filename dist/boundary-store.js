@@ -18,7 +18,8 @@ export const enterBoundary = async (ctrl) => {
         return await acquireBoundary(ctrl);
     }
     catch (err) {
-        ctrl.activeCount -= 1;
+        if (ctrl.activeCount > 0)
+            ctrl.activeCount -= 1;
         if (ctrl.activeCount === 0)
             ctrl.opening = undefined;
         throw err;
@@ -31,6 +32,9 @@ export const leaveBoundary = async (ctrl) => {
         return;
     const opening = ctrl.opening;
     ctrl.opening = undefined;
-    if (opening && ctrl.close)
-        await ctrl.close(await opening);
+    if (!opening || !ctrl.close)
+        return;
+    const resolved = await opening.then((value) => ({ ok: true, value }), () => ({ ok: false }));
+    if (resolved.ok)
+        await ctrl.close(resolved.value);
 };

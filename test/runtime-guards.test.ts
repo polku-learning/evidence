@@ -144,3 +144,58 @@ scenario({
     sameInstance: true,
   }),
 });
+
+property({
+  cases: [1, 2],
+  name: "emits fallback diff when structural keys match but prototypes differ",
+  run: (n) => {
+    const nullProto = Object.assign(Object.create(null) as Record<string, number>, { a: n });
+    const msg = captureMessage(() => {
+      assertEvidenceEqual(nullProto, { a: n });
+    });
+    return {
+      hasDiffHeader: msg.includes("Diff:\n  $: expected"),
+    };
+  },
+  spec: ["evidence.runtime.fallback-diff"],
+  want: () => ({ hasDiffHeader: true }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "resets activeCount and skips close when leaveBoundary runs after a pending open rejects",
+  run: async () => {
+    let closed = 0;
+    let rejectOpen: ((err: Error) => void) | undefined;
+    const target = mintRuntimeBoundary({
+      close: () => {
+        closed += 1;
+      },
+      kind: "slow-fail",
+      open: () =>
+        new Promise<{ id: number }>((_resolve, reject) => {
+          rejectOpen = reject;
+        }),
+    });
+    const ctrl = getController(target, "timeout-race");
+    const pending = enterBoundary(ctrl).catch(() => "rejected");
+    await Promise.resolve();
+    const leaving = leaveBoundary(ctrl);
+    rejectOpen?.(new Error("boom"));
+    const outcome = await pending;
+    await leaving;
+    return {
+      activeCount: ctrl.activeCount,
+      closed,
+      hasOpening: ctrl.opening !== undefined,
+      outcome,
+    };
+  },
+  spec: ["evidence.runtime.timeout-cleanup"],
+  want: () => ({
+    activeCount: 0,
+    closed: 0,
+    hasOpening: false,
+    outcome: "rejected",
+  }),
+});

@@ -1,53 +1,15 @@
-import * as fc from "fast-check";
 import { arb } from "./arb.ts";
-import type { Evidence, Immutable, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SpecId, SpecRegistry } from "./types.ts";
-export declare const createDialect: <Spec extends string = string>() => {
-    arb: {
-        readonly anything: typeof fc.anything;
-        readonly array: typeof fc.array;
-        readonly asyncModelRun: typeof fc.asyncModelRun;
-        readonly base64String: typeof fc.base64String;
-        readonly bigInt: typeof fc.bigInt;
-        readonly boolean: typeof fc.boolean;
-        readonly commands: typeof fc.commands;
-        readonly constantFrom: <T>(first: T, second: T, ...rest: T[]) => fc.Arbitrary<T>;
-        readonly date: typeof fc.date;
-        readonly dictionary: typeof fc.dictionary;
-        readonly double: typeof fc.double;
-        readonly emailAddress: typeof fc.emailAddress;
-        readonly falsy: typeof fc.falsy;
-        readonly float: typeof fc.float;
-        readonly integer: typeof fc.integer;
-        readonly json: typeof fc.json;
-        readonly jsonValue: typeof fc.jsonValue;
-        readonly letrec: typeof fc.letrec;
-        readonly mapToConstant: typeof fc.mapToConstant;
-        readonly maxSafeInteger: typeof fc.maxSafeInteger;
-        readonly modelRun: typeof fc.modelRun;
-        readonly nat: typeof fc.nat;
-        readonly noShrink: typeof fc.noShrink;
-        readonly object: typeof fc.object;
-        readonly oneof: typeof fc.oneof;
-        readonly option: typeof fc.option;
-        readonly pre: typeof fc.pre;
-        readonly record: typeof fc.record;
-        readonly scheduledModelRun: typeof fc.scheduledModelRun;
-        readonly scheduler: typeof fc.scheduler;
-        readonly set: typeof fc.uniqueArray;
-        readonly string: typeof fc.string;
-        readonly stringMatching: typeof fc.stringMatching;
-        readonly subarray: typeof fc.subarray;
-        readonly tuple: typeof fc.tuple;
-        readonly uint8Array: typeof fc.uint8Array;
-        readonly uniqueArray: typeof fc.uniqueArray;
-        readonly uuid: typeof fc.uuid;
-        readonly webUrl: typeof fc.webUrl;
-    };
-    property: <X, const R, const E extends Immutable<R>>(options: PropertyOptions<Spec, X, R, E>) => void;
-    scenario: <W, const R, const E extends Immutable<R>, X = void>(options: ScenarioOptions<Spec, W, X, R, E>) => void;
-};
-export type Dialect<Spec extends string = SpecId> = ReturnType<typeof createDialect<Spec>>;
-export declare const property: <X, const R, const E extends Immutable<R>>(options: PropertyOptions<string, X, R, E>) => void;
-export declare const scenario: <W, const R, const E extends Immutable<R>, X = void>(options: ScenarioOptions<string, W, X, R, E>) => void;
+import type { Evidence, Immutable, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions } from "./types.ts";
+export interface SpecRegistry {
+}
+export type SpecId = keyof SpecRegistry extends never ? string : Extract<keyof SpecRegistry, string>;
+export interface Dialect<Spec extends string = SpecId> {
+    readonly arb: typeof arb;
+    property<X, const R, const E extends Immutable<R>>(options: PropertyOptions<Spec, X, R, E>): void;
+    scenario<W, const R, const E extends Immutable<R>, X = void>(options: ScenarioOptions<Spec, W, X, R, E>): void;
+}
+export declare function createDialect<Spec extends string = SpecId>(): Dialect<Spec>;
+export declare function property<X, const R, const E extends Immutable<R>>(options: PropertyOptions<SpecId, X, R, E>): void;
+export declare function scenario<W, const R, const E extends Immutable<R>, X = void>(options: ScenarioOptions<SpecId, W, X, R, E>): void;
 export { arb };
-export type { Evidence, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SpecId, SpecRegistry };
+export type { Evidence, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions };

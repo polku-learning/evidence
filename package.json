@@ -1,6 +1,6 @@
 {
   "name": "@polku/evidence",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Zero-assertion run/want test dialect: property, scenario, walk, and capability-sealed runtime boundaries.",
   "type": "module",
   "license": "MIT",
