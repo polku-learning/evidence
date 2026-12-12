@@ -1,4 +1,4 @@
-import { property } from "../../../src/index.ts";
+import { property } from "../../../src/index.js";
 
 declare const call: (n: number) => { ok: true; value: number } | { ok: false };
 

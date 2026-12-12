@@ -1,4 +1,4 @@
-import type { RuntimeBoundary } from "./types.ts";
+import type { RuntimeBoundary } from "./types.js";
 
 export interface BoundaryController<W = unknown> {
   activeCount: number;

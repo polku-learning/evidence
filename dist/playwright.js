@@ -19,7 +19,15 @@ const loadPlaywright = () => {
 export function walk(options) {
     const title = validateHeader(options.spec, options.name, "walk");
     const pw = loadPlaywright();
-    const dom = (target, messageOrOptions) => pw.expect(target, messageOrOptions);
+    const dom = (target, messageOrOptions) => {
+        if (messageOrOptions === undefined)
+            return pw.expect(target);
+        if (typeof messageOrOptions === "string")
+            return pw.expect(target, messageOrOptions);
+        if (messageOrOptions.message === undefined)
+            return pw.expect(target);
+        return pw.expect(target, { message: messageOrOptions.message });
+    };
     pw.test(title, async ({ page }, testInfo) => {
         if (options.timeout !== undefined)
             testInfo.setTimeout(options.timeout);

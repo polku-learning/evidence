@@ -1,4 +1,4 @@
-import { createDialect } from "../../../src/index.ts";
+import { createDialect } from "../../../src/index.js";
 
 const dialect = createDialect<"known.spec.1" | "known.spec.2">();
 

@@ -1,4 +1,4 @@
-import { arb, createDialect, property } from "../src/index.ts";
+import { arb, createDialect, property } from "../src/index.js";
 
 type Ok<T> = { readonly ok: true; readonly value: T };
 type Err<E> = { readonly ok: false; readonly error: E };

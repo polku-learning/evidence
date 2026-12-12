@@ -1,4 +1,4 @@
-import { arb, property } from "../../../src/index.ts";
+import { arb, property } from "../../../src/index.js";
 
 property({
   arb: arb.integer({ max: 100, min: 1 }),
