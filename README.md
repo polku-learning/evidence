@@ -12,7 +12,7 @@ Zero-assertion `run`/`want` test dialect for TypeScript.
 |---|---|---|
 | `@polku/evidence` | `property`, `scenario`, `arb`, `createDialect` | `property`: synchronous only, requires `arb` or `cases` (`>= 2`). `scenario`: injects `world` into `run(world, x)` only; supports single run, `cases`, or `arb`. |
 | `@polku/evidence/harness` | `mintRuntimeBoundary` | Lazy file-scoped `open()` + automatic `close(world)` registered internally on Vitest `beforeAll`/`afterAll`. |
-| `@polku/evidence/playwright` | `walk` | Injects `{ page, dom, testInfo }` where `dom` narrows Playwright's Web-First `expect` strictly to `Locator \| Page`; final evidence is verified by `{ run, want }`. |
+| `@polku/evidence/playwright` | `walk`, `createPlaywrightDialect` | Injects `{ page, dom, testInfo }` where `dom` narrows Playwright's Web-First `expect` strictly to `Locator \| Page`; final evidence is verified by `{ run, want }`. |
 
 ## Usage
 
@@ -91,9 +91,11 @@ walk({
 
 ```ts
 import { createDialect } from "@polku/evidence";
+import { createPlaywrightDialect } from "@polku/evidence/playwright";
 
 type CanonId = "spec.a" | "spec.b";
 export const { property, scenario, arb } = createDialect<CanonId>();
+export const { walk } = createPlaywrightDialect<CanonId>();
 ```
 
 Or augment `SpecRegistry` globally so `property`, `scenario`, and `walk` all enforce your generated spec union:

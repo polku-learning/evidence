@@ -1,12 +1,67 @@
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
 import * as fc from "fast-check";
-import { afterAll, beforeAll, test } from "vitest";
 import { arb } from "./arb.js";
 import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
 import { assertEvidenceEqual, stableKey } from "./compare.js";
 import { validateHeader } from "./types.js";
+const VITEST_PEER_RANGE = ">=4.0.0 <6";
 const MIN_DISTINCT = 20;
 const SCENARIO_RUNS = 20;
 const TOP_UP_BUDGET = 200;
+const localRequire = createRequire(import.meta.url);
+let cachedVitest;
+const resolveVitestEntry = (req) => {
+    const pkgPath = req.resolve("vitest/package.json");
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    const rootExport = pkg.exports?.["."];
+    let entry;
+    if (typeof rootExport === "string") {
+        entry = rootExport;
+    }
+    else if (rootExport !== undefined) {
+        if (typeof rootExport.import === "string") {
+            entry = rootExport.import;
+        }
+        else if (typeof rootExport.import?.default === "string") {
+            entry = rootExport.import.default;
+        }
+        else if (typeof rootExport.default === "string") {
+            entry = rootExport.default;
+        }
+    }
+    return path.resolve(path.dirname(pkgPath), entry ?? pkg.module ?? "./dist/index.js");
+};
+const loadVitest = (caller) => {
+    if (cachedVitest !== undefined)
+        return cachedVitest;
+    const cwdManifest = path.join(process.cwd(), "package.json");
+    let resolved;
+    let cause;
+    if (existsSync(cwdManifest)) {
+        try {
+            const cwdRequire = createRequire(cwdManifest);
+            resolved = cwdRequire(resolveVitestEntry(cwdRequire));
+        }
+        catch {
+            // Fall through to package-local resolution.
+        }
+    }
+    if (resolved === undefined) {
+        try {
+            resolved = localRequire(resolveVitestEntry(localRequire));
+        }
+        catch (err) {
+            cause = err;
+        }
+    }
+    if (resolved === undefined) {
+        throw new Error(`${caller}() requires optional peer dependency "vitest" (${VITEST_PEER_RANGE}). Install it with your package manager (e.g., npm install -D vitest).`, { cause });
+    }
+    cachedVitest = resolved;
+    return resolved;
+};
 const isPromiseLike = (v) => (typeof v === "object" || typeof v === "function") && v !== null && "then" in v && typeof v.then === "function";
 const fcParams = (numRuns, seed) => {
     const params = {};
@@ -21,14 +76,15 @@ const assertMinDistinct = (distinctCount, kind, name) => {
         throw new RangeError(`${kind} "${name}" observed only ${distinctCount} distinct arb inputs (minimum ${MIN_DISTINCT}); widen the arbitrary or use cases for small finite sets.`);
     }
 };
-const addTest = (title, fn, timeout) => {
+const addTest = (testFn, title, fn, timeout) => {
     if (timeout !== undefined)
-        test(title, fn, timeout);
+        testFn(title, fn, timeout);
     else
-        test(title, fn);
+        testFn(title, fn);
 };
 const runProperty = (options) => {
     const title = validateHeader(options.spec, options.name, "property");
+    const { test } = loadVitest("property");
     const check = (input) => {
         const actual = options.run(input);
         if (isPromiseLike(actual))
@@ -39,14 +95,14 @@ const runProperty = (options) => {
         if (options.cases.length < 2)
             throw new RangeError("property() cases requires at least 2 items");
         const cases = options.cases;
-        addTest(title, () => { for (const input of cases)
+        addTest(test, title, () => { for (const input of cases)
             check(input); }, options.timeout);
         return;
     }
     const arbitrary = options.arb;
     if (!arbitrary)
         throw new TypeError("property() requires arb or cases");
-    addTest(title, () => {
+    addTest(test, title, () => {
         const seen = new Set();
         fc.assert(fc.property(arbitrary, (input) => {
             seen.add(stableKey(input));
@@ -69,6 +125,7 @@ const runProperty = (options) => {
 };
 const runScenario = (options) => {
     const title = validateHeader(options.spec, options.name, "scenario");
+    const { afterAll, beforeAll, test } = loadVitest("scenario");
     const ctrl = getController(options.boundary, options.name);
     let entered = false;
     const openHook = async () => {
@@ -95,7 +152,7 @@ const runScenario = (options) => {
         beforeAll(openHook);
         afterAll(closeHook);
     }
-    addTest(title, async () => {
+    addTest(test, title, async () => {
         const world = await acquireBoundary(ctrl);
         if ("arb" in options && options.arb !== undefined) {
             const seen = new Set();
