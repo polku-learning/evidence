@@ -1,0 +1,380 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+
+import { property, scenario } from "@polku/evidence";
+import { mintRuntimeBoundary } from "@polku/evidence/harness";
+import { walk } from "@polku/evidence/playwright";
+
+interface RegisteredTest {
+  readonly fn: (fixtures: { readonly page: unknown }, testInfo: unknown) => Promise<void>;
+  readonly title: string;
+}
+
+interface ExpectCall {
+  readonly messageOrOptions: unknown;
+  readonly target: unknown;
+}
+
+interface StubPlaywrightModule {
+  readonly expectCalls: ExpectCall[];
+  readonly registered: RegisteredTest[];
+}
+
+const STUB_PLAYWRIGHT_SOURCE = `
+const registered = [];
+const expectCalls = [];
+
+function test(title, fn) {
+  registered.push({ title, fn });
+}
+
+function expect(target, messageOrOptions) {
+  expectCalls.push({ target, messageOrOptions });
+  return {
+    target,
+    messageOrOptions,
+    async toBeVisible() {
+      return "visible";
+    },
+    async toHaveURL() {
+      return "url-ok";
+    },
+  };
+}
+
+module.exports = { test, expect, registered, expectCalls };
+`;
+
+const withTempCwd = async <T>(
+  setup: (dir: string) => void,
+  fn: (dir: string) => T | Promise<T>
+): Promise<T> => {
+  const prevCwd = process.cwd();
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "evidence-playwright-test-"));
+  try {
+    setup(tmpDir);
+    process.chdir(tmpDir);
+    return await fn(tmpDir);
+  } finally {
+    process.chdir(prevCwd);
+    rmSync(tmpDir, { force: true, recursive: true });
+  }
+};
+
+const setupStubPlaywright = (dir: string): void => {
+  writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "stub-host", private: true }));
+  const pkgDir = path.join(dir, "node_modules", "@playwright", "test");
+  mkdirSync(pkgDir, { recursive: true });
+  writeFileSync(
+    path.join(pkgDir, "package.json"),
+    JSON.stringify({ main: "index.cjs", name: "@playwright/test" })
+  );
+  writeFileSync(path.join(pkgDir, "index.cjs"), STUB_PLAYWRIGHT_SOURCE);
+};
+
+const loadStubModule = (dir: string): StubPlaywrightModule =>
+  createRequire(path.join(dir, "package.json"))("@playwright/test") as StubPlaywrightModule;
+
+const captureSyncError = (fn: () => void): { readonly message: string; readonly name: string } => {
+  try {
+    fn();
+    return { message: "", name: "" };
+  } catch (err) {
+    return {
+      message: err instanceof Error ? err.message : String(err),
+      name: err instanceof Error ? err.name : "unknown",
+    };
+  }
+};
+
+const captureAsyncError = async (
+  fn: () => Promise<void>
+): Promise<{ readonly message: string; readonly name: string }> => {
+  try {
+    await fn();
+    return { message: "", name: "" };
+  } catch (err) {
+    return {
+      message: err instanceof Error ? err.message : String(err),
+      name: err instanceof Error ? err.name : "unknown",
+    };
+  }
+};
+
+const playwrightRuntimeBoundary = mintRuntimeBoundary({
+  kind: "playwright-stub-env",
+  open: () => ({ ready: true }),
+});
+
+property({
+  cases: [
+    {
+      expectedMessage: "walk() requires a non-empty spec array",
+      options: { name: "valid", run: () => ({ ok: 1 }), spec: [], want: () => ({ ok: 1 }) },
+    },
+    {
+      expectedMessage: "walk() spec entries must be non-empty strings",
+      options: { name: "valid", run: () => ({ ok: 1 }), spec: ["   "], want: () => ({ ok: 1 }) },
+    },
+    {
+      expectedMessage: "walk() requires a non-empty name",
+      options: { name: "   ", run: () => ({ ok: 1 }), spec: ["walk.spec"], want: () => ({ ok: 1 }) },
+    },
+  ],
+  name: "validates walk header before loading Playwright",
+  run: (entry) => {
+    const rawWalk = walk as unknown as (options: Record<string, unknown>) => void;
+    return captureSyncError(() => {
+      rawWalk(entry.options);
+    });
+  },
+  spec: ["evidence.playwright.header"],
+  want: (entry) => ({
+    message: entry.expectedMessage,
+    name: "TypeError",
+  }),
+});
+
+scenario({
+  boundary: playwrightRuntimeBoundary,
+  cases: [
+    { hasManifest: true, mode: "manifest-without-playwright" },
+    { hasManifest: false, mode: "no-manifest" },
+  ],
+  name: "falls back to localRequire(@playwright/test) when CWD lacks @playwright/test",
+  run: async (_world, item) =>
+    withTempCwd(
+      (dir) => {
+        if (item.hasManifest) {
+          writeFileSync(
+            path.join(dir, "package.json"),
+            JSON.stringify({ name: "no-playwright-host", private: true })
+          );
+        }
+      },
+      () => {
+        const err = captureSyncError(() => {
+          walk({
+            name: "fallback check",
+            run: () => ({ ok: 1 }),
+            spec: ["evidence.playwright.fallback"],
+            want: () => ({ ok: 1 }),
+          });
+        });
+        return {
+          fellBackToRealPlaywright: err.message.includes("Playwright Test did not expect test()"),
+          mode: item.mode,
+        };
+      }
+    ),
+  spec: ["evidence.playwright.load-fallback"],
+  want: (item) => ({
+    fellBackToRealPlaywright: true,
+    mode: item.mode,
+  }),
+});
+
+scenario({
+  boundary: playwrightRuntimeBoundary,
+  name: "resolves CWD @playwright/test, forwards dom/page/testInfo/timeout, and runs single walk",
+  run: async () =>
+    withTempCwd(setupStubPlaywright, async (dir) => {
+      const stub = loadStubModule(dir);
+      const timeouts: number[] = [];
+      const fakePage = { id: "page-1" };
+      const fakeTestInfo = {
+        setTimeout: (ms: number) => {
+          timeouts.push(ms);
+        },
+      };
+
+      let observedSamePage = false;
+      let observedSameTestInfo = false;
+      let domResults: string[] = [];
+
+      walk({
+        name: "  single walk test  ",
+        run: async ({ dom, page, testInfo }) => {
+          observedSamePage = page === (fakePage as unknown);
+          observedSameTestInfo = testInfo === (fakeTestInfo as unknown);
+          const first = await dom(page).toHaveURL(/example/u);
+          const second = await dom(page, "custom msg").toHaveURL(/example/u);
+          const third = await dom(page, { message: "opt msg" }).toHaveURL(/example/u);
+          domResults = [String(first), String(second), String(third)];
+          return { route: "/home", status: 200 };
+        },
+        spec: ["  walk.one  ", "walk.two"],
+        timeout: 45_000,
+        want: () => ({ route: "/home", status: 200 }),
+      });
+
+      const entry = stub.registered[0];
+      if (!entry) return { registeredCount: 0 };
+      await entry.fn({ page: fakePage }, fakeTestInfo);
+
+      return {
+        domCallArgs: stub.expectCalls.map((call) => ({
+          messageOrOptions: call.messageOrOptions ?? null,
+          sameTarget: call.target === fakePage,
+        })),
+        domResults,
+        observedSamePage,
+        observedSameTestInfo,
+        registeredCount: stub.registered.length,
+        timeouts,
+        title: entry.title,
+      };
+    }),
+  spec: ["evidence.playwright.single"],
+  want: () => ({
+    domCallArgs: [
+      { messageOrOptions: null, sameTarget: true },
+      { messageOrOptions: "custom msg", sameTarget: true },
+      { messageOrOptions: { message: "opt msg" }, sameTarget: true },
+    ],
+    domResults: ["url-ok", "url-ok", "url-ok"],
+    observedSamePage: true,
+    observedSameTestInfo: true,
+    registeredCount: 1,
+    timeouts: [45_000],
+    title: "[walk.one, walk.two] single walk test",
+  }),
+});
+
+scenario({
+  boundary: playwrightRuntimeBoundary,
+  name: "skips setTimeout when timeout is omitted and iterates all cases in order",
+  run: async () =>
+    withTempCwd(setupStubPlaywright, async (dir) => {
+      const stub = loadStubModule(dir);
+      const timeouts: number[] = [];
+      const visited: string[] = [];
+
+      walk({
+        cases: ["/first", "/second", "/third"],
+        name: "iterates cases",
+        run: async (_ctx, route) => {
+          visited.push(route);
+          return { path: route, segments: route.length };
+        },
+        spec: ["evidence.playwright.cases"],
+        want: (route) => ({ path: route, segments: route.length }),
+      });
+
+      const entry = stub.registered[0];
+      if (!entry) return { registeredCount: 0 };
+      await entry.fn(
+        { page: { id: "page-2" } },
+        {
+          setTimeout: (ms: number) => {
+            timeouts.push(ms);
+          },
+        }
+      );
+
+      return {
+        timeouts,
+        title: entry.title,
+        visited,
+      };
+    }),
+  spec: ["evidence.playwright.cases"],
+  want: () => ({
+    timeouts: [],
+    title: "[evidence.playwright.cases] iterates cases",
+    visited: ["/first", "/second", "/third"],
+  }),
+});
+
+scenario({
+  boundary: playwrightRuntimeBoundary,
+  name: "throws RangeError when walk() cases is empty at runtime",
+  run: async () =>
+    withTempCwd(setupStubPlaywright, async (dir) => {
+      const stub = loadStubModule(dir);
+      const rawWalk = walk as unknown as (options: Record<string, unknown>) => void;
+
+      rawWalk({
+        cases: [],
+        name: "empty cases",
+        run: () => ({ ok: 1 }),
+        spec: ["evidence.playwright.empty-cases"],
+        want: () => ({ ok: 1 }),
+      });
+
+      const entry = stub.registered[0];
+      if (!entry) return { message: "", name: "" };
+      return captureAsyncError(() =>
+        entry.fn(
+          { page: {} },
+          {
+            setTimeout: () => {},
+          }
+        )
+      );
+    }),
+  spec: ["evidence.playwright.empty-cases"],
+  want: () => ({
+    message: "walk() cases requires at least 1 item",
+    name: "RangeError",
+  }),
+});
+
+scenario({
+  boundary: playwrightRuntimeBoundary,
+  cases: [
+    { kind: "single" as const },
+    { kind: "cases" as const },
+  ],
+  name: "surfaces structural diff errors when walk run and want disagree",
+  run: async (_world, item) =>
+    withTempCwd(setupStubPlaywright, async (dir) => {
+      const stub = loadStubModule(dir);
+
+      if (item.kind === "single") {
+        const actualStatus: number = 500;
+        walk({
+          name: "single mismatch",
+          run: () => ({ status: actualStatus }),
+          spec: ["evidence.playwright.diff"],
+          want: () => ({ status: 200 }),
+        });
+      } else {
+        walk({
+          cases: ["/ok", "/broken"],
+          name: "cases mismatch",
+          run: (_ctx, route) => ({ status: route === "/ok" ? 200 : 404 }),
+          spec: ["evidence.playwright.diff"],
+          want: () => ({ status: 200 }),
+        });
+      }
+
+      const entry = stub.registered[0];
+      if (!entry) return { hasDiff: false, hasInput: false, kind: item.kind };
+      const err = await captureAsyncError(() =>
+        entry.fn(
+          { page: {} },
+          {
+            setTimeout: () => {},
+          }
+        )
+      );
+
+      return {
+        hasDiff:
+          item.kind === "single"
+            ? err.message.includes(".status: expected 200, received 500")
+            : err.message.includes(".status: expected 200, received 404"),
+        hasInput: err.message.includes("Input: '/broken'"),
+        kind: item.kind,
+      };
+    }),
+  spec: ["evidence.playwright.diff"],
+  want: (item) => ({
+    hasDiff: true,
+    hasInput: item.kind === "cases",
+    kind: item.kind,
+  }),
+});
