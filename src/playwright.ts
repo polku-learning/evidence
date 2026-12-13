@@ -406,6 +406,26 @@ export type WalkOptions<
   readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 };
 
+function registerPlaywrightTest(
+  pw: typeof PlaywrightModule,
+  title: string,
+  fn: (args: { readonly page: Page }, testInfo: TestInfo) => Promise<void>
+): void {
+  const original = Error.captureStackTrace;
+  if (typeof original !== "function") {
+    pw.test(title, fn);
+    return;
+  }
+  Error.captureStackTrace = (target, opt) => {
+    original(target, opt ?? runWalk);
+  };
+  try {
+    pw.test(title, fn);
+  } finally {
+    Error.captureStackTrace = original;
+  }
+}
+
 const runWalk = <Spec extends string, const R, const E extends Immutable<R>, X = void>(
   options: WalkOptions<R, E, X, Spec>
 ): void => {
@@ -425,7 +445,7 @@ const runWalk = <Spec extends string, const R, const E extends Immutable<R>, X =
   ): DomLocatorAssertions | DomPageAssertions {
     return pw.expect(target, messageOrOptions) as DomLocatorAssertions | DomPageAssertions;
   }
-  pw.test(title, async ({ page }, testInfo) => {
+  registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
     if (options.timeout !== undefined) testInfo.setTimeout(options.timeout);
     const ctx: WalkContext = { dom, page, testInfo };
     if ("cases" in options && options.cases !== undefined) {

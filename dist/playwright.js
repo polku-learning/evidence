@@ -34,13 +34,29 @@ const loadPlaywright = () => {
     cachedPlaywright = resolved;
     return resolved;
 };
+function registerPlaywrightTest(pw, title, fn) {
+    const original = Error.captureStackTrace;
+    if (typeof original !== "function") {
+        pw.test(title, fn);
+        return;
+    }
+    Error.captureStackTrace = (target, opt) => {
+        original(target, opt ?? runWalk);
+    };
+    try {
+        pw.test(title, fn);
+    }
+    finally {
+        Error.captureStackTrace = original;
+    }
+}
 const runWalk = (options) => {
     const title = validateHeader(options.spec, options.name, "walk");
     const pw = loadPlaywright();
     function dom(target, messageOrOptions) {
         return pw.expect(target, messageOrOptions);
     }
-    pw.test(title, async ({ page }, testInfo) => {
+    registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
         if (options.timeout !== undefined)
             testInfo.setTimeout(options.timeout);
         const ctx = { dom, page, testInfo };
