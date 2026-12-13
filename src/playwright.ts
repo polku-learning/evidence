@@ -44,13 +44,33 @@ export type WalkOptions<R, E extends Immutable<R>, X = void> = (
   readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 };
 
+function registerPlaywrightTest(
+  pw: typeof PlaywrightModule,
+  title: string,
+  fn: (args: { readonly page: Page }, testInfo: TestInfo) => Promise<void>
+): void {
+  const original = Error.captureStackTrace;
+  if (typeof original !== "function") {
+    pw.test(title, fn);
+    return;
+  }
+  Error.captureStackTrace = (target, opt) => {
+    original(target, opt ?? registerPlaywrightTest);
+  };
+  try {
+    pw.test(title, fn);
+  } finally {
+    Error.captureStackTrace = original;
+  }
+}
+
 export function walk<const R, const E extends Immutable<R>, X = void>(
   options: WalkOptions<R, E, X>
 ): void {
   const title = validateHeader(options.spec, options.name, "walk");
   const pw = loadPlaywright();
   const dom: DomExpect = (target, messageOrOptions) => pw.expect(target, messageOrOptions);
-  pw.test(title, async ({ page }, testInfo) => {
+  registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
     if (options.timeout !== undefined) testInfo.setTimeout(options.timeout);
     const ctx: WalkContext = { dom, page, testInfo };
     if ("cases" in options && options.cases !== undefined) {
