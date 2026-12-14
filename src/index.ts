@@ -1,5 +1,8 @@
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
 import * as fc from "fast-check";
-import { afterAll, beforeAll, test } from "vitest";
+import type * as VitestModule from "vitest";
 import { arb } from "./arb.ts";
 import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.ts";
 import { prepareCase, stableKey } from "./compare.ts";
@@ -14,9 +17,73 @@ export type SpecId = keyof SpecRegistry extends never
   ? string
   : Extract<keyof SpecRegistry, string>;
 
+const VITEST_PEER_RANGE = ">=4.0.0 <6";
 const MIN_DISTINCT = 20;
 const SCENARIO_RUNS = 20;
 const TOP_UP_BUDGET = 200;
+
+type VitestApi = Pick<typeof VitestModule, "afterAll" | "beforeAll" | "test">;
+const localRequire = createRequire(import.meta.url);
+let cachedVitest: VitestApi | undefined;
+
+const resolveVitestEntry = (req: NodeJS.Require): string => {
+  const pkgPath = req.resolve("vitest/package.json");
+  const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+    readonly exports?: {
+      readonly "."?:
+        | string
+        | {
+            readonly default?: string;
+            readonly import?: string | { readonly default?: string };
+          };
+    };
+    readonly module?: string;
+  };
+  const rootExport = pkg.exports?.["."];
+  let entry: string | undefined;
+  if (typeof rootExport === "string") {
+    entry = rootExport;
+  } else if (rootExport !== undefined) {
+    if (typeof rootExport.import === "string") {
+      entry = rootExport.import;
+    } else if (typeof rootExport.import?.default === "string") {
+      entry = rootExport.import.default;
+    } else if (typeof rootExport.default === "string") {
+      entry = rootExport.default;
+    }
+  }
+  return path.resolve(path.dirname(pkgPath), entry ?? pkg.module ?? "./dist/index.js");
+};
+
+const loadVitest = (caller: "property" | "scenario"): VitestApi => {
+  if (cachedVitest !== undefined) return cachedVitest;
+  const cwdManifest = path.join(process.cwd(), "package.json");
+  let resolved: VitestApi | undefined;
+  let cause: unknown;
+  if (existsSync(cwdManifest)) {
+    try {
+      const cwdRequire = createRequire(cwdManifest);
+      resolved = cwdRequire(resolveVitestEntry(cwdRequire)) as VitestApi;
+    } catch {
+      // Fall through to package-local resolution.
+    }
+  }
+  if (resolved === undefined) {
+    try {
+      resolved = localRequire(resolveVitestEntry(localRequire)) as VitestApi;
+    } catch (err) {
+      cause = err;
+    }
+  }
+  if (resolved === undefined) {
+    throw new Error(
+      `${caller}() requires optional peer dependency "vitest" (${VITEST_PEER_RANGE}). Install it with your package manager (e.g., npm install -D vitest).`,
+      { cause }
+    );
+  }
+  cachedVitest = resolved;
+  return resolved;
+};
 
 const isPromiseLike = (v: unknown): v is PromiseLike<unknown> =>
   (typeof v === "object" || typeof v === "function") && v !== null && "then" in v && typeof (v as { then?: unknown }).then === "function";
@@ -36,15 +103,21 @@ const assertMinDistinct = (distinctCount: number, kind: string, name: string): v
   }
 };
 
-const addTest = (title: string, fn: () => void | Promise<void>, timeout: number | undefined): void => {
-  if (timeout !== undefined) test(title, fn, timeout);
-  else test(title, fn);
+const addTest = (
+  testFn: VitestApi["test"],
+  title: string,
+  fn: () => void | Promise<void>,
+  timeout: number | undefined
+): void => {
+  if (timeout !== undefined) testFn(title, fn, timeout);
+  else testFn(title, fn);
 };
 
 const runProperty = <Spec extends string, X, const R, const E extends Immutable<R>>(
   options: PropertyOptions<Spec, X, R, E>
 ): void => {
   const title = validateHeader(options.spec, options.name, "property");
+  const { test } = loadVitest("property");
   const check = (input: X): void => {
     const { sample, check: compare } = prepareCase(input, options.want);
     const actual = options.run(sample);
@@ -54,12 +127,13 @@ const runProperty = <Spec extends string, X, const R, const E extends Immutable<
   if ("cases" in options && options.cases !== undefined) {
     if (options.cases.length < 2) throw new RangeError("property() cases requires at least 2 items");
     const cases = options.cases;
-    addTest(title, () => { for (const input of cases) check(input); }, options.timeout);
+    addTest(test, title, () => { for (const input of cases) check(input); }, options.timeout);
     return;
   }
   const arbitrary = options.arb;
   if (!arbitrary) throw new TypeError("property() requires arb or cases");
   addTest(
+    test,
     title,
     () => {
       const seen = new Set<string>();
@@ -90,6 +164,7 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
   options: ScenarioOptions<Spec, W, X, R, E>
 ): void => {
   const title = validateHeader(options.spec, options.name, "scenario");
+  const { afterAll, beforeAll, test } = loadVitest("scenario");
   const ctrl = getController(options.boundary, options.name);
   let entered = false;
   const openHook = async (): Promise<void> => {
@@ -114,6 +189,7 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
     afterAll(closeHook);
   }
   addTest(
+    test,
     title,
     async () => {
       const world = await acquireBoundary(ctrl);

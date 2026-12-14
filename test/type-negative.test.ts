@@ -63,13 +63,17 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2322", fixture: "promise-unknown.ts" },
   { expectedCode: "TS2322", fixture: "function-evidence.ts" },
   { expectedCode: "TS2322", fixture: "single-case-property.ts" },
-  { expectedCode: "TS2345", fixture: "dom-non-locator.ts" },
+  { expectedCode: "TS2769", fixture: "dom-non-locator.ts" },
+  { expectedCode: "TS2339", fixture: "dom-page-to-be.ts" },
+  { expectedCode: "TS2339", fixture: "dom-locator-to-be-truthy.ts" },
+  { expectedCode: "TS2339", fixture: "dom-page-rejects.ts" },
   { expectedCode: "TS2820", fixture: "unknown-spec-id.ts" },
   { expectedCode: "TS2322", fixture: "unknown-tag.ts" },
   { expectedCode: "TS2322", fixture: "spec-registry-dist.ts" },
   { expectedCode: "TS2353", fixture: "num-runs-property.ts" },
   { expectedCode: "TS2353", fixture: "num-runs-scenario.ts" },
   { expectedCode: "TS2322", fixture: "walk-unknown-spec-id.ts" },
+  { expectedCode: "TS2322", fixture: "playwright-dialect-unknown-spec.ts" },
 ];
 
 property({

@@ -3,18 +3,36 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { prepareCase } from "./compare.js";
 import { validateHeader } from "./types.js";
+const PLAYWRIGHT_PEER_RANGE = ">=1.50.0 <2";
 const localRequire = createRequire(import.meta.url);
+let cachedPlaywright;
 const loadPlaywright = () => {
+    if (cachedPlaywright !== undefined)
+        return cachedPlaywright;
     const cwdManifest = path.join(process.cwd(), "package.json");
+    let resolved;
+    let cause;
     if (existsSync(cwdManifest)) {
         try {
-            return createRequire(cwdManifest)("@playwright/test");
+            resolved = createRequire(cwdManifest)("@playwright/test");
         }
         catch {
-            return localRequire("@playwright/test");
+            // Fall through to package-local resolution.
         }
     }
-    return localRequire("@playwright/test");
+    if (resolved === undefined) {
+        try {
+            resolved = localRequire("@playwright/test");
+        }
+        catch (err) {
+            cause = err;
+        }
+    }
+    if (resolved === undefined) {
+        throw new Error(`walk() requires optional peer dependency "@playwright/test" (${PLAYWRIGHT_PEER_RANGE}). Install it with your package manager (e.g., npm install -D @playwright/test).`, { cause });
+    }
+    cachedPlaywright = resolved;
+    return resolved;
 };
 function registerPlaywrightTest(pw, title, fn) {
     const original = Error.captureStackTrace;
@@ -23,7 +41,7 @@ function registerPlaywrightTest(pw, title, fn) {
         return;
     }
     Error.captureStackTrace = (target, opt) => {
-        original(target, opt ?? registerPlaywrightTest);
+        original(target, opt ?? runWalk);
     };
     try {
         pw.test(title, fn);
@@ -32,10 +50,12 @@ function registerPlaywrightTest(pw, title, fn) {
         Error.captureStackTrace = original;
     }
 }
-export function walk(options) {
+const runWalk = (options) => {
     const title = validateHeader(options.spec, options.name, "walk");
     const pw = loadPlaywright();
-    const dom = (target, messageOrOptions) => pw.expect(target, messageOrOptions);
+    function dom(target, messageOrOptions) {
+        return pw.expect(target, messageOrOptions);
+    }
     registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
         if (options.timeout !== undefined)
             testInfo.setTimeout(options.timeout);
@@ -53,4 +73,14 @@ export function walk(options) {
         }
         await run(undefined);
     });
+};
+export function createPlaywrightDialect() {
+    return {
+        walk: (options) => {
+            runWalk(options);
+        },
+    };
+}
+export function walk(options) {
+    runWalk(options);
 }
