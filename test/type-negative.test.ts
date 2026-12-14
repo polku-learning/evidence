@@ -1,13 +1,21 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { property } from "../src/index.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const TSC = path.join(ROOT, "node_modules/.bin/tsc");
+const FIXTURE_DIR = path.join(ROOT, "test/fixtures/negative");
+const AUGMENTATION_PATTERN = /\bdeclare\s+(?:module|global)\b/;
 
-const runTsc = (fixture: string): { readonly code: number; readonly lines: readonly string[] } => {
-  const file = path.join(ROOT, "test/fixtures/negative", fixture);
+interface TscResult {
+  readonly code: number;
+  readonly lines: readonly string[];
+}
+
+const runTsc = (fixtures: readonly string[]): TscResult => {
+  const files = fixtures.map((fixture) => path.join(FIXTURE_DIR, fixture));
   const res = spawnSync(
     TSC,
     [
@@ -31,7 +39,7 @@ const runTsc = (fixture: string): { readonly code: number; readonly lines: reado
       "--moduleResolution",
       "bundler",
       "--skipLibCheck",
-      file,
+      ...files,
     ],
     { cwd: ROOT, encoding: "utf8" }
   );
@@ -45,6 +53,7 @@ const runTsc = (fixture: string): { readonly code: number; readonly lines: reado
 interface NegativeCase {
   readonly expectedCode: string;
   readonly fixture: string;
+  readonly isolated?: boolean;
 }
 
 const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] = [
@@ -66,17 +75,37 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2345", fixture: "dom-non-locator.ts" },
   { expectedCode: "TS2820", fixture: "unknown-spec-id.ts" },
   { expectedCode: "TS2322", fixture: "unknown-tag.ts" },
-  { expectedCode: "TS2322", fixture: "spec-registry-dist.ts" },
+  { expectedCode: "TS2322", fixture: "spec-registry-dist.ts", isolated: true },
   { expectedCode: "TS2353", fixture: "num-runs-property.ts" },
   { expectedCode: "TS2353", fixture: "num-runs-scenario.ts" },
-  { expectedCode: "TS2322", fixture: "walk-unknown-spec-id.ts" },
+  { expectedCode: "TS2322", fixture: "walk-unknown-spec-id.ts", isolated: true },
 ];
+
+let batchedResult: TscResult | undefined;
+
+const getBatchedResult = (): TscResult => {
+  if (batchedResult === undefined) {
+    const batchedFixtures = NEGATIVE_CASES.filter((entry) => !entry.isolated).map(
+      (entry) => entry.fixture
+    );
+    for (const fixture of batchedFixtures) {
+      const source = readFileSync(path.join(FIXTURE_DIR, fixture), "utf8");
+      if (AUGMENTATION_PATTERN.test(source)) {
+        throw new Error(
+          `Negative fixture "${fixture}" contains module/global augmentation and must set isolated: true`
+        );
+      }
+    }
+    batchedResult = runTsc(batchedFixtures);
+  }
+  return batchedResult;
+};
 
 property({
   cases: NEGATIVE_CASES,
   name: "rejects all adversarial negative fixtures with expected tsc error codes",
   run: (entry) => {
-    const result = runTsc(entry.fixture);
+    const result = entry.isolated ? runTsc([entry.fixture]) : getBatchedResult();
     const srcErrors = result.lines.filter(
       (line) => line.startsWith("src/") || line.startsWith("dist/")
     );
