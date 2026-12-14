@@ -2,7 +2,7 @@ import * as fc from "fast-check";
 import { afterAll, beforeAll, test } from "vitest";
 import { arb } from "./arb.js";
 import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
-import { assertEvidenceEqual, stableKey } from "./compare.js";
+import { prepareCase, stableKey } from "./compare.js";
 import { validateHeader } from "./types.js";
 import type {
   Evidence, Immutable, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly,
@@ -46,9 +46,10 @@ const runProperty = <Spec extends string, X, const R, const E extends Immutable<
 ): void => {
   const title = validateHeader(options.spec, options.name, "property");
   const check = (input: X): void => {
-    const actual = options.run(input);
+    const { sample, check: compare } = prepareCase(input, options.want);
+    const actual = options.run(sample);
     if (isPromiseLike(actual)) throw new TypeError("property() must be synchronous");
-    assertEvidenceEqual(actual, options.want(input), input);
+    compare(actual);
   };
   if ("cases" in options && options.cases !== undefined) {
     if (options.cases.length < 2) throw new RangeError("property() cases requires at least 2 items");
@@ -116,11 +117,12 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
     title,
     async () => {
       const world = await acquireBoundary(ctrl);
+      const check = async (input: X): Promise<void> => {
+        const { sample, check: compare } = prepareCase(input, options.want);
+        compare(await options.run(world, sample));
+      };
       if ("arb" in options && options.arb !== undefined) {
         const seen = new Set<string>();
-        const check = async (input: X): Promise<void> => {
-          assertEvidenceEqual(await options.run(world, input), options.want(input), input);
-        };
         await fc.assert(
           fc.asyncProperty(options.arb, async (input) => {
             seen.add(stableKey(input));
@@ -143,10 +145,10 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
       }
       if ("cases" in options && options.cases !== undefined) {
         if (options.cases.length === 0) throw new RangeError("scenario() cases requires at least 1 item");
-        for (const input of options.cases) assertEvidenceEqual(await options.run(world, input), options.want(input), input);
+        for (const input of options.cases) await check(input);
         return;
       }
-      assertEvidenceEqual(await options.run(world, undefined as X), options.want(undefined as X));
+      await check(undefined as X);
     },
     options.timeout
   );
