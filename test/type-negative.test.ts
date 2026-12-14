@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
-import { property } from "../src/index.ts";
+import { property } from "../src/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const TSC = path.join(ROOT, "node_modules/.bin/tsc");
@@ -19,7 +19,6 @@ const runTsc = (fixture: string): { readonly code: number; readonly lines: reado
       "--exactOptionalPropertyTypes",
       "--noUncheckedIndexedAccess",
       "--noImplicitReturns",
-      "--allowImportingTsExtensions",
       "--target",
       "es2023",
       "--lib",
