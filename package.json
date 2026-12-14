@@ -29,7 +29,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit --pretty false",
-    "test": "vitest run"
+    "test": "vitest run",
+    "verify:docs": "vitest run test/readme-drift.test.ts"
   },
   "dependencies": {
     "fast-check": "^4.10.3"
