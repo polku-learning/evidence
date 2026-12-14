@@ -4,17 +4,27 @@ import path from "node:path";
 import { prepareCase } from "./compare.js";
 import { validateHeader } from "./types.js";
 const localRequire = createRequire(import.meta.url);
+const playwrightByCwd = new Map();
 const loadPlaywright = () => {
-    const cwdManifest = path.join(process.cwd(), "package.json");
+    const cwd = process.cwd();
+    const cached = playwrightByCwd.get(cwd);
+    if (cached !== undefined)
+        return cached;
+    const cwdManifest = path.join(cwd, "package.json");
+    let resolved;
     if (existsSync(cwdManifest)) {
         try {
-            return createRequire(cwdManifest)("@playwright/test");
+            resolved = createRequire(cwdManifest)("@playwright/test");
         }
         catch {
-            return localRequire("@playwright/test");
+            resolved = localRequire("@playwright/test");
         }
     }
-    return localRequire("@playwright/test");
+    else {
+        resolved = localRequire("@playwright/test");
+    }
+    playwrightByCwd.set(cwd, resolved);
+    return resolved;
 };
 function registerPlaywrightTest(pw, title, fn) {
     const original = Error.captureStackTrace;

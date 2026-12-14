@@ -9,17 +9,27 @@ import { validateHeader } from "./types.ts";
 import type { Evidence, Immutable, SyncOnly } from "./types.ts";
 
 const localRequire = createRequire(import.meta.url);
+const playwrightByCwd = new Map<string, typeof PlaywrightModule>();
 
 const loadPlaywright = (): typeof PlaywrightModule => {
-  const cwdManifest = path.join(process.cwd(), "package.json");
+  const cwd = process.cwd();
+  const cached = playwrightByCwd.get(cwd);
+  if (cached !== undefined) return cached;
+
+  const cwdManifest = path.join(cwd, "package.json");
+  let resolved: typeof PlaywrightModule;
   if (existsSync(cwdManifest)) {
     try {
-      return createRequire(cwdManifest)("@playwright/test") as typeof PlaywrightModule;
+      resolved = createRequire(cwdManifest)("@playwright/test") as typeof PlaywrightModule;
     } catch {
-      return localRequire("@playwright/test") as typeof PlaywrightModule;
+      resolved = localRequire("@playwright/test") as typeof PlaywrightModule;
     }
+  } else {
+    resolved = localRequire("@playwright/test") as typeof PlaywrightModule;
   }
-  return localRequire("@playwright/test") as typeof PlaywrightModule;
+
+  playwrightByCwd.set(cwd, resolved);
+  return resolved;
 };
 
 export type DomExpect = <T extends Locator | Page>(
