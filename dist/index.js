@@ -50,7 +50,8 @@ const runProperty = (options) => {
     addTest(title, () => {
         const seen = new Set();
         fc.assert(fc.property(arbitrary, (input) => {
-            seen.add(stableKey(input));
+            if (seen.size < MIN_DISTINCT)
+                seen.add(stableKey(input));
             check(input);
         }), fcParams(undefined, options.seed));
         if (seen.size < MIN_DISTINCT) {
@@ -105,7 +106,8 @@ const runScenario = (options) => {
         if ("arb" in options && options.arb !== undefined) {
             const seen = new Set();
             await fc.assert(fc.asyncProperty(options.arb, async (input) => {
-                seen.add(stableKey(input));
+                if (seen.size < MIN_DISTINCT)
+                    seen.add(stableKey(input));
                 await check(input);
             }), fcParams(SCENARIO_RUNS, options.seed));
             if (seen.size < MIN_DISTINCT) {

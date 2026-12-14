@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { inspect } from "node:util";
 
 import { enterBoundary, getController, leaveBoundary } from "../src/boundary-store.ts";
 import { assertEvidenceEqual, assertValidEvidence } from "../src/compare.ts";
@@ -237,5 +238,30 @@ property({
   want: () => ({
     exitZero: false,
     hasMinDistinctError: true,
+  }),
+});
+
+let stableKeyInspectCalls = 0;
+let stableKeyRunCount = 0;
+
+property({
+  arb: arb.integer({ max: 1_000_000, min: 0 }).map((n) => ({
+    n,
+    [inspect.custom]() {
+      stableKeyInspectCalls += 1;
+      return `tracked:${stableKeyRunCount + 1}:${n}`;
+    },
+  })),
+  name: "stops calling stableKey once distinct inputs reach MIN_DISTINCT",
+  run: () => {
+    stableKeyRunCount += 1;
+    return {
+      inspectCalls: stableKeyInspectCalls,
+    };
+  },
+  seed: 42,
+  spec: ["evidence.runtime.stablekey-guard"],
+  want: () => ({
+    inspectCalls: Math.min(stableKeyRunCount, 20),
   }),
 });

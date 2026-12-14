@@ -65,7 +65,7 @@ const runProperty = <Spec extends string, X, const R, const E extends Immutable<
       const seen = new Set<string>();
       fc.assert(
         fc.property(arbitrary, (input) => {
-          seen.add(stableKey(input));
+          if (seen.size < MIN_DISTINCT) seen.add(stableKey(input));
           check(input);
         }),
         fcParams(undefined, options.seed)
@@ -125,7 +125,7 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
         const seen = new Set<string>();
         await fc.assert(
           fc.asyncProperty(options.arb, async (input) => {
-            seen.add(stableKey(input));
+            if (seen.size < MIN_DISTINCT) seen.add(stableKey(input));
             await check(input);
           }),
           fcParams(SCENARIO_RUNS, options.seed)
