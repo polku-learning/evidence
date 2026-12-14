@@ -8,7 +8,7 @@ import type {
   PageAssertionsToHaveScreenshotOptions,
   TestInfo,
 } from "@playwright/test";
-import { assertEvidenceEqual } from "./compare.ts";
+import { prepareCase } from "./compare.ts";
 import type { SpecId } from "./index.ts";
 import { validateHeader } from "./types.ts";
 import type { Evidence, Immutable, NonEmptySpec, SyncOnly } from "./types.ts";
@@ -448,12 +448,16 @@ const runWalk = <Spec extends string, const R, const E extends Immutable<R>, X =
   registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
     if (options.timeout !== undefined) testInfo.setTimeout(options.timeout);
     const ctx: WalkContext = { dom, page, testInfo };
+    const run = async (input: X): Promise<void> => {
+      const { sample, check } = prepareCase(input, options.want);
+      check(await options.run(ctx, sample));
+    };
     if ("cases" in options && options.cases !== undefined) {
       if (options.cases.length === 0) throw new RangeError("walk() cases requires at least 1 item");
-      for (const input of options.cases) assertEvidenceEqual(await options.run(ctx, input), options.want(input), input);
+      for (const input of options.cases) await run(input);
       return;
     }
-    assertEvidenceEqual(await options.run(ctx, undefined as X), options.want(undefined as X));
+    await run(undefined as X);
   });
 };
 
