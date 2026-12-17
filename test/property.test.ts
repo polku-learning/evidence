@@ -24,6 +24,15 @@ property({
 });
 
 property({
+  arb: arb.integer({ max: 1000, min: -1000 }),
+  name: "accepts seed on arb property",
+  run: (n) => ({ doubled: n * 2 }),
+  seed: 42,
+  spec: ["evidence.prop.arb.seed"],
+  want: (n) => ({ doubled: n + n }),
+});
+
+property({
   cases: [1, 5, 42],
   name: "result chaining returns early failure object cleanly",
   run: (n) => {

@@ -81,6 +81,22 @@ scenario({
 });
 
 scenario({
+  arb: arb.integer({ max: 50, min: 1 }),
+  boundary: memoryBoundary,
+  name: "accepts seed on arb scenario",
+  run: async (world, n) => ({
+    openCount: world.openCalls(),
+    stored: await world.put(`s-${n}`, n * 3),
+  }),
+  seed: 42,
+  spec: ["evidence.scenario.arb.seed"],
+  want: (n) => ({
+    openCount: 1,
+    stored: n * 3,
+  }),
+});
+
+scenario({
   boundary: memoryBoundary,
   name: "captures async rejections as tagged evidence",
   run: async (world) => {
