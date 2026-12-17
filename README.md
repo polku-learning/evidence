@@ -106,3 +106,26 @@ declare module "@polku/evidence" {
   }
 }
 ```
+
+### Input isolation and custom cloning
+
+`property`, `scenario`, and `walk` deep-clone each input into separate copies for `run` and `want` while keeping the original value for diff reporting. Prototypes, built-in types (`Date`, `RegExp`, `URL`, `URLSearchParams`, `Map`, `Set`, `ArrayBuffer`, `DataView`, TypedArrays, `Error`), cyclic references, null-prototype objects, and symbol-keyed properties are preserved; primitives and functions are passed through unchanged.
+
+If an input object implements `fast-check`'s `fc.cloneMethod` (including `arb.commands`, `arb.scheduler`, or custom classes), `@polku/evidence` delegates cloning to `value[fc.cloneMethod]()`. Because `Object.create` cannot copy ES private `#fields`, custom classes that store state in `#fields` should implement `[fc.cloneMethod]()` from `fast-check` so `run` and `want` receive isolated instances:
+
+```ts
+import { cloneMethod } from "fast-check";
+
+class Counter {
+  #count: number;
+  constructor(count: number) {
+    this.#count = count;
+  }
+  inc(): number {
+    return ++this.#count;
+  }
+  [cloneMethod](): Counter {
+    return new Counter(this.#count);
+  }
+}
+```

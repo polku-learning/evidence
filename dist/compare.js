@@ -1,4 +1,5 @@
 import { inspect, isDeepStrictEqual } from "node:util";
+import { cloneInput } from "./clone.js";
 const MISSING_RUN_EVIDENCE = "run did not return evidence. Return a concrete value on every path; on early failure, return the failure object itself.";
 const MISSING_WANT_EVIDENCE = "want did not return evidence. Return a concrete expected value on every path.";
 const isPlainObject = (v) => {
@@ -72,8 +73,8 @@ export const assertEvidenceEqual = (actual, expected, input) => {
     throw err;
 };
 export const prepareCase = (input, want) => {
-    const sample = structuredClone(input);
-    const expectedInput = structuredClone(sample);
+    const sample = cloneInput(input);
+    const expectedInput = cloneInput(input);
     return {
         sample,
         check: (actual) => assertEvidenceEqual(actual, want(expectedInput), input),
