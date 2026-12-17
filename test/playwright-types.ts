@@ -31,4 +31,30 @@ export const registerWalkTypecheckExamples = (): void => {
     spec: ["evidence.walk.cases"],
     want: (route) => ({ path: route }),
   });
+
+  const walkUnionHelper = (n: number): { readonly n: number; readonly status: "ok" | "err" } => ({
+    n,
+    status: "ok",
+  });
+
+  const walkStringHelper = (n: number): { readonly n: number; readonly status: string } => ({
+    n,
+    status: "ok",
+  });
+
+  walk({
+    cases: [1, 2],
+    name: "accepts wider union helper return type in walk want",
+    run: async (_ctx, n) => ({ n, status: "ok" }),
+    spec: ["evidence.walk.wider-union"],
+    want: (n) => walkUnionHelper(n),
+  });
+
+  walk({
+    cases: [1, 2],
+    name: "accepts wider string helper return type in walk want",
+    run: async (_ctx, n) => ({ n, status: "ok" }),
+    spec: ["evidence.walk.wider-string"],
+    want: (n) => walkStringHelper(n),
+  });
 };

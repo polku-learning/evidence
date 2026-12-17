@@ -70,6 +70,15 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2353", fixture: "num-runs-property.ts" },
   { expectedCode: "TS2353", fixture: "num-runs-scenario.ts" },
   { expectedCode: "TS2322", fixture: "walk-unknown-spec-id.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-variable-property.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-helper-property.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-nested-object.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-array-element.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-union-branch.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-scenario.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-walk.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-dialect.ts" },
+  { expectedCode: "TS2322", fixture: "disjoint-literal-want.ts" },
 ];
 
 property({

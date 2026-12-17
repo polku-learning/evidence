@@ -4,9 +4,37 @@ export type NonEmptySpec<Spec extends string = SpecId> = readonly [Spec, ...Spec
 type Bad = undefined | void | null | boolean | symbol | Function;
 type IsEmpty<T> = T extends readonly [] ? true : T extends object ? {} extends T ? true : false : false;
 export type Evidence<T> = [unknown] extends [T] ? never : [Extract<T, Bad>] extends [never] ? true extends IsEmpty<T> ? never : unknown : never;
+type Leaf = string | number | boolean | bigint | symbol | null | undefined | Function | Date | RegExp | Uint8Array | ReadonlyMap<never, unknown> | ReadonlySet<never>;
 export type Immutable<T> = T extends string | number | boolean | bigint | symbol | null | undefined | Function | Date | RegExp | Uint8Array | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown> ? T : T extends object ? {
     readonly [K in keyof T]: Immutable<T[K]>;
 } : T;
+type IsUnion<T, Copy = T> = T extends unknown ? ([Copy] extends [T] ? false : true) : never;
+type WidenPrimitive<T> = T extends string ? ([keyof T] extends [keyof string] ? string : T) : T extends number ? ([keyof T] extends [keyof number] ? number : T) : T extends bigint ? ([keyof T] extends [keyof bigint] ? bigint : T) : T extends boolean ? ([keyof T] extends [keyof boolean] ? boolean : T) : T;
+type WidenImmutable<T> = T extends Leaf ? WidenPrimitive<T> : T extends object ? {
+    readonly [K in keyof T]: WidenImmutable<T[K]>;
+} : T;
+export type WantBase<R> = true extends IsUnion<R> ? Immutable<R> : WidenImmutable<R>;
+type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never;
+type TupleFailure<R extends readonly unknown[], E extends readonly unknown[]> = {
+    [K in keyof E]: K extends keyof R ? ([NoExtraKeysCheck<R[K], E[K]>] extends [never] ? never : K) : K;
+}[number];
+type CheckArrayPair<R, E extends readonly unknown[]> = R extends readonly unknown[] ? number extends E["length"] ? NoExtraKeysCheck<R[number], E[number]> extends readonly [infer F] ? [readonly F[]] : never : number extends R["length"] ? NoExtraKeysCheck<R[number], E[number]> extends readonly [infer F] ? [readonly F[]] : never : [TupleFailure<R, E>] extends [never] ? never : [{
+    readonly [K in keyof E]: K extends keyof R ? NoExtraKeys<R[K], E[K]> : never;
+}] : [never];
+type FailingObjectKeys<R, E> = {
+    [K in keyof E]: K extends keyof R ? ([NoExtraKeysCheck<R[K], E[K]>] extends [never] ? never : K) : K;
+}[keyof E];
+type CheckObjectPair<R, E> = R extends Leaf | readonly unknown[] ? [never] : R extends object ? [FailingObjectKeys<R, E>] extends [never] ? never : [
+    {
+        readonly [K in FailingObjectKeys<R, E>]?: K extends keyof R ? NoExtraKeys<R[K], E[K]> : never;
+    }
+] : [never];
+type CheckSinglePair<R, E> = [E] extends [Leaf] ? ([Extract<R, E> | Extract<E, R>] extends [never] ? [never] : never) : E extends readonly unknown[] ? CheckArrayPair<R, E> : E extends object ? CheckObjectPair<R, E> : [never];
+type HasValidMatch<R, E> = R extends unknown ? ([CheckSinglePair<R, E>] extends [never] ? true : never) : never;
+type CheckAgainstUnionR<R, E> = [HasValidMatch<R, E>] extends [never] ? [R extends unknown ? (CheckSinglePair<R, E> extends readonly [infer F] ? F : never) : never] : never;
+type NoExtraKeysCheck<R, E> = [E] extends [never] ? never : [E] extends [Leaf] ? CheckAgainstUnionR<R, E> : E extends unknown ? CheckAgainstUnionR<R, E> : never;
+type HasNeverFailure<C> = C extends readonly [infer F] ? ([F] extends [never] ? true : never) : never;
+export type NoExtraKeys<R, E> = [unknown] extends [R] ? unknown : [NoExtraKeysCheck<R, E>] extends [never] ? unknown : [HasNeverFailure<NoExtraKeysCheck<R, E>>] extends [never] ? UnionToIntersection<NoExtraKeysCheck<R, E> extends readonly [infer F] ? F : never> : never;
 export type SyncOnly<R> = [unknown] extends [R] ? never : [Extract<R, PromiseLike<unknown>>] extends [never] ? unknown : never;
 declare const BOUNDARY_BRAND: unique symbol;
 declare const BOUNDARY_WORLD: unique symbol;
@@ -15,7 +43,7 @@ export interface RuntimeBoundary<K extends string = string, W = unknown> {
     readonly [BOUNDARY_WORLD]?: () => W;
     readonly kind: K;
 }
-export type PropertyOptions<Spec extends string, X, R, E extends Immutable<R>> = ({
+export type PropertyOptions<Spec extends string, X, R, E extends WantBase<R>> = ({
     readonly arb: Arbitrary<X>;
     readonly cases?: never;
 } | {
@@ -27,9 +55,9 @@ export type PropertyOptions<Spec extends string, X, R, E extends Immutable<R>> =
     readonly seed?: number;
     readonly spec: NonEmptySpec<Spec>;
     readonly timeout?: number;
-    readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
+    readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
 };
-export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>> = ({
+export type ScenarioOptions<Spec extends string, W, X, R, E extends WantBase<R>> = ({
     readonly arb: Arbitrary<X>;
     readonly cases?: never;
 } | {
@@ -45,7 +73,7 @@ export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>
     readonly seed?: number;
     readonly spec: NonEmptySpec<Spec>;
     readonly timeout?: number;
-    readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
+    readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
 };
 export declare const validateHeader: (spec: readonly string[], name: string, kind: string) => string;
 export {};
