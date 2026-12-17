@@ -114,3 +114,39 @@ property({
   spec: ["evidence.prop.cases"],
   want: (input) => input.row.n + 1,
 });
+
+const leadingTuple = (n: number): readonly [number, ...number[]] => [n, n + 1];
+const trailingTuple = (n: number): [...number[], number] => [n, n + 2];
+const wrappedItems = (n: number): { readonly items: number[] } => ({ items: n > 0 ? [n] : [] });
+
+property({
+  cases: [1, 2],
+  name: "accepts fixed non-empty tuples as evidence",
+  run: (n): [number, number] => [n, n * 2],
+  spec: ["evidence.prop.tuples.fixed"],
+  want: (n): readonly [number, number] => [n, n * 2],
+});
+
+property({
+  cases: [1, 2],
+  name: "accepts leading non-empty variadic tuples as evidence",
+  run: (n) => leadingTuple(n),
+  spec: ["evidence.prop.tuples.leading"],
+  want: (n) => leadingTuple(n),
+});
+
+property({
+  cases: [1, 2],
+  name: "accepts trailing non-empty variadic tuples as evidence",
+  run: (n) => trailingTuple(n),
+  spec: ["evidence.prop.tuples.trailing"],
+  want: (n) => trailingTuple(n),
+});
+
+property({
+  cases: [0, 3],
+  name: "accepts structured objects with array fields as evidence",
+  run: (n) => wrappedItems(n),
+  spec: ["evidence.prop.object-with-array"],
+  want: (n) => wrappedItems(n),
+});
