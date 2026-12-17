@@ -133,7 +133,7 @@ const runScenario = (options) => {
         await check(undefined);
     }, options.timeout);
 };
-export function createDialect() {
+export function createDialect(..._guard) {
     return {
         arb,
         property: (options) => { runProperty(options); },

@@ -6,7 +6,7 @@ import type { Locator, Page, TestInfo } from "@playwright/test";
 import { prepareCase } from "./compare.ts";
 import type { SpecId } from "./index.ts";
 import { validateHeader } from "./types.ts";
-import type { Evidence, Immutable, SyncOnly } from "./types.ts";
+import type { Evidence, Immutable, NonEmptySpec, SyncOnly, ValidSpecArgs } from "./types.ts";
 
 const localRequire = createRequire(import.meta.url);
 
@@ -33,16 +33,20 @@ export interface WalkContext {
   readonly testInfo: TestInfo;
 }
 
-export type WalkOptions<R, E extends Immutable<R>, X = void> = (
+export type WalkOptions<R, E extends Immutable<R>, X = void, Spec extends string = SpecId> = (
   | { readonly cases: readonly [X, ...X[]] }
   | { readonly cases?: never }
 ) & {
   readonly name: string;
   readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
-  readonly spec: readonly [SpecId, ...SpecId[]];
+  readonly spec: NonEmptySpec<Spec>;
   readonly timeout?: number;
   readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 };
+
+export interface PlaywrightDialect<Spec extends string = SpecId> {
+  walk<const R, const E extends Immutable<R>, X = void>(options: WalkOptions<R, E, X, Spec>): void;
+}
 
 function registerPlaywrightTest(
   pw: typeof PlaywrightModule,
@@ -55,7 +59,7 @@ function registerPlaywrightTest(
     return;
   }
   Error.captureStackTrace = (target, opt) => {
-    original(target, opt ?? registerPlaywrightTest);
+    original(target, opt ?? runWalk);
   };
   try {
     pw.test(title, fn);
@@ -64,8 +68,8 @@ function registerPlaywrightTest(
   }
 }
 
-export function walk<const R, const E extends Immutable<R>, X = void>(
-  options: WalkOptions<R, E, X>
+function runWalk<Spec extends string, const R, const E extends Immutable<R>, X = void>(
+  options: WalkOptions<R, E, X, Spec>
 ): void {
   const title = validateHeader(options.spec, options.name, "walk");
   const pw = loadPlaywright();
@@ -84,4 +88,18 @@ export function walk<const R, const E extends Immutable<R>, X = void>(
     }
     await run(undefined as X);
   });
+}
+
+export function createPlaywrightDialect<Spec extends string = SpecId>(
+  ..._guard: ValidSpecArgs<Spec>
+): PlaywrightDialect<Spec> {
+  return {
+    walk: (options) => { runWalk(options); },
+  };
+}
+
+export function walk<const R, const E extends Immutable<R>, X = void>(
+  options: WalkOptions<R, E, X, SpecId>
+): void {
+  runWalk(options);
 }

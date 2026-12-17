@@ -5,14 +5,14 @@ import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./
 import { prepareCase, stableKey } from "./compare.ts";
 import { validateHeader } from "./types.ts";
 import type {
-  Evidence, Immutable, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions,
+  Evidence, Immutable, NonBlankSpec, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, ValidSpec, ValidSpecArgs,
 } from "./types.ts";
 
 export interface SpecRegistry {}
 
-export type SpecId = keyof SpecRegistry extends never
+export type SpecId = [NonBlankSpec<Extract<keyof SpecRegistry, string>>] extends [never]
   ? string
-  : Extract<keyof SpecRegistry, string>;
+  : NonBlankSpec<Extract<keyof SpecRegistry, string>>;
 
 const MIN_DISTINCT = 20;
 const SCENARIO_RUNS = 20;
@@ -160,7 +160,9 @@ export interface Dialect<Spec extends string = SpecId> {
   scenario<W, const R, const E extends Immutable<R>, X = void>(options: ScenarioOptions<Spec, W, X, R, E>): void;
 }
 
-export function createDialect<Spec extends string = SpecId>(): Dialect<Spec> {
+export function createDialect<Spec extends string = SpecId>(
+  ..._guard: ValidSpecArgs<Spec>
+): Dialect<Spec> {
   return {
     arb,
     property: (options) => { runProperty(options); },
@@ -181,4 +183,4 @@ export function scenario<W, const R, const E extends Immutable<R>, X = void>(
 }
 
 export { arb };
-export type { Evidence, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions };
+export type { Evidence, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, ValidSpec, ValidSpecArgs };
