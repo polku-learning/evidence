@@ -2,7 +2,7 @@ import * as fc from "fast-check";
 import { afterAll, beforeAll, test } from "vitest";
 import { arb } from "./arb.ts";
 import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.ts";
-import { prepareCase, stableKey } from "./compare.ts";
+import { assertEvidenceEqual, prepareCase, stableKey } from "./compare.ts";
 import { validateHeader } from "./types.ts";
 import type {
   Evidence, Immutable, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions,
@@ -117,11 +117,11 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
     title,
     async () => {
       const world = await acquireBoundary(ctrl);
-      const check = async (input: X): Promise<void> => {
-        const { sample, check: compare } = prepareCase(input, options.want);
-        compare(await options.run(world, sample));
-      };
       if ("arb" in options && options.arb !== undefined) {
+        const check = async (input: X): Promise<void> => {
+          const { sample, check: compare } = prepareCase(input, options.want);
+          compare(await options.run(world, sample));
+        };
         const seen = new Set<string>();
         await fc.assert(
           fc.asyncProperty(options.arb, async (input) => {
@@ -145,10 +145,13 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
       }
       if ("cases" in options && options.cases !== undefined) {
         if (options.cases.length === 0) throw new RangeError("scenario() cases requires at least 1 item");
-        for (const input of options.cases) await check(input);
+        for (const input of options.cases) {
+          const { sample, check: compare } = prepareCase(input, options.want);
+          compare(await options.run(world, sample));
+        }
         return;
       }
-      await check(undefined as X);
+      assertEvidenceEqual(await options.run(world), options.want());
     },
     options.timeout
   );

@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import type * as PlaywrightModule from "@playwright/test";
 import type { Locator, Page, TestInfo } from "@playwright/test";
-import { prepareCase } from "./compare.ts";
+import { assertEvidenceEqual, prepareCase } from "./compare.ts";
 import type { SpecId } from "./index.ts";
 import { validateHeader } from "./types.ts";
 import type { Evidence, Immutable, SyncOnly } from "./types.ts";
@@ -33,16 +33,24 @@ export interface WalkContext {
   readonly testInfo: TestInfo;
 }
 
-export type WalkOptions<R, E extends Immutable<R>, X = void> = (
-  | { readonly cases: readonly [X, ...X[]] }
-  | { readonly cases?: never }
-) & {
+type WalkBaseOptions = {
   readonly name: string;
-  readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
   readonly spec: readonly [SpecId, ...SpecId[]];
   readonly timeout?: number;
-  readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 };
+
+export type WalkOptions<R, E extends Immutable<R>, X = void> = (
+  | {
+      readonly cases: readonly [X, ...X[]];
+      readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
+      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
+    }
+  | {
+      readonly cases?: never;
+      readonly run: (ctx: WalkContext) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
+      readonly want: () => E & Evidence<E> & SyncOnly<E>;
+    }
+) & WalkBaseOptions;
 
 function registerPlaywrightTest(
   pw: typeof PlaywrightModule,
@@ -73,15 +81,14 @@ export function walk<const R, const E extends Immutable<R>, X = void>(
   registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
     if (options.timeout !== undefined) testInfo.setTimeout(options.timeout);
     const ctx: WalkContext = { dom, page, testInfo };
-    const run = async (input: X): Promise<void> => {
-      const { sample, check } = prepareCase(input, options.want);
-      check(await options.run(ctx, sample));
-    };
     if ("cases" in options && options.cases !== undefined) {
       if (options.cases.length === 0) throw new RangeError("walk() cases requires at least 1 item");
-      for (const input of options.cases) await run(input);
+      for (const input of options.cases) {
+        const { sample, check } = prepareCase(input, options.want);
+        check(await options.run(ctx, sample));
+      }
       return;
     }
-    await run(undefined as X);
+    assertEvidenceEqual(await options.run(ctx), options.want());
   });
 }
