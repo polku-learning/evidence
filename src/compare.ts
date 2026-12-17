@@ -1,4 +1,5 @@
 import { inspect, isDeepStrictEqual } from "node:util";
+import { cloneInput } from "./clone.ts";
 
 const MISSING_RUN_EVIDENCE =
   "run did not return evidence. Return a concrete value on every path; on early failure, return the failure object itself.";
@@ -73,8 +74,8 @@ export const assertEvidenceEqual = (actual: unknown, expected: unknown, input?: 
 };
 
 export const prepareCase = <X>(input: X, want: (value: X) => unknown) => {
-  const sample = structuredClone(input);
-  const expectedInput = structuredClone(sample);
+  const sample = cloneInput(input);
+  const expectedInput = cloneInput(input);
   return {
     sample,
     check: (actual: unknown): void => assertEvidenceEqual(actual, want(expectedInput), input),
