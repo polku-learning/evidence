@@ -1,4 +1,8 @@
+import * as fc from "fast-check";
 import { arb, createDialect, property } from "../src/index.ts";
+
+type AssertEqual<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : never;
 
 type Ok<T> = { readonly ok: true; readonly value: T };
 type Err<E> = { readonly ok: false; readonly error: E };
@@ -113,4 +117,101 @@ property({
   run: (input) => ++input.row.n,
   spec: ["evidence.prop.cases"],
   want: (input) => input.row.n + 1,
+});
+
+const roleCases = [{ role: "admin" }, { role: "user" }] as const;
+type RoleCase = { readonly role: "admin" } | { readonly role: "user" };
+
+property({
+  cases: roleCases,
+  name: "accepts as const case table and infers readonly literal union",
+  run: (x) => {
+    const _check: AssertEqual<typeof x, RoleCase> = true;
+    void _check;
+    return { role: x.role };
+  },
+  spec: ["evidence.prop.const-cases"],
+  want: (x) => {
+    const _check: AssertEqual<typeof x, RoleCase> = true;
+    void _check;
+    return { role: x.role };
+  },
+});
+
+custom.property({
+  cases: roleCases,
+  name: "accepts as const case table in createDialect().property",
+  run: (x) => {
+    const _check: AssertEqual<typeof x, RoleCase> = true;
+    void _check;
+    return { role: x.role };
+  },
+  spec: ["custom.spec.2"],
+  want: (x) => ({ role: x.role }),
+});
+
+property({
+  cases: [1, "a"],
+  name: "accepts inline mixed literal tuple cases",
+  run: (x) => {
+    const _check: AssertEqual<typeof x, string | number> = true;
+    void _check;
+    return { tag: typeof x, text: String(x) };
+  },
+  spec: ["evidence.prop.mixed-cases"],
+  want: (x) => ({
+    tag: typeof x === "number" ? "number" : "string",
+    text: String(x),
+  }),
+});
+
+custom.property({
+  cases: [1, "a"],
+  name: "accepts inline mixed literal tuple cases in createDialect().property",
+  run: (x) => {
+    const _check: AssertEqual<typeof x, string | number> = true;
+    void _check;
+    return { text: String(x) };
+  },
+  spec: ["custom.spec.2"],
+  want: (x) => ({ text: String(x) }),
+});
+
+property({
+  cases: [{ kind: "a", a: 1 }, { kind: "b", b: "x" }],
+  name: "accepts inline disjoint object cases",
+  run: (x) => ({ value: "a" in x ? String(x.a) : x.b }),
+  spec: ["evidence.prop.disjoint-cases"],
+  want: (x) => ({ value: "a" in x ? String(x.a) : x.b }),
+});
+
+custom.property({
+  cases: [{ kind: "a", a: 1 }, { kind: "b", b: "x" }],
+  name: "accepts inline disjoint object cases in createDialect().property",
+  run: (x) => ({ value: "a" in x ? String(x.a) : x.b }),
+  spec: ["custom.spec.2"],
+  want: (x) => ({ value: "a" in x ? String(x.a) : x.b }),
+});
+
+const mixedConstantArb = arb.constantFrom("a", 1);
+const _mixedConstantArbCheck: AssertEqual<typeof mixedConstantArb, fc.Arbitrary<"a" | 1>> = true;
+void _mixedConstantArbCheck;
+
+property({
+  cases: [42, 99],
+  name: "samples heterogeneous values from arb.constantFrom",
+  run: (seed) => {
+    const samples = fc.sample(mixedConstantArb, { numRuns: 20, seed });
+    return {
+      allValid: samples.every((v) => v === "a" || v === 1),
+      hasNumber: samples.includes(1),
+      hasString: samples.includes("a"),
+    };
+  },
+  spec: ["evidence.prop.constant-from"],
+  want: () => ({
+    allValid: true,
+    hasNumber: true,
+    hasString: true,
+  }),
 });

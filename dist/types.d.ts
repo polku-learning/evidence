@@ -20,7 +20,7 @@ export type PropertyOptions<Spec extends string, X, R, E extends Immutable<R>> =
     readonly cases?: never;
 } | {
     readonly arb?: never;
-    readonly cases: readonly [X, X, ...X[]];
+    readonly cases: readonly [unknown, unknown, ...unknown[]] & readonly X[];
 }) & {
     readonly name: string;
     readonly run: (x: X) => R & Evidence<R> & SyncOnly<R>;
@@ -34,7 +34,7 @@ export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>
     readonly cases?: never;
 } | {
     readonly arb?: never;
-    readonly cases: readonly [X, ...X[]];
+    readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
 } | {
     readonly arb?: never;
     readonly cases?: never;

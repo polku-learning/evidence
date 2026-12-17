@@ -38,7 +38,7 @@ export interface RuntimeBoundary<K extends string = string, W = unknown> {
 
 export type PropertyOptions<Spec extends string, X, R, E extends Immutable<R>> = (
   | { readonly arb: Arbitrary<X>; readonly cases?: never }
-  | { readonly arb?: never; readonly cases: readonly [X, X, ...X[]] }
+  | { readonly arb?: never; readonly cases: readonly [unknown, unknown, ...unknown[]] & readonly X[] }
 ) & {
   readonly name: string;
   readonly run: (x: X) => R & Evidence<R> & SyncOnly<R>;
@@ -50,7 +50,7 @@ export type PropertyOptions<Spec extends string, X, R, E extends Immutable<R>> =
 
 export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>> = (
   | { readonly arb: Arbitrary<X>; readonly cases?: never }
-  | { readonly arb?: never; readonly cases: readonly [X, ...X[]] }
+  | { readonly arb?: never; readonly cases: readonly [unknown, ...unknown[]] & readonly X[] }
   | { readonly arb?: never; readonly cases?: never }
 ) & {
   readonly boundary: RuntimeBoundary<string, W>;

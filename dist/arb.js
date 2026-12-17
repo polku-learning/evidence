@@ -1,8 +1,8 @@
 import * as fc from "fast-check";
-const constantFrom = function constantFrom(first, second, ...rest) {
-    if (arguments.length < 2)
+const constantFrom = (...values) => {
+    if (values.length < 2)
         throw new RangeError("arb.constantFrom() requires at least 2 values");
-    return fc.constantFrom(first, second, ...rest);
+    return fc.constantFrom(...values);
 };
 export const arb = {
     anything: fc.anything, array: fc.array, asyncModelRun: fc.asyncModelRun,

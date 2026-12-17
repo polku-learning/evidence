@@ -1,5 +1,5 @@
 import * as fc from "fast-check";
-declare const constantFrom: <T>(first: T, second: T, ...rest: T[]) => fc.Arbitrary<T>;
+declare const constantFrom: <const T extends readonly [unknown, unknown, ...unknown[]]>(...values: T) => fc.Arbitrary<T[number]>;
 export declare const arb: {
     readonly anything: typeof fc.anything;
     readonly array: typeof fc.array;

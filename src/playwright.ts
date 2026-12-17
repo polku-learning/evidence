@@ -34,7 +34,7 @@ export interface WalkContext {
 }
 
 export type WalkOptions<R, E extends Immutable<R>, X = void> = (
-  | { readonly cases: readonly [X, ...X[]] }
+  | { readonly cases: readonly [unknown, ...unknown[]] & readonly X[] }
   | { readonly cases?: never }
 ) & {
   readonly name: string;
