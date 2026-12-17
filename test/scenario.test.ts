@@ -1,6 +1,9 @@
 import { mintRuntimeBoundary } from "../src/harness.ts";
 import { arb, scenario } from "../src/index.ts";
 
+type AssertEqual<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : never;
+
 let openCalls = 0;
 let closeCalls = 0;
 
@@ -109,4 +112,64 @@ scenario({
   run: async (_world, input) => input.rows.reverse(),
   spec: ["evidence.scenario.cases"],
   want: (input) => [...input.rows].reverse(),
+});
+
+const roleCases = [{ role: "admin" }, { role: "user" }] as const;
+type RoleCase = { readonly role: "admin" } | { readonly role: "user" };
+
+scenario({
+  boundary: memoryBoundary,
+  cases: roleCases,
+  name: "accepts as const case table and infers readonly literal union",
+  run: async (world, x) => {
+    const _check: AssertEqual<typeof x, RoleCase> = true;
+    void _check;
+    return {
+      role: x.role,
+      stored: await world.put(`role-${x.role}`, x.role.length),
+    };
+  },
+  spec: ["evidence.scenario.const-cases"],
+  want: (x) => {
+    const _check: AssertEqual<typeof x, RoleCase> = true;
+    void _check;
+    return {
+      role: x.role,
+      stored: x.role.length,
+    };
+  },
+});
+
+scenario({
+  boundary: memoryBoundary,
+  cases: [1, "a"],
+  name: "accepts inline mixed literal tuple cases",
+  run: async (world, x) => {
+    const _check: AssertEqual<typeof x, string | number> = true;
+    void _check;
+    return {
+      stored: await world.put(`mixed-${String(x)}`, typeof x === "number" ? x : x.length),
+      text: String(x),
+    };
+  },
+  spec: ["evidence.scenario.mixed-cases"],
+  want: (x) => ({
+    stored: typeof x === "number" ? x : x.length,
+    text: String(x),
+  }),
+});
+
+scenario({
+  boundary: memoryBoundary,
+  cases: [{ kind: "a", a: 1 }, { kind: "b", b: "x" }],
+  name: "accepts inline disjoint object cases",
+  run: async (world, x) => ({
+    stored: await world.put(`disjoint-${x.kind}`, "a" in x ? x.a : x.b.length),
+    value: "a" in x ? String(x.a) : x.b,
+  }),
+  spec: ["evidence.scenario.disjoint-cases"],
+  want: (x) => ({
+    stored: "a" in x ? x.a : x.b.length,
+    value: "a" in x ? String(x.a) : x.b,
+  }),
 });

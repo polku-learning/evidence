@@ -1,8 +1,10 @@
 import * as fc from "fast-check";
 
-const constantFrom = function constantFrom<T>(first: T, second: T, ...rest: T[]): fc.Arbitrary<T> {
-  if (arguments.length < 2) throw new RangeError("arb.constantFrom() requires at least 2 values");
-  return fc.constantFrom(first, second, ...rest);
+const constantFrom = <const T extends readonly [unknown, unknown, ...unknown[]]>(
+  ...values: T
+): fc.Arbitrary<T[number]> => {
+  if (values.length < 2) throw new RangeError("arb.constantFrom() requires at least 2 values");
+  return fc.constantFrom(...values);
 };
 
 export const arb = {
