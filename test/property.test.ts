@@ -114,3 +114,21 @@ property({
   spec: ["evidence.prop.cases"],
   want: (input) => input.row.n + 1,
 });
+
+property({
+  cases: [1, 2],
+  name: "accepts objects with a non-callable then string property",
+  run: (n) => ({ then: `step-${n}`, value: n }),
+  spec: ["evidence.prop.non-callable-then"],
+  want: (n) => ({ then: `step-${n}`, value: n }),
+});
+
+const META = Symbol("meta");
+
+property({
+  cases: [1, 2],
+  name: "accepts objects that pair a string key with a symbol key",
+  run: (n) => ({ [META]: n, value: n }),
+  spec: ["evidence.prop.string-and-symbol"],
+  want: (n) => ({ [META]: n, value: n }),
+});
