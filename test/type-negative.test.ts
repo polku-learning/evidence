@@ -70,6 +70,13 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2353", fixture: "num-runs-property.ts" },
   { expectedCode: "TS2353", fixture: "num-runs-scenario.ts" },
   { expectedCode: "TS2322", fixture: "walk-unknown-spec-id.ts" },
+  { expectedCode: "TS2554", fixture: "dialect-empty-spec.ts" },
+  { expectedCode: "TS2554", fixture: "dialect-never-spec.ts" },
+  { expectedCode: "TS2554", fixture: "dialect-union-empty-spec.ts" },
+  { expectedCode: "TS2554", fixture: "dialect-whitespace-spec.ts" },
+  { expectedCode: "TS2554", fixture: "playwright-dialect-empty-spec.ts" },
+  { expectedCode: "TS2554", fixture: "playwright-dialect-never-spec.ts" },
+  { expectedCode: "TS2820", fixture: "playwright-dialect-unknown-spec-id.ts" },
 ];
 
 property({

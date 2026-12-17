@@ -18,7 +18,7 @@ describe("walk() Playwright caller location", () => {
       writeFileSync(
         specFile,
         [
-          `import { walk } from ${JSON.stringify(DIST_PLAYWRIGHT)};`,
+          `import { createPlaywrightDialect, walk } from ${JSON.stringify(DIST_PLAYWRIGHT)};`,
           "",
           "walk({",
           '  name: "first walk",',
@@ -27,7 +27,8 @@ describe("walk() Playwright caller location", () => {
           "  want: () => ({ ok: true }),",
           "});",
           "",
-          "walk({",
+          "const scoped = createPlaywrightDialect();",
+          "scoped.walk({",
           '  name: "second walk",',
           "  run: () => ({ ok: true }),",
           '  spec: ["demo.spec.2"],',
@@ -48,17 +49,17 @@ describe("walk() Playwright caller location", () => {
       );
       expect(byFile.status).toBe(0);
       expect(byFile.stdout).toContain("sample.walk.spec.ts:3:1");
-      expect(byFile.stdout).toContain("sample.walk.spec.ts:10:1");
+      expect(byFile.stdout).toContain("sample.walk.spec.ts:11:8");
       expect(byFile.stdout).toContain("Total: 2 tests in 1 file");
       expect(byFile.stdout).not.toContain("dist/playwright.js");
 
       const byLine = spawnSync(
         PLAYWRIGHT_BIN,
-        ["test", `--config=${configFile}`, "sample.walk.spec.ts:10", "--list"],
+        ["test", `--config=${configFile}`, "sample.walk.spec.ts:11", "--list"],
         { cwd: ROOT, encoding: "utf8" }
       );
       expect(byLine.status).toBe(0);
-      expect(byLine.stdout).toContain("sample.walk.spec.ts:10:1");
+      expect(byLine.stdout).toContain("sample.walk.spec.ts:11:8");
       expect(byLine.stdout).toContain("second walk");
       expect(byLine.stdout).toContain("Total: 1 test in 1 file");
     } finally {
