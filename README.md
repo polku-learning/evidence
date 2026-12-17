@@ -5,6 +5,7 @@ Zero-assertion `run`/`want` test dialect for TypeScript.
 - **0 value-assertion APIs**: no `expect`, no `assert`, no `beforeAll`/`afterAll` exports.
 - **Structural separation**: `run` returns concrete evidence; `want(x)` computes expected evidence from input `x` alone and cannot observe `world` or SUT output.
 - **Compile-time sealing**: `Evidence<T>` rejects `undefined`, `void`, `null`, `boolean`, `symbol`, functions, `{}`, and `[]` at `tsc` time (`if (!r.ok) return;` and missing `want` fields fail to compile).
+- **Input isolation**: `property`, `scenario`, and `walk` deep-clone inputs for `run` and `want` while preserving prototypes, symbol keys, built-in containers, cyclic references, functions, symbols, and `fast-check`'s `[fc.cloneMethod]()` protocol. Class instances that rely on ES `#private` fields or exotic native internal slots cannot be cloned via `Object.create` and `Reflect.ownKeys`; implement `[fc.cloneMethod]()` on such classes or pass plain data.
 
 ## Entrypoints
 
