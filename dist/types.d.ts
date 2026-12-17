@@ -2,12 +2,13 @@ import type { Arbitrary } from "fast-check";
 import type { SpecId } from "./index.ts";
 export type NonEmptySpec<Spec extends string = SpecId> = readonly [Spec, ...Spec[]];
 type Bad = undefined | void | null | boolean | symbol | Function;
-type IsEmpty<T> = T extends readonly [] ? true : T extends object ? {} extends T ? true : false : false;
+type IsEmpty<T> = T extends readonly [] ? true : T extends object ? {} extends Omit<T, symbol> ? true : false : false;
 export type Evidence<T> = [unknown] extends [T] ? never : [Extract<T, Bad>] extends [never] ? true extends IsEmpty<T> ? never : unknown : never;
 export type Immutable<T> = T extends string | number | boolean | bigint | symbol | null | undefined | Function | Date | RegExp | Uint8Array | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown> ? T : T extends object ? {
     readonly [K in keyof T]: Immutable<T[K]>;
 } : T;
-export type SyncOnly<R> = [unknown] extends [R] ? never : [Extract<R, PromiseLike<unknown>>] extends [never] ? unknown : never;
+type HasCallableThen<R> = R extends object ? "then" extends keyof R ? [unknown] extends [R["then"]] ? true : [Extract<R["then"], Function>] extends [never] ? false : true : false : false;
+export type SyncOnly<R> = [unknown] extends [R] ? never : true extends HasCallableThen<R> ? never : unknown;
 declare const BOUNDARY_BRAND: unique symbol;
 declare const BOUNDARY_WORLD: unique symbol;
 export interface RuntimeBoundary<K extends string = string, W = unknown> {

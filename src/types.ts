@@ -8,7 +8,7 @@ type Bad = undefined | void | null | boolean | symbol | Function;
 type IsEmpty<T> = T extends readonly []
   ? true
   : T extends object
-    ? {} extends T ? true : false
+    ? {} extends Omit<T, symbol> ? true : false
     : false;
 
 export type Evidence<T> = [unknown] extends [T]
@@ -23,9 +23,19 @@ export type Immutable<T> = T extends
   ? T
   : T extends object ? { readonly [K in keyof T]: Immutable<T[K]> } : T;
 
+type HasCallableThen<R> = R extends object
+  ? "then" extends keyof R
+    ? [unknown] extends [R["then"]]
+      ? true
+      : [Extract<R["then"], Function>] extends [never]
+        ? false
+        : true
+    : false
+  : false;
+
 export type SyncOnly<R> = [unknown] extends [R]
   ? never
-  : [Extract<R, PromiseLike<unknown>>] extends [never] ? unknown : never;
+  : true extends HasCallableThen<R> ? never : unknown;
 
 declare const BOUNDARY_BRAND: unique symbol;
 declare const BOUNDARY_WORLD: unique symbol;
