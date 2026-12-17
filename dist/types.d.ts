@@ -2,8 +2,13 @@ import type { Arbitrary } from "fast-check";
 import type { SpecId } from "./index.ts";
 export type NonEmptySpec<Spec extends string = SpecId> = readonly [Spec, ...Spec[]];
 type Bad = undefined | void | null | boolean | symbol | Function;
-type IsEmpty<T> = T extends readonly [] ? true : T extends object ? {} extends T ? true : false : false;
-export type Evidence<T> = [unknown] extends [T] ? never : [Extract<T, Bad>] extends [never] ? true extends IsEmpty<T> ? never : unknown : never;
+type IsEmpty<T> = T extends readonly unknown[] ? T extends readonly [unknown, ...unknown[]] | readonly [...unknown[], unknown] ? false : true : T extends object ? {} extends T ? true : false : false;
+export type Evidence<T> = [T] extends [never] ? never : [unknown] extends [T] ? never : [Extract<T, Bad>] extends [never] ? true extends IsEmpty<T> ? never : unknown : never;
+export type RejectNever<R, E> = ([R] extends [never] ? {
+    readonly run: never;
+} : unknown) & ([E] extends [never] ? {
+    readonly want: never;
+} : unknown);
 export type Immutable<T> = T extends string | number | boolean | bigint | symbol | null | undefined | Function | Date | RegExp | Uint8Array | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown> ? T : T extends object ? {
     readonly [K in keyof T]: Immutable<T[K]>;
 } : T;
@@ -28,7 +33,7 @@ export type PropertyOptions<Spec extends string, X, R, E extends Immutable<R>> =
     readonly spec: NonEmptySpec<Spec>;
     readonly timeout?: number;
     readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
-};
+} & RejectNever<R, E>;
 export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>> = ({
     readonly arb: Arbitrary<X>;
     readonly cases?: never;
@@ -46,6 +51,6 @@ export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>
     readonly spec: NonEmptySpec<Spec>;
     readonly timeout?: number;
     readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
-};
+} & RejectNever<R, E>;
 export declare const validateHeader: (spec: readonly string[], name: string, kind: string) => string;
 export {};

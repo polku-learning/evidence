@@ -6,7 +6,7 @@ import type { Locator, Page, TestInfo } from "@playwright/test";
 import { prepareCase } from "./compare.ts";
 import type { SpecId } from "./index.ts";
 import { validateHeader } from "./types.ts";
-import type { Evidence, Immutable, SyncOnly } from "./types.ts";
+import type { Evidence, Immutable, RejectNever, SyncOnly } from "./types.ts";
 
 const localRequire = createRequire(import.meta.url);
 
@@ -42,7 +42,7 @@ export type WalkOptions<R, E extends Immutable<R>, X = void> = (
   readonly spec: readonly [SpecId, ...SpecId[]];
   readonly timeout?: number;
   readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
-};
+} & RejectNever<R, E>;
 
 function registerPlaywrightTest(
   pw: typeof PlaywrightModule,

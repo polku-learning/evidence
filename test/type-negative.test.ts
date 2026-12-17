@@ -70,6 +70,13 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2353", fixture: "num-runs-property.ts" },
   { expectedCode: "TS2353", fixture: "num-runs-scenario.ts" },
   { expectedCode: "TS2322", fixture: "walk-unknown-spec-id.ts" },
+  { expectedCode: "TS2322", fixture: "never-return.ts" },
+  { expectedCode: "TS2322", fixture: "never-want.ts" },
+  { expectedCode: "TS2322", fixture: "promise-never.ts" },
+  { expectedCode: "TS2322", fixture: "walk-promise-never.ts" },
+  { expectedCode: "TS2322", fixture: "array-evidence.ts" },
+  { expectedCode: "TS2322", fixture: "readonly-array-evidence.ts" },
+  { expectedCode: "TS2322", fixture: "optional-tuple-evidence.ts" },
 ];
 
 property({
