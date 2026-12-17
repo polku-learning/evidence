@@ -37,26 +37,24 @@ export interface RuntimeBoundary<K extends string = string, W = unknown> {
 }
 
 export type PropertyOptions<Spec extends string, X, R, E extends Immutable<R>> = (
-  | { readonly arb: Arbitrary<X>; readonly cases?: never }
-  | { readonly arb?: never; readonly cases: readonly [X, X, ...X[]] }
+  | { readonly arb: Arbitrary<X>; readonly cases?: never; readonly seed?: number }
+  | { readonly arb?: never; readonly cases: readonly [X, X, ...X[]]; readonly seed?: never }
 ) & {
   readonly name: string;
   readonly run: (x: X) => R & Evidence<R> & SyncOnly<R>;
-  readonly seed?: number;
   readonly spec: NonEmptySpec<Spec>;
   readonly timeout?: number;
   readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 };
 
 export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>> = (
-  | { readonly arb: Arbitrary<X>; readonly cases?: never }
-  | { readonly arb?: never; readonly cases: readonly [X, ...X[]] }
-  | { readonly arb?: never; readonly cases?: never }
+  | { readonly arb: Arbitrary<X>; readonly cases?: never; readonly seed?: number }
+  | { readonly arb?: never; readonly cases: readonly [X, ...X[]]; readonly seed?: never }
+  | { readonly arb?: never; readonly cases?: never; readonly seed?: never }
 ) & {
   readonly boundary: RuntimeBoundary<string, W>;
   readonly name: string;
   readonly run: (world: W, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
-  readonly seed?: number;
   readonly spec: NonEmptySpec<Spec>;
   readonly timeout?: number;
   readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
