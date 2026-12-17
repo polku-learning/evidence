@@ -6,7 +6,7 @@ import type { Locator, Page, TestInfo } from "@playwright/test";
 import { prepareCase } from "./compare.ts";
 import type { SpecId } from "./index.ts";
 import { validateHeader } from "./types.ts";
-import type { Evidence, Immutable, SyncOnly } from "./types.ts";
+import type { Evidence, NoExtraKeys, SyncOnly, WantBase } from "./types.ts";
 
 const localRequire = createRequire(import.meta.url);
 
@@ -33,7 +33,7 @@ export interface WalkContext {
   readonly testInfo: TestInfo;
 }
 
-export type WalkOptions<R, E extends Immutable<R>, X = void> = (
+export type WalkOptions<R, E extends WantBase<R>, X = void> = (
   | { readonly cases: readonly [X, ...X[]] }
   | { readonly cases?: never }
 ) & {
@@ -41,7 +41,7 @@ export type WalkOptions<R, E extends Immutable<R>, X = void> = (
   readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
   readonly spec: readonly [SpecId, ...SpecId[]];
   readonly timeout?: number;
-  readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
+  readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
 };
 
 function registerPlaywrightTest(
@@ -64,7 +64,7 @@ function registerPlaywrightTest(
   }
 }
 
-export function walk<const R, const E extends Immutable<R>, X = void>(
+export function walk<const R, const E extends WantBase<R>, X = void>(
   options: WalkOptions<R, E, X>
 ): void {
   const title = validateHeader(options.spec, options.name, "walk");

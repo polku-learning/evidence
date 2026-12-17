@@ -1,5 +1,5 @@
 import { mintRuntimeBoundary } from "../src/harness.ts";
-import { arb, scenario } from "../src/index.ts";
+import { arb, createDialect, scenario } from "../src/index.ts";
 
 let openCalls = 0;
 let closeCalls = 0;
@@ -109,4 +109,43 @@ scenario({
   run: async (_world, input) => input.rows.reverse(),
   spec: ["evidence.scenario.cases"],
   want: (input) => [...input.rows].reverse(),
+});
+
+const scenarioUnionHelper = (n: number): { readonly n: number; readonly status: "ok" | "err" } => ({
+  n,
+  status: "ok",
+});
+
+const scenarioStringHelper = (n: number): { readonly n: number; readonly status: string } => ({
+  n,
+  status: "ok",
+});
+
+scenario({
+  boundary: memoryBoundary,
+  cases: [1, 2],
+  name: "accepts wider union helper return type in scenario want",
+  run: async (_world, n) => ({ n, status: "ok" }),
+  spec: ["evidence.scenario.wider-union"],
+  want: (n) => scenarioUnionHelper(n),
+});
+
+scenario({
+  boundary: memoryBoundary,
+  cases: [1, 2],
+  name: "accepts wider string helper return type in scenario want",
+  run: async (_world, n) => ({ n, status: "ok" }),
+  spec: ["evidence.scenario.wider-string"],
+  want: (n) => scenarioStringHelper(n),
+});
+
+const customScenarioDialect = createDialect<"custom.scenario.1">();
+
+customScenarioDialect.scenario({
+  boundary: memoryBoundary,
+  cases: [1, 2],
+  name: "accepts wider union helper return type in createDialect scenario want",
+  run: async (_world, n) => ({ n, status: "ok" }),
+  spec: ["custom.scenario.1"],
+  want: (n) => scenarioUnionHelper(n),
 });
