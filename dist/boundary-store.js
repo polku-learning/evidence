@@ -8,33 +8,46 @@ export const getController = (boundary, name) => {
         throw new TypeError(`scenario "${name}" requires a RuntimeBoundary from mintRuntimeBoundary()`);
     return ctrl;
 };
-export const acquireBoundary = (ctrl) => {
-    ctrl.opening ??= Promise.resolve().then(() => ctrl.open());
-    return ctrl.opening;
-};
-export const enterBoundary = async (ctrl) => {
-    ctrl.activeCount += 1;
-    try {
-        return await acquireBoundary(ctrl);
+const ensureSpan = (ctrl) => {
+    if (!ctrl.span) {
+        ctrl.span = {
+            activeCount: 0,
+            opening: Promise.resolve().then(() => ctrl.open()),
+        };
     }
-    catch (err) {
-        if (ctrl.activeCount > 0)
-            ctrl.activeCount -= 1;
-        if (ctrl.activeCount === 0)
-            ctrl.opening = undefined;
-        throw err;
-    }
+    return ctrl.span;
 };
-export const leaveBoundary = async (ctrl) => {
-    if (ctrl.activeCount > 0)
-        ctrl.activeCount -= 1;
-    if (ctrl.activeCount !== 0)
+const releaseSpanLease = (ctrl, lease) => {
+    if (lease.released)
+        return false;
+    lease.released = true;
+    const { span } = lease;
+    if (span.activeCount > 0)
+        span.activeCount -= 1;
+    if (span.activeCount === 0 && ctrl.span === span) {
+        ctrl.span = undefined;
+    }
+    return span.activeCount === 0;
+};
+export const acquireBoundary = (ctrl) => ensureSpan(ctrl).opening;
+export const enterBoundary = (ctrl) => {
+    const span = ensureSpan(ctrl);
+    span.activeCount += 1;
+    const lease = {
+        ready: span.opening.catch((err) => {
+            releaseSpanLease(ctrl, lease);
+            throw err;
+        }),
+        released: false,
+        span,
+    };
+    return lease;
+};
+export const leaveBoundary = async (ctrl, lease) => {
+    const isLast = releaseSpanLease(ctrl, lease);
+    if (!isLast || !ctrl.close)
         return;
-    const opening = ctrl.opening;
-    ctrl.opening = undefined;
-    if (!opening || !ctrl.close)
-        return;
-    const resolved = await opening.then((value) => ({ ok: true, value }), () => ({ ok: false }));
+    const resolved = await lease.span.opening.then((value) => ({ ok: true, value }), () => ({ ok: false }));
     if (resolved.ok)
         await ctrl.close(resolved.value);
 };

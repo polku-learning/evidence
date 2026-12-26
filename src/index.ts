@@ -2,6 +2,7 @@ import * as fc from "fast-check";
 import { afterAll, beforeAll, test } from "vitest";
 import { arb } from "./arb.ts";
 import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.ts";
+import type { BoundaryLease } from "./boundary-store.ts";
 import { prepareCase, stableKey } from "./compare.ts";
 import { validateHeader } from "./types.ts";
 import type {
@@ -91,20 +92,22 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
 ): void => {
   const title = validateHeader(options.spec, options.name, "scenario");
   const ctrl = getController(options.boundary, options.name);
-  let entered = false;
+  let lease: BoundaryLease<W> | undefined;
   const openHook = async (): Promise<void> => {
-    entered = true;
+    const activeLease = enterBoundary(ctrl);
+    lease = activeLease;
     try {
-      await enterBoundary(ctrl);
+      await activeLease.ready;
     } catch (error) {
-      entered = false;
+      if (lease === activeLease) lease = undefined;
       throw error;
     }
   };
   const closeHook = async (): Promise<void> => {
-    if (!entered) return;
-    entered = false;
-    await leaveBoundary(ctrl);
+    const activeLease = lease;
+    if (!activeLease) return;
+    lease = undefined;
+    await leaveBoundary(ctrl, activeLease);
   };
   if (options.timeout !== undefined) {
     beforeAll(openHook, options.timeout);
@@ -116,7 +119,7 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
   addTest(
     title,
     async () => {
-      const world = await acquireBoundary(ctrl);
+      const world = await (lease ? lease.span.opening : acquireBoundary(ctrl));
       const check = async (input: X): Promise<void> => {
         const { sample, check: compare } = prepareCase(input, options.want);
         compare(await options.run(world, sample));
