@@ -31,4 +31,43 @@ export const registerWalkTypecheckExamples = (): void => {
     spec: ["evidence.walk.cases"],
     want: (route) => ({ path: route }),
   });
+
+  const thenable = <T>(value: T): PromiseLike<T> => ({
+    then: (onfulfilled) => Promise.resolve(value).then(onfulfilled),
+  });
+
+  walk({
+    cases: [true, false],
+    name: "accepts branching Promise<A> | Promise<B> unions in walk",
+    run: ({ page }, ok) =>
+      ok
+        ? page.title().then((title) => ({ outcome: "ok" as const, title }))
+        : Promise.resolve({ code: "NO_TITLE" as const, outcome: "err" as const }),
+    spec: ["evidence.walk.promise-union"],
+    want: (ok) =>
+      ok
+        ? { outcome: "ok", title: "Home" }
+        : { code: "NO_TITLE", outcome: "err" },
+  });
+
+  walk({
+    cases: [true, false],
+    name: "accepts mixed sync and async A | Promise<B> returns in walk",
+    run: ({ page }, immediate) =>
+      immediate
+        ? { cached: true as const, url: page.url() }
+        : page.title().then((title) => ({ cached: false as const, title })),
+    spec: ["evidence.walk.mixed-sync-async"],
+    want: (immediate) =>
+      immediate
+        ? { cached: true, url: "https://example.test" }
+        : { cached: false, title: "Home" },
+  });
+
+  walk({
+    name: "accepts PromiseLike<T> thenables in walk",
+    run: ({ page }) => thenable({ url: page.url() }),
+    spec: ["evidence.walk.thenable"],
+    want: () => ({ url: "https://example.test" }),
+  });
 };

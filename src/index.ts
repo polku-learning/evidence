@@ -5,7 +5,7 @@ import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./
 import { prepareCase, stableKey } from "./compare.ts";
 import { validateHeader } from "./types.ts";
 import type {
-  Evidence, Immutable, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions,
+  AsyncUnionScenarioOptions, Evidence, Immutable, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions,
 } from "./types.ts";
 
 export interface SpecRegistry {}
@@ -86,8 +86,8 @@ const runProperty = <Spec extends string, X, const R, const E extends Immutable<
   );
 };
 
-const runScenario = <Spec extends string, W, const R, const E extends Immutable<R>, X = void>(
-  options: ScenarioOptions<Spec, W, X, R, E>
+const runScenario = <Spec extends string, W, R, E extends Immutable<Awaited<R>>, X = void>(
+  options: ScenarioOptions<Spec, W, X, Awaited<R>, E> | AsyncUnionScenarioOptions<Spec, W, X, R, E>
 ): void => {
   const title = validateHeader(options.spec, options.name, "scenario");
   const ctrl = getController(options.boundary, options.name);
@@ -157,14 +157,30 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
 export interface Dialect<Spec extends string = SpecId> {
   readonly arb: typeof arb;
   property<X, const R, const E extends Immutable<R>>(options: PropertyOptions<Spec, X, R, E>): void;
-  scenario<W, const R, const E extends Immutable<R>, X = void>(options: ScenarioOptions<Spec, W, X, R, E>): void;
+  scenario<W, const R, const E extends Immutable<R>, X = void>(
+    options: ScenarioOptions<Spec, W, X, R, E>
+  ): void;
+  scenario<W, const R, const E extends Immutable<Awaited<R>>, X = void>(
+    options: AsyncUnionScenarioOptions<Spec, W, X, R, E>
+  ): void;
 }
 
 export function createDialect<Spec extends string = SpecId>(): Dialect<Spec> {
+  function dialectScenario<W, const R, const E extends Immutable<R>, X = void>(
+    options: ScenarioOptions<Spec, W, X, R, E>
+  ): void;
+  function dialectScenario<W, const R, const E extends Immutable<Awaited<R>>, X = void>(
+    options: AsyncUnionScenarioOptions<Spec, W, X, R, E>
+  ): void;
+  function dialectScenario<W, R, E extends Immutable<Awaited<R>>, X = void>(
+    options: ScenarioOptions<Spec, W, X, Awaited<R>, E> | AsyncUnionScenarioOptions<Spec, W, X, R, E>
+  ): void {
+    runScenario<Spec, W, R, E, X>(options);
+  }
   return {
     arb,
     property: (options) => { runProperty(options); },
-    scenario: (options) => { runScenario(options); },
+    scenario: dialectScenario,
   };
 }
 
@@ -176,9 +192,17 @@ export function property<X, const R, const E extends Immutable<R>>(
 
 export function scenario<W, const R, const E extends Immutable<R>, X = void>(
   options: ScenarioOptions<SpecId, W, X, R, E>
+): void;
+export function scenario<W, const R, const E extends Immutable<Awaited<R>>, X = void>(
+  options: AsyncUnionScenarioOptions<SpecId, W, X, R, E>
+): void;
+export function scenario<W, R, E extends Immutable<Awaited<R>>, X = void>(
+  options: ScenarioOptions<SpecId, W, X, Awaited<R>, E> | AsyncUnionScenarioOptions<SpecId, W, X, R, E>
 ): void {
-  runScenario(options);
+  runScenario<SpecId, W, R, E, X>(options);
 }
 
 export { arb };
-export type { Evidence, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions };
+export type {
+  AsyncUnionScenarioOptions, Evidence, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions,
+};

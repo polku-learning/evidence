@@ -134,10 +134,13 @@ const runScenario = (options) => {
     }, options.timeout);
 };
 export function createDialect() {
+    function dialectScenario(options) {
+        runScenario(options);
+    }
     return {
         arb,
         property: (options) => { runProperty(options); },
-        scenario: (options) => { runScenario(options); },
+        scenario: dialectScenario,
     };
 }
 export function property(options) {

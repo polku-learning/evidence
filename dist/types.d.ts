@@ -29,7 +29,7 @@ export type PropertyOptions<Spec extends string, X, R, E extends Immutable<R>> =
     readonly timeout?: number;
     readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 };
-export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>> = ({
+type ScenarioOptionsBase<Spec extends string, W, X, E> = ({
     readonly arb: Arbitrary<X>;
     readonly cases?: never;
 } | {
@@ -41,11 +41,16 @@ export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>
 }) & {
     readonly boundary: RuntimeBoundary<string, W>;
     readonly name: string;
-    readonly run: (world: W, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
     readonly seed?: number;
     readonly spec: NonEmptySpec<Spec>;
     readonly timeout?: number;
     readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
+};
+export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>> = ScenarioOptionsBase<Spec, W, X, E> & {
+    readonly run: (world: W, x: X) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
+};
+export type AsyncUnionScenarioOptions<Spec extends string, W, X, R, E extends Immutable<Awaited<R>>> = ScenarioOptionsBase<Spec, W, X, E> & {
+    readonly run: (world: W, x: X) => R & Evidence<Awaited<R>>;
 };
 export declare const validateHeader: (spec: readonly string[], name: string, kind: string) => string;
 export {};
