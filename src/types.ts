@@ -21,7 +21,11 @@ export type Immutable<T> = T extends
   | string | number | boolean | bigint | symbol | null | undefined | Function
   | Date | RegExp | Uint8Array | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>
   ? T
-  : T extends object ? { readonly [K in keyof T]: Immutable<T[K]> } : T;
+  : T extends object
+    ? [{ [K in keyof T]: T[K] }] extends [T]
+      ? { readonly [K in keyof T]: Immutable<T[K]> }
+      : T
+    : T;
 
 export type SyncOnly<R> = [unknown] extends [R]
   ? never

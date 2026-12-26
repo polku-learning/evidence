@@ -4,9 +4,11 @@ export type NonEmptySpec<Spec extends string = SpecId> = readonly [Spec, ...Spec
 type Bad = undefined | void | null | boolean | symbol | Function;
 type IsEmpty<T> = T extends readonly [] ? true : T extends object ? {} extends T ? true : false : false;
 export type Evidence<T> = [unknown] extends [T] ? never : [Extract<T, Bad>] extends [never] ? true extends IsEmpty<T> ? never : unknown : never;
-export type Immutable<T> = T extends string | number | boolean | bigint | symbol | null | undefined | Function | Date | RegExp | Uint8Array | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown> ? T : T extends object ? {
+export type Immutable<T> = T extends string | number | boolean | bigint | symbol | null | undefined | Function | Date | RegExp | Uint8Array | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown> ? T : T extends object ? [{
+    [K in keyof T]: T[K];
+}] extends [T] ? {
     readonly [K in keyof T]: Immutable<T[K]>;
-} : T;
+} : T : T;
 export type SyncOnly<R> = [unknown] extends [R] ? never : [Extract<R, PromiseLike<unknown>>] extends [never] ? unknown : never;
 declare const BOUNDARY_BRAND: unique symbol;
 declare const BOUNDARY_WORLD: unique symbol;
