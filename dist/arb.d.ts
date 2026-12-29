@@ -31,7 +31,7 @@ export declare const arb: {
     readonly record: typeof fc.record;
     readonly scheduledModelRun: typeof fc.scheduledModelRun;
     readonly scheduler: typeof fc.scheduler;
-    readonly set: typeof fc.uniqueArray;
+    readonly set: typeof fc.set;
     readonly string: typeof fc.string;
     readonly stringMatching: typeof fc.stringMatching;
     readonly subarray: typeof fc.subarray;
