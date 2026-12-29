@@ -5,7 +5,6 @@
     "noUncheckedIndexedAccess": true,
     "noImplicitReturns": true,
     "noEmit": true,
-    "allowImportingTsExtensions": true,
     "target": "es2023",
     "lib": ["es2023", "dom"],
     "module": "es2022",

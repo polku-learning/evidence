@@ -1,5 +1,5 @@
 import type { Arbitrary } from "fast-check";
-import type { SpecId } from "./index.ts";
+import type { SpecId } from "./index.js";
 export type NonEmptySpec<Spec extends string = SpecId> = readonly [Spec, ...Spec[]];
 type Bad = undefined | void | null | boolean | symbol | Function;
 type IsEmpty<T> = T extends readonly [] ? true : T extends object ? {} extends T ? true : false : false;
@@ -24,17 +24,17 @@ export type PropertyOptions<Spec extends string, X, R, E extends Immutable<R>> =
 }) & {
     readonly name: string;
     readonly run: (x: X) => R & Evidence<R> & SyncOnly<R>;
-    readonly seed?: number;
+    readonly seed?: number | undefined;
     readonly spec: NonEmptySpec<Spec>;
-    readonly timeout?: number;
+    readonly timeout?: number | undefined;
     readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 };
 type ScenarioBaseOptions<Spec extends string, W> = {
     readonly boundary: RuntimeBoundary<string, W>;
     readonly name: string;
-    readonly seed?: number;
+    readonly seed?: number | undefined;
     readonly spec: NonEmptySpec<Spec>;
-    readonly timeout?: number;
+    readonly timeout?: number | undefined;
 };
 export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>> = ({
     readonly arb: Arbitrary<X>;

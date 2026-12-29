@@ -1,4 +1,4 @@
-import { walk } from "../../../src/playwright.ts";
+import { walk } from "../../../src/playwright.js";
 
 walk({
   name: "single-run walk rejects typed input parameter",
