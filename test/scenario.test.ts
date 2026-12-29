@@ -1,5 +1,5 @@
-import { mintRuntimeBoundary } from "../src/harness.ts";
-import { arb, scenario } from "../src/index.ts";
+import { mintRuntimeBoundary } from "../src/harness.js";
+import { arb, scenario } from "../src/index.js";
 
 let openCalls = 0;
 let closeCalls = 0;
