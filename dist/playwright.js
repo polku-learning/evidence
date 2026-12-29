@@ -57,6 +57,9 @@ function registerPlaywrightTest(pw, title, fn) {
 }
 function runWalk(options) {
     const title = validateHeader(options.spec, options.name, "walk");
+    if ("cases" in options && options.cases !== undefined && options.cases.length === 0) {
+        throw new RangeError("walk() cases requires at least 1 item");
+    }
     const pw = loadPlaywright();
     const dom = (target, messageOrOptions) => {
         if (messageOrOptions === undefined)
@@ -67,19 +70,26 @@ function runWalk(options) {
             return pw.expect(target);
         return pw.expect(target, { message: messageOrOptions.message });
     };
+    if ("cases" in options && options.cases !== undefined) {
+        const run = options.run;
+        const want = options.want;
+        let index = 0;
+        for (const input of options.cases) {
+            index += 1;
+            registerPlaywrightTest(pw, `${title} [case ${index}]`, async ({ page }, testInfo) => {
+                if (options.timeout !== undefined)
+                    testInfo.setTimeout(options.timeout);
+                const ctx = { dom, page, testInfo };
+                const { sample, check } = prepareCase(input, want);
+                check(await run(ctx, sample));
+            });
+        }
+        return;
+    }
     registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
         if (options.timeout !== undefined)
             testInfo.setTimeout(options.timeout);
         const ctx = { dom, page, testInfo };
-        if ("cases" in options && options.cases !== undefined) {
-            if (options.cases.length === 0)
-                throw new RangeError("walk() cases requires at least 1 item");
-            for (const input of options.cases) {
-                const { sample, check } = prepareCase(input, options.want);
-                check(await options.run(ctx, sample));
-            }
-            return;
-        }
         assertEvidenceEqual(await options.run(ctx), options.want());
     });
 }

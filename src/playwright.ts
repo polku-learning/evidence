@@ -130,6 +130,9 @@ function runWalk<Spec extends string, R, E extends WantBase<Awaited<R>> & Immuta
   options: WalkOptions<Awaited<R>, E, X, Spec> | AsyncUnionWalkOptions<R, E, X, Spec>
 ): void {
   const title = validateHeader(options.spec, options.name, "walk");
+  if ("cases" in options && options.cases !== undefined && options.cases.length === 0) {
+    throw new RangeError("walk() cases requires at least 1 item");
+  }
   const pw = loadPlaywright();
   const dom: DomExpect = (target, messageOrOptions) => {
     if (messageOrOptions === undefined) return pw.expect(target);
@@ -137,19 +140,34 @@ function runWalk<Spec extends string, R, E extends WantBase<Awaited<R>> & Immuta
     if (messageOrOptions.message === undefined) return pw.expect(target);
     return pw.expect(target, { message: messageOrOptions.message });
   };
-  registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
-    if (options.timeout !== undefined) testInfo.setTimeout(options.timeout);
-    const ctx: WalkContext = { dom, page, testInfo };
-    if ("cases" in options && options.cases !== undefined) {
-      if (options.cases.length === 0) throw new RangeError("walk() cases requires at least 1 item");
-      for (const input of options.cases) {
-        const { sample, check } = prepareCase(input, options.want);
-        check(await options.run(ctx, sample));
-      }
-      return;
+  if ("cases" in options && options.cases !== undefined) {
+    const run = options.run;
+    const want = options.want;
+    let index = 0;
+    for (const input of options.cases) {
+      index += 1;
+      registerPlaywrightTest(
+        pw,
+        `${title} [case ${index}]`,
+        async ({ page }: { readonly page: Page }, testInfo: TestInfo): Promise<void> => {
+          if (options.timeout !== undefined) testInfo.setTimeout(options.timeout);
+          const ctx: WalkContext = { dom, page, testInfo };
+          const { sample, check } = prepareCase(input, want);
+          check(await run(ctx, sample));
+        }
+      );
     }
-    assertEvidenceEqual(await options.run(ctx), options.want());
-  });
+    return;
+  }
+  registerPlaywrightTest(
+    pw,
+    title,
+    async ({ page }: { readonly page: Page }, testInfo: TestInfo): Promise<void> => {
+      if (options.timeout !== undefined) testInfo.setTimeout(options.timeout);
+      const ctx: WalkContext = { dom, page, testInfo };
+      assertEvidenceEqual(await options.run(ctx), options.want());
+    }
+  );
 }
 
 export function createPlaywrightDialect<Spec extends string = SpecId>(

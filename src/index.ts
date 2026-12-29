@@ -196,6 +196,9 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
   options: ScenarioOptions<Spec, W, X, Awaited<R>, E> | AsyncUnionScenarioOptions<Spec, W, X, R, E>
 ): void => {
   const title = validateHeader(options.spec, options.name, "scenario");
+  if ("cases" in options && options.cases !== undefined && options.cases.length === 0) {
+    throw new RangeError("scenario() cases requires at least 1 item");
+  }
   const ctrl = getController(options.boundary, options.name);
   let lease: BoundaryLease<W> | undefined;
   const closeHook = async (): Promise<void> => {
@@ -278,7 +281,6 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
         return;
       }
       if ("cases" in options && options.cases !== undefined) {
-        if (options.cases.length === 0) throw new RangeError("scenario() cases requires at least 1 item");
         for (const input of options.cases) {
           throwIfCancelled(signal, deadline, options.timeout);
           const { sample, check: compare } = prepareCase(input, options.want);

@@ -158,6 +158,9 @@ const runProperty = (options) => {
 };
 const runScenario = (options) => {
     const title = validateHeader(options.spec, options.name, "scenario");
+    if ("cases" in options && options.cases !== undefined && options.cases.length === 0) {
+        throw new RangeError("scenario() cases requires at least 1 item");
+    }
     const ctrl = getController(options.boundary, options.name);
     let lease;
     const closeHook = async () => {
@@ -238,8 +241,6 @@ const runScenario = (options) => {
             return;
         }
         if ("cases" in options && options.cases !== undefined) {
-            if (options.cases.length === 0)
-                throw new RangeError("scenario() cases requires at least 1 item");
             for (const input of options.cases) {
                 throwIfCancelled(signal, deadline, options.timeout);
                 const { sample, check: compare } = prepareCase(input, options.want);
