@@ -28,12 +28,15 @@ export function mintRuntimeBoundary<K extends string, R>(
   if (typeof options.open !== "function") {
     throw new TypeError("mintRuntimeBoundary() requires an open() function");
   }
+  if (options.close !== undefined && typeof options.close !== "function") {
+    throw new TypeError("mintRuntimeBoundary() requires close to be a function when provided");
+  }
   const token = Object.freeze({ kind: options.kind }) as RuntimeBoundary<K, Awaited<R>>;
   registerBoundary(token, {
-    activeCount: 0,
     close: options.close,
+    closing: undefined,
     open: options.open as () => Awaited<R> | PromiseLike<Awaited<R>>,
-    opening: undefined,
+    span: undefined,
   });
   return token;
 }
