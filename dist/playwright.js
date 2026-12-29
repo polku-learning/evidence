@@ -16,29 +16,64 @@ const loadPlaywright = () => {
     }
     return localRequire("@playwright/test");
 };
-function registerPlaywrightTest(pw, title, fn) {
+function registerPlaywrightTest(pw, title, fn, timeout, caller, fallback = registerPlaywrightTest) {
+    const register = () => {
+        if (timeout !== undefined) {
+            pw.test.describe(() => {
+                pw.test.setTimeout(timeout);
+                pw.test(title, fn);
+            });
+            return;
+        }
+        pw.test(title, fn);
+    };
     const original = Error.captureStackTrace;
     if (typeof original !== "function") {
-        pw.test(title, fn);
+        register();
         return;
     }
     Error.captureStackTrace = (target, opt) => {
-        original(target, opt ?? registerPlaywrightTest);
+        if (opt !== undefined) {
+            original(target, opt);
+            return;
+        }
+        if (caller !== undefined) {
+            const currentPrepare = Error.prepareStackTrace;
+            const currentLimit = Error.stackTraceLimit;
+            let callerFrame;
+            Error.prepareStackTrace = (_error, frames) => frames;
+            Error.stackTraceLimit = 1;
+            try {
+                const tempObj = {};
+                original(tempObj, caller);
+                const frames = tempObj.stack;
+                if (Array.isArray(frames) && frames.length > 0) {
+                    callerFrame = frames[0];
+                }
+            }
+            finally {
+                Error.prepareStackTrace = currentPrepare;
+                Error.stackTraceLimit = currentLimit;
+            }
+            if (callerFrame !== undefined && typeof currentPrepare === "function") {
+                target.stack = currentPrepare(target, [callerFrame, callerFrame]);
+                return;
+            }
+        }
+        original(target, fallback);
     };
     try {
-        pw.test(title, fn);
+        register();
     }
     finally {
         Error.captureStackTrace = original;
     }
 }
-export function walk(options) {
+function runWalk(options, defaultCaller) {
     const title = validateHeader(options.spec, options.name, "walk");
     const pw = loadPlaywright();
     const dom = (target, messageOrOptions) => pw.expect(target, messageOrOptions);
     registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
-        if (options.timeout !== undefined)
-            testInfo.setTimeout(options.timeout);
         const ctx = { dom, page, testInfo };
         const run = async (input) => {
             const { sample, check } = prepareCase(input, options.want);
@@ -52,5 +87,14 @@ export function walk(options) {
             return;
         }
         await run(undefined);
-    });
+    }, options.timeout, options.caller ?? defaultCaller, runWalk);
+}
+export function createPlaywrightDialect() {
+    const dialectWalk = (options) => {
+        runWalk(options, dialectWalk);
+    };
+    return { walk: dialectWalk };
+}
+export function walk(options) {
+    runWalk(options);
 }

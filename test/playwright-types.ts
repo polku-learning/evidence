@@ -1,6 +1,23 @@
-import { walk } from "../src/playwright.ts";
+import { createPlaywrightDialect, walk } from "../src/playwright.ts";
+
+type DemoWalkSpec = "evidence.walk.dialect.single" | "evidence.walk.dialect.cases";
+
+const { walk: domainWalk } = createPlaywrightDialect<DemoWalkSpec>();
+
+function customWalkHelper(name: string): void {
+  walk({
+    caller: customWalkHelper,
+    name,
+    run: async ({ page }) => ({ url: page.url() }),
+    spec: ["evidence.walk.helper"],
+    timeout: 5_000,
+    want: () => ({ url: "https://example.test/" }),
+  });
+}
 
 export const registerWalkTypecheckExamples = (): void => {
+  customWalkHelper("supports caller boundary and pre-fixture timeout");
+
   walk({
     name: "uses dom for web-first sync and run/want for final evidence",
     run: async ({ dom, page }) => {
@@ -30,5 +47,21 @@ export const registerWalkTypecheckExamples = (): void => {
     },
     spec: ["evidence.walk.cases"],
     want: (route) => ({ path: route }),
+  });
+
+  domainWalk({
+    name: "supports createPlaywrightDialect with typed spec IDs",
+    run: async ({ page }) => ({ title: await page.title() }),
+    spec: ["evidence.walk.dialect.single"],
+    timeout: 10_000,
+    want: () => ({ title: "Demo" }),
+  });
+
+  domainWalk({
+    cases: [1, 2],
+    name: "supports parameterized cases in createPlaywrightDialect",
+    run: async (_ctx, value) => ({ doubled: value * 2 }),
+    spec: ["evidence.walk.dialect.cases"],
+    want: (value) => ({ doubled: value * 2 }),
   });
 };
