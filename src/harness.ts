@@ -1,8 +1,8 @@
-import { registerBoundary } from "./boundary-store.ts";
-import type { RuntimeBoundary } from "./types.ts";
+import { registerBoundary } from "./boundary-store.js";
+import type { RuntimeBoundary } from "./types.js";
 
 export interface BoundaryOptions<K extends string, W> {
-  readonly close?: (world: W) => void | Promise<void>;
+  readonly close?: ((world: W) => void | Promise<void>) | undefined;
   readonly kind: K;
   readonly open: () => W | Promise<W>;
 }
@@ -26,4 +26,4 @@ export const mintRuntimeBoundary = <K extends string, W>(
   return token;
 };
 
-export type { RuntimeBoundary } from "./types.ts";
+export type { RuntimeBoundary } from "./types.js";
