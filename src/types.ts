@@ -19,9 +19,13 @@ export type Evidence<T> = [unknown] extends [T]
 
 export type Immutable<T> = T extends
   | string | number | boolean | bigint | symbol | null | undefined | Function
-  | Date | RegExp | Uint8Array | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>
+  | Date | RegExp | Uint8Array
   ? T
-  : T extends object ? { readonly [K in keyof T]: Immutable<T[K]> } : T;
+  : T extends ReadonlyMap<infer K, infer V>
+    ? ReadonlyMap<Immutable<K>, Immutable<V>>
+    : T extends ReadonlySet<infer V>
+      ? ReadonlySet<Immutable<V>>
+      : T extends object ? { readonly [K in keyof T]: Immutable<T[K]> } : T;
 
 export type SyncOnly<R> = [unknown] extends [R]
   ? never

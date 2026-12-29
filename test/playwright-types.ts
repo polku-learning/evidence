@@ -31,4 +31,28 @@ export const registerWalkTypecheckExamples = (): void => {
     spec: ["evidence.walk.cases"],
     want: (route) => ({ path: route }),
   });
+
+  walk({
+    cases: ["/a", "/b"],
+    name: "accepts ReadonlyMap and ReadonlySet with nested readonly values in walk",
+    run: async ({ dom, page }, route): Promise<{
+      headers: Map<string, { values: string[] }>;
+      sections: Set<{ id: string; classes: string[] }>;
+    }> => {
+      await page.goto(`https://example.test${route}`);
+      await dom(page.locator("main")).toBeVisible();
+      return {
+        headers: new Map([["route", { values: [route] }]]),
+        sections: new Set([{ classes: ["main"], id: route }]),
+      };
+    },
+    spec: ["evidence.walk.collections"],
+    want: (route): {
+      readonly headers: ReadonlyMap<string, { readonly values: readonly string[] }>;
+      readonly sections: ReadonlySet<{ readonly id: string; readonly classes: readonly string[] }>;
+    } => ({
+      headers: new Map([["route", { values: [route] } as const]]),
+      sections: new Set([{ classes: ["main"], id: route } as const]),
+    }),
+  });
 };

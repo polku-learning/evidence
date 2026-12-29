@@ -70,6 +70,14 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2353", fixture: "num-runs-property.ts" },
   { expectedCode: "TS2353", fixture: "num-runs-scenario.ts" },
   { expectedCode: "TS2322", fixture: "walk-unknown-spec-id.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-map-set.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-map-delete.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-map-clear.ts" },
+  { expectedCode: "TS2540", fixture: "immutable-map-nested-write.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-set-add.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-set-delete.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-set-clear.ts" },
+  { expectedCode: "TS2540", fixture: "immutable-set-nested-write.ts" },
 ];
 
 property({

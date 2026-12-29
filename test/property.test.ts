@@ -114,3 +114,83 @@ property({
   spec: ["evidence.prop.cases"],
   want: (input) => input.row.n + 1,
 });
+
+interface MutableEntry {
+  tags: string[];
+}
+
+interface ReadonlyEntry {
+  readonly tags: readonly string[];
+}
+
+property({
+  cases: ["alpha", "beta"],
+  name: "accepts ReadonlyMap with nested readonly values when run returns mutable Map",
+  run: (key): Map<string, MutableEntry> => new Map([[key, { tags: [key, key.toUpperCase()] }]]),
+  spec: ["evidence.prop.map-readonly"],
+  want: (key): ReadonlyMap<string, ReadonlyEntry> =>
+    new Map([[key, { tags: [key, key.toUpperCase()] } as const]]),
+});
+
+property({
+  cases: ["alpha", "beta"],
+  name: "accepts ReadonlySet with nested readonly values when run returns mutable Set",
+  run: (tag): Set<MutableEntry> => new Set([{ tags: [tag, tag.toUpperCase()] }]),
+  spec: ["evidence.prop.set-readonly"],
+  want: (tag): ReadonlySet<ReadonlyEntry> =>
+    new Set([{ tags: [tag, tag.toUpperCase()] } as const]),
+});
+
+property({
+  cases: ["alpha", "beta"],
+  name: "accepts nested ReadonlyMap of ReadonlySet and preserves mutable Map/Set compatibility",
+  run: (key): {
+    nested: Map<string, Set<MutableEntry>>;
+    plain: Map<string, number>;
+  } => ({
+    nested: new Map([[key, new Set([{ tags: [key] }])]]),
+    plain: new Map([[key, key.length]]),
+  }),
+  spec: ["evidence.prop.collections-nested"],
+  want: (key): {
+    readonly nested: ReadonlyMap<string, ReadonlySet<ReadonlyEntry>>;
+    readonly plain: Map<string, number>;
+  } => ({
+    nested: new Map([[key, new Set([{ tags: [key] } as const])]]),
+    plain: new Map([[key, key.length]]),
+  }),
+});
+
+property({
+  cases: [true, false],
+  name: "distributes Immutable over Map | Set unions",
+  run: (useMap): Map<string, MutableEntry> | Set<MutableEntry> =>
+    useMap
+      ? new Map([["k", { tags: ["a"] }]])
+      : new Set([{ tags: ["b"] }]),
+  spec: ["evidence.prop.collections-union"],
+  want: (useMap): ReadonlyMap<string, ReadonlyEntry> | ReadonlySet<ReadonlyEntry> =>
+    useMap
+      ? new Map([["k", { tags: ["a"] } as const]])
+      : new Set([{ tags: ["b"] } as const]),
+});
+
+custom.property({
+  cases: ["alpha", "beta"],
+  name: "accepts ReadonlyMap and ReadonlySet in createDialect property",
+  run: (word): {
+    entries: Map<string, MutableEntry>;
+    seen: Set<string>;
+  } => ({
+    entries: new Map([[word, { tags: [word.toUpperCase()] }]]),
+    seen: new Set([word]),
+  }),
+  spec: ["custom.spec.2"],
+  want: (word): {
+    readonly entries: ReadonlyMap<string, ReadonlyEntry>;
+    readonly seen: ReadonlySet<string>;
+  } => ({
+    entries: new Map([[word, { tags: [word.toUpperCase()] } as const]]),
+    seen: new Set([word]),
+  }),
+});
