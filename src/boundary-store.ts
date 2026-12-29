@@ -3,6 +3,7 @@ import type { RuntimeBoundary } from "./types.js";
 export interface BoundarySpan<W = unknown> {
   activeCount: number;
   readonly opening: Promise<W>;
+  state: "opening" | "queued" | "rejected" | "resolved";
 }
 
 export interface BoundaryLease<W = unknown> {
@@ -33,10 +34,28 @@ export const getController = <W>(boundary: RuntimeBoundary<string, W>, name: str
 const ensureSpan = <W>(ctrl: BoundaryController<W>): BoundarySpan<W> => {
   if (!ctrl.span) {
     const closing = ctrl.closing;
-    ctrl.span = {
+    let spanRef: BoundarySpan<W> | undefined;
+    const opening = (closing ?? Promise.resolve())
+      .then(() => {
+        if (spanRef) spanRef.state = "opening";
+        return ctrl.open();
+      })
+      .then(
+        (value) => {
+          if (spanRef) spanRef.state = "resolved";
+          return value;
+        },
+        (err) => {
+          if (spanRef) spanRef.state = "rejected";
+          throw err;
+        }
+      );
+    spanRef = {
       activeCount: 0,
-      opening: (closing ?? Promise.resolve()).then(() => ctrl.open()),
+      opening,
+      state: closing ? "queued" : "opening",
     };
+    ctrl.span = spanRef;
   }
   return ctrl.span;
 };
@@ -72,6 +91,14 @@ export const leaveBoundary = async <W>(ctrl: BoundaryController<W>, lease: Bound
   const isLast = releaseSpanLease(ctrl, lease);
   const close = ctrl.close;
   if (!isLast || !close) return;
+  if (lease.span.state === "opening") {
+    const resolved = await lease.span.opening.then(
+      (value) => ({ ok: true as const, value }),
+      () => ({ ok: false as const })
+    );
+    if (resolved.ok) await close(resolved.value);
+    return;
+  }
   const teardown = lease.span.opening
     .then(
       (value) => ({ ok: true as const, value }),

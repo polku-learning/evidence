@@ -1,5 +1,5 @@
 import * as fc from "fast-check";
-import { afterAll, beforeAll, test } from "vitest";
+import { afterAll, test } from "vitest";
 import { arb } from "./arb.js";
 import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
 import type { BoundaryLease } from "./boundary-store.js";
@@ -122,16 +122,6 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
   const title = validateHeader(options.spec, options.name, "scenario");
   const ctrl = getController(options.boundary, options.name);
   let lease: BoundaryLease<W> | undefined;
-  const openHook = async (): Promise<void> => {
-    const activeLease = enterBoundary(ctrl);
-    lease = activeLease;
-    try {
-      await activeLease.ready;
-    } catch (error) {
-      if (lease === activeLease) lease = undefined;
-      throw error;
-    }
-  };
   const closeHook = async (): Promise<void> => {
     const activeLease = lease;
     if (!activeLease) return;
@@ -139,16 +129,26 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
     await leaveBoundary(ctrl, activeLease);
   };
   if (options.timeout !== undefined) {
-    beforeAll(openHook, options.timeout);
     afterAll(closeHook, options.timeout);
   } else {
-    beforeAll(openHook);
     afterAll(closeHook);
   }
   addTest(
     title,
     async () => {
-      const world = await (lease ? lease.span.opening : acquireBoundary(ctrl));
+      let world: W;
+      if (lease) {
+        world = await lease.span.opening;
+      } else {
+        const activeLease = enterBoundary(ctrl);
+        lease = activeLease;
+        try {
+          world = await activeLease.ready;
+        } catch (error) {
+          if (lease === activeLease) lease = undefined;
+          throw error;
+        }
+      }
       if ("arb" in options && options.arb !== undefined) {
         const check = async (input: X): Promise<void> => {
           const { sample, check: compare } = prepareCase(input, options.want);

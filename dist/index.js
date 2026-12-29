@@ -1,7 +1,7 @@
 import * as fc from "fast-check";
-import { afterAll, beforeAll, test } from "vitest";
+import { afterAll, test } from "vitest";
 import { arb } from "./arb.js";
-import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
+import { enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
 import { assertEvidenceEqual, prepareCase, stableKey } from "./compare.js";
 import { validateHeader } from "./types.js";
 const MIN_DISTINCT = 20;
@@ -87,18 +87,6 @@ const runScenario = (options) => {
     const title = validateHeader(options.spec, options.name, "scenario");
     const ctrl = getController(options.boundary, options.name);
     let lease;
-    const openHook = async () => {
-        const activeLease = enterBoundary(ctrl);
-        lease = activeLease;
-        try {
-            await activeLease.ready;
-        }
-        catch (error) {
-            if (lease === activeLease)
-                lease = undefined;
-            throw error;
-        }
-    };
     const closeHook = async () => {
         const activeLease = lease;
         if (!activeLease)
@@ -107,15 +95,28 @@ const runScenario = (options) => {
         await leaveBoundary(ctrl, activeLease);
     };
     if (options.timeout !== undefined) {
-        beforeAll(openHook, options.timeout);
         afterAll(closeHook, options.timeout);
     }
     else {
-        beforeAll(openHook);
         afterAll(closeHook);
     }
     addTest(title, async () => {
-        const world = await (lease ? lease.span.opening : acquireBoundary(ctrl));
+        let world;
+        if (lease) {
+            world = await lease.span.opening;
+        }
+        else {
+            const activeLease = enterBoundary(ctrl);
+            lease = activeLease;
+            try {
+                world = await activeLease.ready;
+            }
+            catch (error) {
+                if (lease === activeLease)
+                    lease = undefined;
+                throw error;
+            }
+        }
         if ("arb" in options && options.arb !== undefined) {
             const check = async (input) => {
                 const { sample, check: compare } = prepareCase(input, options.want);

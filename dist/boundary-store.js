@@ -11,10 +11,28 @@ export const getController = (boundary, name) => {
 const ensureSpan = (ctrl) => {
     if (!ctrl.span) {
         const closing = ctrl.closing;
-        ctrl.span = {
+        let spanRef;
+        const opening = (closing ?? Promise.resolve())
+            .then(() => {
+            if (spanRef)
+                spanRef.state = "opening";
+            return ctrl.open();
+        })
+            .then((value) => {
+            if (spanRef)
+                spanRef.state = "resolved";
+            return value;
+        }, (err) => {
+            if (spanRef)
+                spanRef.state = "rejected";
+            throw err;
+        });
+        spanRef = {
             activeCount: 0,
-            opening: (closing ?? Promise.resolve()).then(() => ctrl.open()),
+            opening,
+            state: closing ? "queued" : "opening",
         };
+        ctrl.span = spanRef;
     }
     return ctrl.span;
 };
@@ -49,6 +67,12 @@ export const leaveBoundary = async (ctrl, lease) => {
     const close = ctrl.close;
     if (!isLast || !close)
         return;
+    if (lease.span.state === "opening") {
+        const resolved = await lease.span.opening.then((value) => ({ ok: true, value }), () => ({ ok: false }));
+        if (resolved.ok)
+            await close(resolved.value);
+        return;
+    }
     const teardown = lease.span.opening
         .then((value) => ({ ok: true, value }), () => ({ ok: false }))
         .then((resolved) => (resolved.ok ? close(resolved.value) : undefined));

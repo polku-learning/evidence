@@ -6,6 +6,9 @@ export function mintRuntimeBoundary(options) {
     if (typeof options.open !== "function") {
         throw new TypeError("mintRuntimeBoundary() requires an open() function");
     }
+    if (options.close !== undefined && typeof options.close !== "function") {
+        throw new TypeError("mintRuntimeBoundary() requires close to be a function when provided");
+    }
     const token = Object.freeze({ kind: options.kind });
     registerBoundary(token, {
         close: options.close,

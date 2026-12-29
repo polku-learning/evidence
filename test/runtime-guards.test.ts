@@ -579,6 +579,133 @@ property({
 });
 
 property({
+  cases: ["string", "number", "null", "object"],
+  name: "rejects non-function close values immediately in mintRuntimeBoundary",
+  run: (badKind) => {
+    const badClose =
+      badKind === "string"
+        ? "close-me"
+        : badKind === "number"
+          ? 42
+          : badKind === "null"
+            ? null
+            : {};
+    let errorName = "";
+    let errorMessage = "";
+    try {
+      mintRuntimeBoundary({
+        close: badClose as unknown as () => void,
+        kind: "bad-close",
+        open: () => ({ ok: 1 }),
+      });
+    } catch (err) {
+      errorName = err instanceof Error ? err.name : "";
+      errorMessage = err instanceof Error ? err.message : String(err);
+    }
+    return { errorMessage, errorName };
+  },
+  spec: ["evidence.runtime.close-validation"],
+  want: () => ({
+    errorMessage: "mintRuntimeBoundary() requires close to be a function when provided",
+    errorName: "TypeError",
+  }),
+});
+
+property({
+  cases: ["omitted", "undefined"],
+  name: "accepts omitted or undefined close in mintRuntimeBoundary",
+  run: (mode) => {
+    const token =
+      mode === "omitted"
+        ? mintRuntimeBoundary({ kind: "no-close", open: () => ({ ok: 1 }) })
+        : mintRuntimeBoundary({
+            close: undefined,
+            kind: "undef-close",
+            open: () => ({ ok: 1 }),
+          } as unknown as Parameters<typeof mintRuntimeBoundary>[0]);
+    return { kind: token.kind };
+  },
+  spec: ["evidence.runtime.close-optional"],
+  want: (mode) => ({
+    kind: mode === "omitted" ? "no-close" : "undef-close",
+  }),
+});
+
+interface FilteredBoundaryCase {
+  readonly expectedEvents: readonly string[];
+  readonly expectedExitZero: boolean;
+  readonly filter: string;
+}
+
+const FILTERED_BOUNDARY_CASES: readonly [
+  FilteredBoundaryCase,
+  FilteredBoundaryCase,
+  ...FilteredBoundaryCase[],
+] = [
+  {
+    expectedEvents: [],
+    expectedExitZero: true,
+    filter: "pure property test",
+  },
+  {
+    expectedEvents: ["openA:1", "closeA:1"],
+    expectedExitZero: true,
+    filter: "scenario A1",
+  },
+  {
+    expectedEvents: ["openA:1", "closeA:1"],
+    expectedExitZero: true,
+    filter: "scenario A",
+  },
+  {
+    expectedEvents: ["openB:1", "closeB:1"],
+    expectedExitZero: true,
+    filter: "scenario B1",
+  },
+  {
+    expectedEvents: ["openFail:1", "openFail:2", "closeFail:1"],
+    expectedExitZero: false,
+    filter: "failing open",
+  },
+];
+
+property({
+  cases: FILTERED_BOUNDARY_CASES,
+  name: "opens and closes boundaries lazily only for executed scenarios in filtered Vitest runs",
+  run: (entry) => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const res = spawnSync(
+      vitestBin,
+      [
+        "run",
+        "--config",
+        "test/fixtures/filtered-boundary/vitest.fixture.config.ts",
+        "-t",
+        entry.filter,
+      ],
+      { cwd: root, encoding: "utf8" }
+    );
+    const stdout = res.stdout ?? "";
+    const events = stdout
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith("BOUNDARY_EVENT:"))
+      .map((line) => line.slice("BOUNDARY_EVENT:".length));
+    return {
+      events,
+      exitZero: res.status === 0,
+      filter: entry.filter,
+    };
+  },
+  spec: ["evidence.runtime.lazy-boundary"],
+  timeout: 30_000,
+  want: (entry) => ({
+    events: entry.expectedEvents,
+    exitZero: entry.expectedExitZero,
+    filter: entry.filter,
+
+property({
   cases: [
     "bounded arb scenario shrinks counterexample on seed 397",
     "bounded arb property shrinks counterexample on seed 397",

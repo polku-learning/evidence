@@ -2,6 +2,7 @@ import type { RuntimeBoundary } from "./types.js";
 export interface BoundarySpan<W = unknown> {
     activeCount: number;
     readonly opening: Promise<W>;
+    state: "opening" | "queued" | "rejected" | "resolved";
 }
 export interface BoundaryLease<W = unknown> {
     readonly ready: Promise<W>;
