@@ -1,5 +1,5 @@
-import { mintRuntimeBoundary } from "../src/harness.ts";
-import { arb, scenario } from "../src/index.ts";
+import { mintRuntimeBoundary } from "../src/harness.js";
+import { arb, scenario } from "../src/index.js";
 
 type AssertEqual<A, B> =
   (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : never;

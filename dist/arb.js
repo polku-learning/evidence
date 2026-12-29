@@ -13,7 +13,7 @@ export const arb = {
     mapToConstant: fc.mapToConstant, maxSafeInteger: fc.maxSafeInteger, modelRun: fc.modelRun,
     nat: fc.nat, noShrink: fc.noShrink, object: fc.object, oneof: fc.oneof, option: fc.option,
     pre: fc.pre, record: fc.record, scheduledModelRun: fc.scheduledModelRun,
-    scheduler: fc.scheduler, set: fc.uniqueArray, string: fc.string,
+    scheduler: fc.scheduler, set: fc.set, string: fc.string,
     stringMatching: fc.stringMatching, subarray: fc.subarray, tuple: fc.tuple,
     uint8Array: fc.uint8Array, uniqueArray: fc.uniqueArray, uuid: fc.uuid, webUrl: fc.webUrl,
 };
