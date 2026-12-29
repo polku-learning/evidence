@@ -2,7 +2,7 @@ import * as fc from "fast-check";
 import { afterAll, beforeAll, test } from "vitest";
 import { arb } from "./arb.js";
 import { acquireBoundary, enterBoundary, getBoundarySignal, getController, leaveBoundary } from "./boundary-store.js";
-import { prepareCase, stableKey } from "./compare.js";
+import { assertEvidenceEqual, prepareCase, stableKey } from "./compare.js";
 import { validateHeader } from "./types.js";
 const MIN_DISTINCT = 20;
 const SCENARIO_RUNS = 20;
@@ -160,11 +160,11 @@ const runScenario = (options) => {
         const deadline = options.timeout !== undefined ? performance.now() + options.timeout : undefined;
         const world = await acquireBoundary(ctrl);
         throwIfCancelled(signal, deadline, options.timeout);
-        const check = async (input) => {
-            const { sample, check: compare } = prepareCase(input, options.want);
-            compare(await options.run(world, sample));
-        };
         if ("arb" in options && options.arb !== undefined) {
+            const check = async (input) => {
+                const { sample, check: compare } = prepareCase(input, options.want);
+                compare(await options.run(world, sample));
+            };
             const seen = new Set();
             await fc.assert(fc.asyncProperty(options.arb, async (input) => {
                 if (signal.aborted || (deadline !== undefined && performance.now() >= deadline)) {
@@ -196,19 +196,23 @@ const runScenario = (options) => {
                 throw new RangeError("scenario() cases requires at least 1 item");
             for (const input of options.cases) {
                 throwIfCancelled(signal, deadline, options.timeout);
-                await check(input);
+                const { sample, check: compare } = prepareCase(input, options.want);
+                compare(await options.run(world, sample));
             }
             return;
         }
         throwIfCancelled(signal, deadline, options.timeout);
-        await check(undefined);
+        assertEvidenceEqual(await options.run(world), options.want());
     }, options.timeout);
 };
 export function createDialect() {
+    function dialectScenario(options) {
+        runScenario(options);
+    }
     return {
         arb,
         property: (options) => { runProperty(options); },
-        scenario: (options) => { runScenario(options); },
+        scenario: dialectScenario,
     };
 }
 export function property(options) {

@@ -3,8 +3,8 @@ import type { RuntimeBoundary } from "./types.js";
 export interface BoundaryController<W = unknown> {
   abortController: AbortController | undefined;
   activeCount: number;
-  readonly close: ((world: W) => void | Promise<void>) | undefined;
-  readonly open: () => W | Promise<W>;
+  readonly close: ((world: W) => void | PromiseLike<void>) | undefined;
+  readonly open: () => W | PromiseLike<W>;
   opening: Promise<W> | undefined;
 }
 

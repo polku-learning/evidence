@@ -3,10 +3,10 @@ import { afterAll, beforeAll, test } from "vitest";
 import type { TestContext } from "vitest";
 import { arb } from "./arb.js";
 import { acquireBoundary, enterBoundary, getBoundarySignal, getController, leaveBoundary } from "./boundary-store.js";
-import { prepareCase, stableKey } from "./compare.js";
+import { assertEvidenceEqual, prepareCase, stableKey } from "./compare.js";
 import { validateHeader } from "./types.js";
 import type {
-  Evidence, Immutable, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly,
+  AsyncUnionScenarioOptions, Evidence, Immutable, NoExtraKeys, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, WantBase,
 } from "./types.js";
 
 export interface SpecRegistry {}
@@ -90,7 +90,7 @@ const addTest = (title: string, fn: (ctx: TestContext) => void | Promise<void>, 
   else test(title, fn);
 };
 
-const runProperty = <Spec extends string, X, const R, const E extends Immutable<R>>(
+const runProperty = <Spec extends string, X, const R, const E extends WantBase<R>>(
   options: PropertyOptions<Spec, X, R, E>
 ): void => {
   const title = validateHeader(options.spec, options.name, "property");
@@ -152,8 +152,8 @@ const runProperty = <Spec extends string, X, const R, const E extends Immutable<
   );
 };
 
-const runScenario = <Spec extends string, W, const R, const E extends Immutable<R>, X = void>(
-  options: ScenarioOptions<Spec, W, X, R, E>
+const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> & Immutable<Awaited<R>>, X = void>(
+  options: ScenarioOptions<Spec, W, X, Awaited<R>, E> | AsyncUnionScenarioOptions<Spec, W, X, R, E>
 ): void => {
   const title = validateHeader(options.spec, options.name, "scenario");
   const ctrl = getController(options.boundary, options.name);
@@ -187,11 +187,11 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
       const deadline = options.timeout !== undefined ? performance.now() + options.timeout : undefined;
       const world = await acquireBoundary(ctrl);
       throwIfCancelled(signal, deadline, options.timeout);
-      const check = async (input: X): Promise<void> => {
-        const { sample, check: compare } = prepareCase(input, options.want);
-        compare(await options.run(world, sample));
-      };
       if ("arb" in options && options.arb !== undefined) {
+        const check = async (input: X): Promise<void> => {
+          const { sample, check: compare } = prepareCase(input, options.want);
+          compare(await options.run(world, sample));
+        };
         const seen = new Set<string>();
         await fc.assert(
           fc.asyncProperty(options.arb, async (input) => {
@@ -223,12 +223,13 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
         if (options.cases.length === 0) throw new RangeError("scenario() cases requires at least 1 item");
         for (const input of options.cases) {
           throwIfCancelled(signal, deadline, options.timeout);
-          await check(input);
+          const { sample, check: compare } = prepareCase(input, options.want);
+          compare(await options.run(world, sample));
         }
         return;
       }
       throwIfCancelled(signal, deadline, options.timeout);
-      await check(undefined as X);
+      assertEvidenceEqual(await options.run(world), options.want());
     },
     options.timeout
   );
@@ -236,29 +237,53 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
 
 export interface Dialect<Spec extends string = SpecId> {
   readonly arb: typeof arb;
-  property<X, const R, const E extends Immutable<R>>(options: PropertyOptions<Spec, X, R, E>): void;
-  scenario<W, const R, const E extends Immutable<R>, X = void>(options: ScenarioOptions<Spec, W, X, R, E>): void;
+  property<X, const R, const E extends WantBase<R>>(options: PropertyOptions<Spec, X, R, E>): void;
+  scenario<W, const R, const E extends WantBase<R>, X = void>(
+    options: ScenarioOptions<Spec, W, X, R, E>
+  ): void;
+  scenario<W, const R, const E extends Immutable<Awaited<R>>, X = void>(
+    options: AsyncUnionScenarioOptions<Spec, W, X, R, E>
+  ): void;
 }
 
 export function createDialect<Spec extends string = SpecId>(): Dialect<Spec> {
+  function dialectScenario<W, const R, const E extends WantBase<R>, X = void>(
+    options: ScenarioOptions<Spec, W, X, R, E>
+  ): void;
+  function dialectScenario<W, const R, const E extends Immutable<Awaited<R>>, X = void>(
+    options: AsyncUnionScenarioOptions<Spec, W, X, R, E>
+  ): void;
+  function dialectScenario<W, R, E extends WantBase<Awaited<R>> & Immutable<Awaited<R>>, X = void>(
+    options: ScenarioOptions<Spec, W, X, Awaited<R>, E> | AsyncUnionScenarioOptions<Spec, W, X, R, E>
+  ): void {
+    runScenario<Spec, W, R, E, X>(options);
+  }
   return {
     arb,
     property: (options) => { runProperty(options); },
-    scenario: (options) => { runScenario(options); },
+    scenario: dialectScenario,
   };
 }
 
-export function property<X, const R, const E extends Immutable<R>>(
+export function property<X, const R, const E extends WantBase<R>>(
   options: PropertyOptions<SpecId, X, R, E>
 ): void {
   runProperty(options);
 }
 
-export function scenario<W, const R, const E extends Immutable<R>, X = void>(
+export function scenario<W, const R, const E extends WantBase<R>, X = void>(
   options: ScenarioOptions<SpecId, W, X, R, E>
+): void;
+export function scenario<W, const R, const E extends Immutable<Awaited<R>>, X = void>(
+  options: AsyncUnionScenarioOptions<SpecId, W, X, R, E>
+): void;
+export function scenario<W, R, E extends WantBase<Awaited<R>> & Immutable<Awaited<R>>, X = void>(
+  options: ScenarioOptions<SpecId, W, X, Awaited<R>, E> | AsyncUnionScenarioOptions<SpecId, W, X, R, E>
 ): void {
-  runScenario(options);
+  runScenario<SpecId, W, R, E, X>(options);
 }
 
 export { arb };
-export type { Evidence, Immutable, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly };
+export type {
+  AsyncUnionScenarioOptions, Evidence, Immutable, NoExtraKeys, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, WantBase,
+};
