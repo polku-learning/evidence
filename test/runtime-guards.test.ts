@@ -7,6 +7,7 @@ import { enterBoundary, getBoundarySignal, getController, leaveBoundary } from "
 import { assertEvidenceEqual, assertValidEvidence, stableKey } from "../src/compare.js";
 import { mintRuntimeBoundary } from "../src/harness.js";
 import { arb, property, scenario } from "../src/index.js";
+import { walk } from "../src/playwright.js";
 import type { RuntimeBoundary } from "../src/index.js";
 
 const captureMessage = (fn: () => void): string => {
@@ -1535,5 +1536,76 @@ property({
     hasShrunk: true,
     hasUserError: true,
     ranMultipleTimes: true,
+  }),
+});
+
+property({
+  cases: ["empty-scenario-1", "empty-scenario-2"],
+  name: "rejects empty scenario() cases synchronously before opening boundary",
+  run: (name) => {
+    let openCalls = 0;
+    const unusedBoundary = mintRuntimeBoundary({
+      kind: "unused",
+      open: () => {
+        openCalls += 1;
+        return { ok: true };
+      },
+    });
+    let errorName = "";
+    let errorMessage = "";
+    try {
+      scenario({
+        boundary: unusedBoundary,
+        cases: [] as unknown as readonly [number],
+        name,
+        run: (_world, n) => ({ n }),
+        spec: ["evidence.runtime.empty-scenario-cases"],
+        want: (n) => ({ n }),
+      });
+    } catch (err) {
+      errorName = err instanceof Error ? err.name : "";
+      errorMessage = err instanceof Error ? err.message : String(err);
+    }
+    return {
+      errorMessage,
+      errorName,
+      openCalls,
+    };
+  },
+  spec: ["evidence.runtime.empty-scenario-cases"],
+  want: () => ({
+    errorMessage: "scenario() cases requires at least 1 item",
+    errorName: "RangeError",
+    openCalls: 0,
+  }),
+});
+
+property({
+  cases: ["empty-walk-1", "empty-walk-2"],
+  name: "rejects empty walk() cases synchronously before loading Playwright",
+  run: (name) => {
+    let errorName = "";
+    let errorMessage = "";
+    try {
+      walk({
+        cases: [] as unknown as readonly [number],
+        name,
+        run: (_ctx, n) => ({ n }),
+        spec: ["evidence.runtime.empty-walk-cases"],
+        want: (n) => ({ n }),
+      });
+    } catch (err) {
+      errorName = err instanceof Error ? err.name : "";
+      errorMessage = err instanceof Error ? err.message : String(err);
+    }
+    return {
+      errorMessage,
+      errorName,
+    };
+  },
+  spec: ["evidence.runtime.empty-walk-cases"],
+  want: () => ({
+    errorMessage: "walk() cases requires at least 1 item",
+    errorName: "RangeError",
   }),
 });
