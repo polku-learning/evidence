@@ -1,8 +1,5 @@
 import { walk } from "../src/playwright.js";
 
-type AssertEqual<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : never;
-
 export const registerWalkTypecheckExamples = (): void => {
   walk({
     name: "uses dom for web-first sync and run/want for final evidence",
@@ -39,6 +36,36 @@ export const registerWalkTypecheckExamples = (): void => {
     spec: ["evidence.walk.cases"],
     want: (route) => ({ path: route }),
   });
+
+  walk({
+    cases: ["/a", "/b"],
+    name: "accepts ReadonlyMap and ReadonlySet with nested readonly values in walk",
+    run: async ({ dom, page }, route): Promise<{
+      headers: Map<string, { values: string[] }>;
+      sections: Set<{ id: string; classes: string[] }>;
+    }> => {
+      await page.goto(`https://example.test${route}`);
+      await dom(page.locator("main")).toBeVisible();
+      return {
+        headers: new Map([["route", { values: [route] }]]),
+        sections: new Set([{ classes: ["main"], id: route }]),
+      };
+    },
+    spec: ["evidence.walk.collections"],
+    want: (route): {
+      readonly headers: ReadonlyMap<string, { readonly values: readonly string[] }>;
+      readonly sections: ReadonlySet<{ readonly id: string; readonly classes: readonly string[] }>;
+    } => ({
+      headers: new Map([["route", { values: [route] } as const]]),
+      sections: new Set([{ classes: ["main"], id: route } as const]),
+    }),
+  });
+};
+
+type AssertEqual<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : never;
+
+
 
   const roleCases = [{ role: "admin" }, { role: "user" }] as const;
   type RoleCase = { readonly role: "admin" } | { readonly role: "user" };
@@ -84,4 +111,3 @@ export const registerWalkTypecheckExamples = (): void => {
     spec: ["evidence.walk.disjoint-cases"],
     want: (x) => ({ value: "a" in x ? String(x.a) : x.b }),
   });
-};

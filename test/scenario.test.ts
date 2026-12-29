@@ -109,9 +109,36 @@ scenario({
   boundary: memoryBoundary,
   cases: [{ rows: [1, 2] }],
   name: "the asynchronous run and want receive separate arrays",
-  run: async (_world, input) => input.rows.reverse(),
+  run: async (_world, input) => ({ rows: input.rows.reverse() }),
   spec: ["evidence.scenario.cases"],
-  want: (input) => [...input.rows].reverse(),
+  want: (input) => ({ rows: [...input.rows].reverse() }),
+});
+
+scenario({
+  boundary: memoryBoundary,
+  cases: [
+    { key: "alpha", value: 1 },
+    { key: "beta", value: 2 },
+  ],
+  name: "accepts ReadonlyMap and ReadonlySet with nested readonly values in scenario",
+  run: async (world, item): Promise<{
+    records: Map<string, { values: number[] }>;
+    keys: Set<{ label: string; tags: string[] }>;
+  }> => {
+    const stored = await world.put(item.key, item.value);
+    return {
+      keys: new Set([{ label: item.key, tags: [item.key] }]),
+      records: new Map([[item.key, { values: [stored] }]]),
+    };
+  },
+  spec: ["evidence.scenario.collections"],
+  want: (item): {
+    readonly records: ReadonlyMap<string, { readonly values: readonly number[] }>;
+    readonly keys: ReadonlySet<{ readonly label: string; readonly tags: readonly string[] }>;
+  } => ({
+    keys: new Set([{ label: item.key, tags: [item.key] } as const]),
+    records: new Map([[item.key, { values: [item.value] } as const]]),
+  }),
 });
 
 const roleCases = [{ role: "admin" }, { role: "user" }] as const;
