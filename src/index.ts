@@ -1,5 +1,5 @@
 import * as fc from "fast-check";
-import { afterAll, beforeAll, test } from "vitest";
+import { afterAll, test } from "vitest";
 import { arb } from "./arb.ts";
 import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.ts";
 import { prepareCase, stableKey } from "./compare.ts";
@@ -92,31 +92,31 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
   const title = validateHeader(options.spec, options.name, "scenario");
   const ctrl = getController(options.boundary, options.name);
   let entered = false;
-  const openHook = async (): Promise<void> => {
-    entered = true;
-    try {
-      await enterBoundary(ctrl);
-    } catch (error) {
-      entered = false;
-      throw error;
-    }
-  };
   const closeHook = async (): Promise<void> => {
     if (!entered) return;
     entered = false;
     await leaveBoundary(ctrl);
   };
   if (options.timeout !== undefined) {
-    beforeAll(openHook, options.timeout);
     afterAll(closeHook, options.timeout);
   } else {
-    beforeAll(openHook);
     afterAll(closeHook);
   }
   addTest(
     title,
     async () => {
-      const world = await acquireBoundary(ctrl);
+      let world: W;
+      if (entered) {
+        world = await acquireBoundary(ctrl);
+      } else {
+        entered = true;
+        try {
+          world = await enterBoundary(ctrl);
+        } catch (error) {
+          entered = false;
+          throw error;
+        }
+      }
       const check = async (input: X): Promise<void> => {
         const { sample, check: compare } = prepareCase(input, options.want);
         compare(await options.run(world, sample));

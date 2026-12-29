@@ -11,7 +11,7 @@ Zero-assertion `run`/`want` test dialect for TypeScript.
 | Entrypoint | Exports | Capability boundary |
 |---|---|---|
 | `@polku/evidence` | `property`, `scenario`, `arb`, `createDialect` | `property`: synchronous only, requires `arb` or `cases` (`>= 2`). `scenario`: injects `world` into `run(world, x)` only; supports single run, `cases`, or `arb`. |
-| `@polku/evidence/harness` | `mintRuntimeBoundary` | Lazy file-scoped `open()` + automatic `close(world)` registered internally on Vitest `beforeAll`/`afterAll`. |
+| `@polku/evidence/harness` | `mintRuntimeBoundary` | Lazy file-scoped `open()` on first executed scenario + automatic `close(world)` registered internally on Vitest `afterAll`. |
 | `@polku/evidence/playwright` | `walk` | Injects `{ page, dom, testInfo }` where `dom` narrows Playwright's Web-First `expect` strictly to `Locator \| Page`; final evidence is verified by `{ run, want }`. |
 
 ## Usage
