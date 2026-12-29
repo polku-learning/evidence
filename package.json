@@ -45,6 +45,7 @@
     "pretest": "npm run build",
     "typecheck": "tsc --noEmit --pretty false",
     "test": "vitest run",
+    "verify:docs": "vitest run test/readme-drift.test.ts",
     "prepack": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\" && npm run build",
     "prepublishOnly": "npm run typecheck && npm run build && npm test"
   },
