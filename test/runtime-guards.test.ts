@@ -1,11 +1,11 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
-import { enterBoundary, getController, leaveBoundary } from "../src/boundary-store.ts";
-import { assertEvidenceEqual, assertValidEvidence } from "../src/compare.ts";
-import { mintRuntimeBoundary } from "../src/harness.ts";
-import { arb, property, scenario } from "../src/index.ts";
-import type { RuntimeBoundary } from "../src/index.ts";
+import { enterBoundary, getController, leaveBoundary } from "../src/boundary-store.js";
+import { assertEvidenceEqual, assertValidEvidence } from "../src/compare.js";
+import { mintRuntimeBoundary } from "../src/harness.js";
+import { arb, property, scenario } from "../src/index.js";
+import type { RuntimeBoundary } from "../src/index.js";
 
 const captureMessage = (fn: () => void): string => {
   try {

@@ -1,7 +1,7 @@
 import { afterAll, describe } from "vitest";
-import { getController } from "../../../src/boundary-store.ts";
-import { mintRuntimeBoundary } from "../../../src/harness.ts";
-import { scenario } from "../../../src/index.ts";
+import { getController } from "../../../src/boundary-store.js";
+import { mintRuntimeBoundary } from "../../../src/harness.js";
+import { scenario } from "../../../src/index.js";
 
 let openCalls = 0;
 let rejectFirstOpen: ((err: Error) => void) | undefined;

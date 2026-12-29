@@ -1,4 +1,4 @@
-import type { RuntimeBoundary } from "./types.ts";
+import type { RuntimeBoundary } from "./types.js";
 export interface BoundarySpan<W = unknown> {
     activeCount: number;
     readonly opening: Promise<W>;
