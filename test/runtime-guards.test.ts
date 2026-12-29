@@ -224,11 +224,13 @@ scenario({
       },
     });
     const ctrl = getController(target, "lifecycle");
-    const w1 = await enterBoundary(ctrl);
-    const w2 = await enterBoundary(ctrl);
-    await leaveBoundary(ctrl);
+    const l1 = enterBoundary(ctrl);
+    const l2 = enterBoundary(ctrl);
+    const w1 = await l1.ready;
+    const w2 = await l2.ready;
+    await leaveBoundary(ctrl, l1);
     const afterFirstLeave = [...events];
-    await leaveBoundary(ctrl);
+    await leaveBoundary(ctrl, l2);
     return {
       afterFirstLeave,
       finalEvents: events,
@@ -288,16 +290,17 @@ scenario({
         }),
     });
     const ctrl = getController(target, "timeout-race");
-    const pending = enterBoundary(ctrl).catch(() => "rejected");
+    const lease = enterBoundary(ctrl);
+    const pending = lease.ready.catch(() => "rejected");
     await Promise.resolve();
-    const leaving = leaveBoundary(ctrl);
+    const leaving = leaveBoundary(ctrl, lease);
     rejectOpen?.(new Error("boom"));
     const outcome = await pending;
     await leaving;
     return {
-      activeCount: ctrl.activeCount,
+      activeCount: ctrl.span?.activeCount ?? 0,
       closed,
-      hasOpening: ctrl.opening !== undefined,
+      hasOpening: ctrl.span !== undefined,
       outcome,
     };
   },
@@ -307,6 +310,235 @@ scenario({
     closed: 0,
     hasOpening: false,
     outcome: "rejected",
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "isolates stale startup rejection from a newer span and closes world 2",
+  run: async () => {
+    const closedIds: number[] = [];
+    let openCount = 0;
+    let rejectFirst: ((err: Error) => void) | undefined;
+    const target = mintRuntimeBoundary({
+      close: (world: { readonly id: number }) => {
+        closedIds.push(world.id);
+      },
+      kind: "stale-rejection-race",
+      open: () => {
+        openCount += 1;
+        const id = openCount;
+        if (id === 1) {
+          return new Promise<{ readonly id: number }>((_resolve, reject) => {
+            rejectFirst = reject;
+          });
+        }
+        return Promise.resolve({ id });
+      },
+    });
+    const ctrl = getController(target, "stale-rejection-race");
+    const lease1 = enterBoundary(ctrl);
+    const pending1 = lease1.ready.catch(() => "rejected-1");
+    await Promise.resolve();
+    const leaving1 = leaveBoundary(ctrl, lease1);
+
+    const lease2 = enterBoundary(ctrl);
+    const world2 = await lease2.ready;
+    rejectFirst?.(new Error("late rejection"));
+    const outcome1 = await pending1;
+    await leaving1;
+
+    const midActiveCount = ctrl.span?.activeCount ?? 0;
+    const midSameSpan = ctrl.span === lease2.span;
+    await leaveBoundary(ctrl, lease2);
+
+    return {
+      closedIds,
+      finalActiveCount: ctrl.span?.activeCount ?? 0,
+      midActiveCount,
+      midSameSpan,
+      outcome1,
+      world2Id: world2.id,
+    };
+  },
+  spec: ["evidence.runtime.stale-rejection-race"],
+  want: () => ({
+    closedIds: [2],
+    finalActiveCount: 0,
+    midActiveCount: 1,
+    midSameSpan: true,
+    outcome1: "rejected-1",
+    world2Id: 2,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "closes a timed-out span that eventually resolves without affecting the newer span",
+  run: async () => {
+    const closedIds: number[] = [];
+    let openCount = 0;
+    let resolveFirst: ((world: { readonly id: number }) => void) | undefined;
+    const target = mintRuntimeBoundary({
+      close: (world: { readonly id: number }) => {
+        closedIds.push(world.id);
+      },
+      kind: "late-resolve-race",
+      open: () => {
+        openCount += 1;
+        const id = openCount;
+        if (id === 1) {
+          return new Promise<{ readonly id: number }>((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return Promise.resolve({ id });
+      },
+    });
+    const ctrl = getController(target, "late-resolve-race");
+    const lease1 = enterBoundary(ctrl);
+    await Promise.resolve();
+    const leaving1 = leaveBoundary(ctrl, lease1);
+
+    const lease2 = enterBoundary(ctrl);
+    await lease2.ready;
+    resolveFirst?.({ id: 1 });
+    await leaving1;
+
+    const midActiveCount = ctrl.span?.activeCount ?? 0;
+    const midSameSpan = ctrl.span === lease2.span;
+    await leaveBoundary(ctrl, lease2);
+
+    return {
+      closedIds,
+      finalActiveCount: ctrl.span?.activeCount ?? 0,
+      midActiveCount,
+      midSameSpan,
+    };
+  },
+  spec: ["evidence.runtime.late-resolve-race"],
+  want: () => ({
+    closedIds: [1, 2],
+    finalActiveCount: 0,
+    midActiveCount: 1,
+    midSameSpan: true,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "releases each lease once when two callers share a span and one leaves before open rejects",
+  run: async () => {
+    const closedIds: number[] = [];
+    let openCount = 0;
+    let rejectFirst: ((err: Error) => void) | undefined;
+    const target = mintRuntimeBoundary({
+      close: (world: { readonly id: number }) => {
+        closedIds.push(world.id);
+      },
+      kind: "shared-span-reject",
+      open: () => {
+        openCount += 1;
+        const id = openCount;
+        if (id === 1) {
+          return new Promise<{ readonly id: number }>((_resolve, reject) => {
+            rejectFirst = reject;
+          });
+        }
+        return Promise.resolve({ id });
+      },
+    });
+    const ctrl = getController(target, "shared-span-reject");
+    const lease1 = enterBoundary(ctrl);
+    const lease2 = enterBoundary(ctrl);
+    const pending1 = lease1.ready.catch(() => "rejected-1");
+    const pending2 = lease2.ready.catch(() => "rejected-2");
+    await Promise.resolve();
+
+    await leaveBoundary(ctrl, lease1);
+    const afterEarlyLeaveCount = lease1.span.activeCount;
+
+    rejectFirst?.(new Error("shared startup failed"));
+    const [outcome1, outcome2] = await Promise.all([pending1, pending2]);
+    const span1FinalCount = lease1.span.activeCount;
+
+    const lease3 = enterBoundary(ctrl);
+    await lease3.ready;
+
+    await leaveBoundary(ctrl, lease1);
+    await leaveBoundary(ctrl, lease2);
+    const duringSpan2Count = ctrl.span?.activeCount ?? 0;
+
+    await leaveBoundary(ctrl, lease3);
+    return {
+      afterEarlyLeaveCount,
+      closedIds,
+      duringSpan2Count,
+      finalActiveCount: ctrl.span?.activeCount ?? 0,
+      outcome1,
+      outcome2,
+      span1FinalCount,
+    };
+  },
+  spec: ["evidence.runtime.shared-span-reject"],
+  want: () => ({
+    afterEarlyLeaveCount: 1,
+    closedIds: [2],
+    duringSpan2Count: 1,
+    finalActiveCount: 0,
+    outcome1: "rejected-1",
+    outcome2: "rejected-2",
+    span1FinalCount: 0,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "keeps activeCount at 1 and closes world 2 across 2-describe Vitest timeout race",
+  run: async () => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const res = spawnSync(
+      vitestBin,
+      [
+        "run",
+        "--config",
+        "test/fixtures/negative/vitest.fixture.config.ts",
+        "test/fixtures/negative/boundary-timeout-race.spec.ts",
+      ],
+      { cwd: root, encoding: "utf8" }
+    );
+    const output = `${res.stdout ?? ""}${res.stderr ?? ""}`;
+    const match = /BOUNDARY_RACE_RESULT=(\{[^\n]+\})/.exec(output);
+    const parsed = match?.[1]
+      ? (JSON.parse(match[1]) as {
+          readonly activeCountAfter: number;
+          readonly activeCountBefore: number;
+          readonly closedIds: readonly number[];
+          readonly finalActiveCount: number;
+        })
+      : {
+          activeCountAfter: -1,
+          activeCountBefore: -1,
+          closedIds: [] as readonly number[],
+          finalActiveCount: -1,
+        };
+    return {
+      activeCountAfter: parsed.activeCountAfter,
+      activeCountBefore: parsed.activeCountBefore,
+      closedIds: parsed.closedIds,
+      finalActiveCount: parsed.finalActiveCount,
+      suite2Passed: output.includes("second suite stays isolated when first open rejects mid-run"),
+    };
+  },
+  spec: ["evidence.runtime.vitest-timeout-race"],
+  timeout: 30_000,
+  want: () => ({
+    activeCountAfter: 1,
+    activeCountBefore: 1,
+    closedIds: [2],
+    finalActiveCount: 0,
+    suite2Passed: true,
   }),
 });
 
@@ -343,6 +575,57 @@ property({
   want: () => ({
     exitZero: false,
     hasMinDistinctError: true,
+  }),
+});
+
+property({
+  cases: [
+    "bounded arb scenario shrinks counterexample on seed 397",
+    "bounded arb property shrinks counterexample on seed 397",
+  ],
+  name: "shrinks bounded arb failures inside fc.check and replays deterministically on seed 397",
+  run: (testName) => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const runOnce = () => {
+      const res = spawnSync(
+        vitestBin,
+        [
+          "run",
+          "--config",
+          "test/fixtures/negative/vitest.fixture.config.ts",
+          "-t",
+          testName,
+        ],
+        { cwd: root, encoding: "utf8" }
+      );
+      return {
+        exitZero: res.status === 0,
+        output: `${res.stdout ?? ""}${res.stderr ?? ""}`,
+      };
+    };
+    const first = runOnce();
+    const second = runOnce();
+    const firstPath = first.output.match(/path: "([^"]+)"/)?.[1] ?? "";
+    const secondPath = second.output.match(/path: "([^"]+)"/)?.[1] ?? "";
+    return {
+      exitZero: first.exitZero || second.exitZero,
+      hasCounterexample40: first.output.includes("Counterexample: [40]"),
+      hasInput40: first.output.includes("Input: 40"),
+      hasPath: firstPath.length > 0,
+      hasSeed397: first.output.includes("seed: 397"),
+      sameReplayPath: firstPath.length > 0 && firstPath === secondPath,
+    };
+  },
+  spec: ["evidence.runtime.shrink-replay"],
+  timeout: 60_000,
+  want: () => ({
+    exitZero: false,
+    hasCounterexample40: true,
+    hasInput40: true,
+    hasPath: true,
+    hasSeed397: true,
+    sameReplayPath: true,
   }),
 });
 
@@ -499,19 +782,20 @@ scenario({
       },
     });
     const ctrl = getController(target, "serialize-resolve");
-    await enterBoundary(ctrl);
-    const leaving1 = leaveBoundary(ctrl);
+    const lease1 = enterBoundary(ctrl);
+    await lease1.ready;
+    const leaving1 = leaveBoundary(ctrl, lease1);
     await Promise.resolve();
-    const enter2a = enterBoundary(ctrl);
-    const enter2b = enterBoundary(ctrl);
+    const lease2a = enterBoundary(ctrl);
+    const lease2b = enterBoundary(ctrl);
     await Promise.resolve();
     await Promise.resolve();
     const eventsWhileClosing = [...events];
     releaseClose1?.();
     await leaving1;
-    const [w2a, w2b] = await Promise.all([enter2a, enter2b]);
-    await leaveBoundary(ctrl);
-    await leaveBoundary(ctrl);
+    const [w2a, w2b] = await Promise.all([lease2a.ready, lease2b.ready]);
+    await leaveBoundary(ctrl, lease2a);
+    await leaveBoundary(ctrl, lease2b);
     return {
       eventsWhileClosing,
       finalEvents: events,
@@ -567,27 +851,28 @@ scenario({
       },
     });
     const ctrl = getController(target, "serialize-reject");
-    await enterBoundary(ctrl);
-    const leaving1 = leaveBoundary(ctrl).then(
+    const lease1 = enterBoundary(ctrl);
+    await lease1.ready;
+    const leaving1 = leaveBoundary(ctrl, lease1).then(
       () => "ok",
       (err: unknown) => (err instanceof Error ? err.message : String(err))
     );
     await Promise.resolve();
-    const enter2 = enterBoundary(ctrl);
+    const lease2 = enterBoundary(ctrl);
     await Promise.resolve();
     const openedBeforeReject = nextId;
     rejectClose1?.(new Error("async-close-boom"));
     const leave1Outcome = await leaving1;
-    const w2 = await enter2;
+    const w2 = await lease2.ready;
 
-    const leaving2 = leaveBoundary(ctrl).then(
+    const leaving2 = leaveBoundary(ctrl, lease2).then(
       () => "ok",
       (err: unknown) => (err instanceof Error ? err.message : String(err))
     );
-    const enter3 = enterBoundary(ctrl);
+    const lease3 = enterBoundary(ctrl);
     const leave2Outcome = await leaving2;
-    const w3 = await enter3;
-    await leaveBoundary(ctrl);
+    const w3 = await lease3.ready;
+    await leaveBoundary(ctrl, lease3);
     return {
       events,
       hasClosingAfter: ctrl.closing !== undefined,
@@ -642,21 +927,22 @@ scenario({
       },
     });
     const ctrl = getController(target, "serialize-chained");
-    await enterBoundary(ctrl);
-    const leaving1 = leaveBoundary(ctrl);
+    const lease1 = enterBoundary(ctrl);
+    await lease1.ready;
+    const leaving1 = leaveBoundary(ctrl, lease1);
     await closeStarted.get(1);
-    const enter2 = enterBoundary(ctrl);
-    const leaving2 = leaveBoundary(ctrl);
-    const enter3 = enterBoundary(ctrl);
+    const lease2 = enterBoundary(ctrl);
+    const leaving2 = leaveBoundary(ctrl, lease2);
+    const lease3 = enterBoundary(ctrl);
     closeResolvers.get(1)?.();
     await leaving1;
-    await enter2;
+    await lease2.ready;
     await closeStarted.get(2);
     const eventsBeforeClose2 = [...events];
     closeResolvers.get(2)?.();
     await leaving2;
-    const w3 = await enter3;
-    await leaveBoundary(ctrl);
+    const w3 = await lease3.ready;
+    await leaveBoundary(ctrl, lease3);
     return {
       eventsBeforeClose2,
       finalEvents: events,
@@ -711,11 +997,13 @@ scenario({
       },
     });
     const ctrl = getController(target, "exclusive-port");
-    const w1 = await enterBoundary(ctrl);
-    const leaving1 = leaveBoundary(ctrl);
-    const w2 = await enterBoundary(ctrl);
+    const lease1 = enterBoundary(ctrl);
+    const w1 = await lease1.ready;
+    const leaving1 = leaveBoundary(ctrl, lease1);
+    const lease2 = enterBoundary(ctrl);
+    const w2 = await lease2.ready;
     await leaving1;
-    await leaveBoundary(ctrl);
+    await leaveBoundary(ctrl, lease2);
     return {
       heldAfter: heldBy !== undefined,
       w1Id: w1.id,

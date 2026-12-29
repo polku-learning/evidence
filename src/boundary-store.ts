@@ -1,11 +1,21 @@
 import type { RuntimeBoundary } from "./types.js";
 
-export interface BoundaryController<W = unknown> {
+export interface BoundarySpan<W = unknown> {
   activeCount: number;
+  readonly opening: Promise<W>;
+}
+
+export interface BoundaryLease<W = unknown> {
+  readonly ready: Promise<W>;
+  released: boolean;
+  readonly span: BoundarySpan<W>;
+}
+
+export interface BoundaryController<W = unknown> {
   readonly close: ((world: W) => void | PromiseLike<void>) | undefined;
   closing: Promise<void> | undefined;
   readonly open: () => W | PromiseLike<W>;
-  opening: Promise<W> | undefined;
+  span: BoundarySpan<W> | undefined;
 }
 
 const CONTROLLERS = new WeakMap<object, BoundaryController>();
@@ -20,33 +30,49 @@ export const getController = <W>(boundary: RuntimeBoundary<string, W>, name: str
   return ctrl as BoundaryController<W>;
 };
 
-export const acquireBoundary = <W>(ctrl: BoundaryController<W>): Promise<W> => {
-  if (!ctrl.opening) {
+const ensureSpan = <W>(ctrl: BoundaryController<W>): BoundarySpan<W> => {
+  if (!ctrl.span) {
     const closing = ctrl.closing;
-    ctrl.opening = (closing ?? Promise.resolve()).then(() => ctrl.open());
+    ctrl.span = {
+      activeCount: 0,
+      opening: (closing ?? Promise.resolve()).then(() => ctrl.open()),
+    };
   }
-  return ctrl.opening;
+  return ctrl.span;
 };
 
-export const enterBoundary = async <W>(ctrl: BoundaryController<W>): Promise<W> => {
-  ctrl.activeCount += 1;
-  try {
-    return await acquireBoundary(ctrl);
-  } catch (err) {
-    if (ctrl.activeCount > 0) ctrl.activeCount -= 1;
-    if (ctrl.activeCount === 0) ctrl.opening = undefined;
-    throw err;
+const releaseSpanLease = <W>(ctrl: BoundaryController<W>, lease: BoundaryLease<W>): boolean => {
+  if (lease.released) return false;
+  lease.released = true;
+  const { span } = lease;
+  if (span.activeCount > 0) span.activeCount -= 1;
+  if (span.activeCount === 0 && ctrl.span === span) {
+    ctrl.span = undefined;
   }
+  return span.activeCount === 0;
 };
 
-export const leaveBoundary = async <W>(ctrl: BoundaryController<W>): Promise<void> => {
-  if (ctrl.activeCount > 0) ctrl.activeCount -= 1;
-  if (ctrl.activeCount !== 0) return;
-  const opening = ctrl.opening;
-  ctrl.opening = undefined;
+export const acquireBoundary = <W>(ctrl: BoundaryController<W>): Promise<W> => ensureSpan(ctrl).opening;
+
+export const enterBoundary = <W>(ctrl: BoundaryController<W>): BoundaryLease<W> => {
+  const span = ensureSpan(ctrl);
+  span.activeCount += 1;
+  const lease: BoundaryLease<W> = {
+    ready: span.opening.catch((err) => {
+      releaseSpanLease(ctrl, lease);
+      throw err;
+    }),
+    released: false,
+    span,
+  };
+  return lease;
+};
+
+export const leaveBoundary = async <W>(ctrl: BoundaryController<W>, lease: BoundaryLease<W>): Promise<void> => {
+  const isLast = releaseSpanLease(ctrl, lease);
   const close = ctrl.close;
-  if (!opening || !close) return;
-  const teardown = opening
+  if (!isLast || !close) return;
+  const teardown = lease.span.opening
     .then(
       (value) => ({ ok: true as const, value }),
       () => ({ ok: false as const })

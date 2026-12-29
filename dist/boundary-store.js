@@ -8,37 +8,48 @@ export const getController = (boundary, name) => {
         throw new TypeError(`scenario "${name}" requires a RuntimeBoundary from mintRuntimeBoundary()`);
     return ctrl;
 };
-export const acquireBoundary = (ctrl) => {
-    if (!ctrl.opening) {
+const ensureSpan = (ctrl) => {
+    if (!ctrl.span) {
         const closing = ctrl.closing;
-        ctrl.opening = (closing ?? Promise.resolve()).then(() => ctrl.open());
+        ctrl.span = {
+            activeCount: 0,
+            opening: (closing ?? Promise.resolve()).then(() => ctrl.open()),
+        };
     }
-    return ctrl.opening;
+    return ctrl.span;
 };
-export const enterBoundary = async (ctrl) => {
-    ctrl.activeCount += 1;
-    try {
-        return await acquireBoundary(ctrl);
+const releaseSpanLease = (ctrl, lease) => {
+    if (lease.released)
+        return false;
+    lease.released = true;
+    const { span } = lease;
+    if (span.activeCount > 0)
+        span.activeCount -= 1;
+    if (span.activeCount === 0 && ctrl.span === span) {
+        ctrl.span = undefined;
     }
-    catch (err) {
-        if (ctrl.activeCount > 0)
-            ctrl.activeCount -= 1;
-        if (ctrl.activeCount === 0)
-            ctrl.opening = undefined;
-        throw err;
-    }
+    return span.activeCount === 0;
 };
-export const leaveBoundary = async (ctrl) => {
-    if (ctrl.activeCount > 0)
-        ctrl.activeCount -= 1;
-    if (ctrl.activeCount !== 0)
-        return;
-    const opening = ctrl.opening;
-    ctrl.opening = undefined;
+export const acquireBoundary = (ctrl) => ensureSpan(ctrl).opening;
+export const enterBoundary = (ctrl) => {
+    const span = ensureSpan(ctrl);
+    span.activeCount += 1;
+    const lease = {
+        ready: span.opening.catch((err) => {
+            releaseSpanLease(ctrl, lease);
+            throw err;
+        }),
+        released: false,
+        span,
+    };
+    return lease;
+};
+export const leaveBoundary = async (ctrl, lease) => {
+    const isLast = releaseSpanLease(ctrl, lease);
     const close = ctrl.close;
-    if (!opening || !close)
+    if (!isLast || !close)
         return;
-    const teardown = opening
+    const teardown = lease.span.opening
         .then((value) => ({ ok: true, value }), () => ({ ok: false }))
         .then((resolved) => (resolved.ok ? close(resolved.value) : undefined));
     const barrier = teardown.then(() => undefined, () => undefined);
