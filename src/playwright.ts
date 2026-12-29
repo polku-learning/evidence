@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type * as PlaywrightModule from "@playwright/test";
@@ -6,26 +5,63 @@ import type { Locator, Page, TestInfo } from "@playwright/test";
 import { prepareCase } from "./compare.js";
 import type { SpecId } from "./index.js";
 import { validateHeader } from "./types.js";
-import type { Evidence, Immutable, NonEmptySpec, SyncOnly } from "./types.js";
+import type { Evidence, Immutable, NonEmptySpec, RejectNever, SyncOnly } from "./types.js";
 
 const localRequire = createRequire(import.meta.url);
+const playwrightByCwd = new Map<string, typeof PlaywrightModule>();
+
+const isModuleNotFound = (err: unknown): boolean =>
+  typeof err === "object" && err !== null && "code" in err && err.code === "MODULE_NOT_FOUND";
 
 const loadPlaywright = (): typeof PlaywrightModule => {
-  const cwdManifest = path.join(process.cwd(), "package.json");
-  if (existsSync(cwdManifest)) {
-    try {
-      return createRequire(cwdManifest)("@playwright/test") as typeof PlaywrightModule;
-    } catch {
-      return localRequire("@playwright/test") as typeof PlaywrightModule;
-    }
+  const cwd = process.cwd();
+  const cached = playwrightByCwd.get(cwd);
+  if (cached !== undefined) return cached;
+
+  const cwdRequire = createRequire(path.join(cwd, "package.json"));
+  let resolvedPath: string | undefined;
+  try {
+    resolvedPath = cwdRequire.resolve("@playwright/test");
+  } catch (err) {
+    if (!isModuleNotFound(err)) throw err;
   }
-  return localRequire("@playwright/test") as typeof PlaywrightModule;
+  let resolved: typeof PlaywrightModule;
+  if (resolvedPath !== undefined) {
+    resolved = cwdRequire(resolvedPath) as typeof PlaywrightModule;
+  } else {
+    let localResolved: string;
+    try {
+      localResolved = localRequire.resolve("@playwright/test");
+    } catch (err) {
+      if (isModuleNotFound(err)) {
+        throw new Error(
+          'Failed to resolve "@playwright/test" from the current working directory or @polku/evidence install path. Install "@playwright/test" to use walk().',
+          { cause: err }
+        );
+      }
+      throw err;
+    }
+    resolved = localRequire(localResolved) as typeof PlaywrightModule;
+  }
+
+  playwrightByCwd.set(cwd, resolved);
+  return resolved;
+};
+
+type RawDomMatchers<T extends Locator | Page> = ReturnType<typeof PlaywrightModule.expect<T>>;
+
+export type DomMatchers<T extends Locator | Page> = {
+  [K in keyof RawDomMatchers<T> as RawDomMatchers<T>[K] extends (...args: never[]) => Promise<void>
+    ? K
+    : never]: RawDomMatchers<T>[K];
+} & {
+  readonly not: DomMatchers<T>;
 };
 
 export type DomExpect = <T extends Locator | Page>(
   target: T,
   messageOrOptions?: string | { readonly message?: string | undefined } | undefined
-) => ReturnType<typeof PlaywrightModule.expect<T>>;
+) => DomMatchers<T>;
 
 export interface WalkContext {
   readonly dom: DomExpect;
@@ -43,7 +79,7 @@ export type WalkOptions<R, E extends Immutable<R>, X = void, Spec extends string
   readonly spec: NonEmptySpec<Spec>;
   readonly timeout?: number | undefined;
   readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
-};
+} & RejectNever<R, E>;
 
 export interface PlaywrightDialect<Spec extends string = SpecId> {
   walk<const R, const E extends Immutable<R>, X = void>(
