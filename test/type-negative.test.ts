@@ -106,6 +106,9 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2339", fixture: "immutable-set-delete.ts" },
   { expectedCode: "TS2339", fixture: "immutable-set-clear.ts" },
   { expectedCode: "TS2540", fixture: "immutable-set-nested-write.ts" },
+  { expectedCode: "TS2322", fixture: "empty-cases-scenario.ts" },
+  { expectedCode: "TS2322", fixture: "empty-cases-walk.ts" },
+  { expectedCode: "TS2555", fixture: "single-value-constant-from.ts" },
 ];
 
 let batchedResult: TscResult | undefined;
