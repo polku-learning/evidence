@@ -2,16 +2,20 @@ import type { Arbitrary } from "fast-check";
 import type { SpecId } from "./index.js";
 export type NonEmptySpec<Spec extends string = SpecId> = readonly [Spec, ...Spec[]];
 type Bad = undefined | void | null | boolean | symbol | Function;
-type IsEmpty<T> = T extends readonly unknown[] ? T extends readonly [unknown, ...unknown[]] | readonly [...unknown[], unknown] ? false : true : T extends object ? {} extends Omit<T, symbol> ? true : false : false;
+type IsEmpty<T> = T extends readonly unknown[] ? T extends readonly [unknown, ...unknown[]] | readonly [...unknown[], unknown] ? false : true : T extends object ? [{
+    [K in keyof T]: T[K];
+}] extends [T] ? {} extends Omit<T, symbol> ? true : false : false : false;
 export type Evidence<T> = [T] extends [never] ? never : [unknown] extends [T] ? never : [Extract<T, Bad>] extends [never] ? true extends IsEmpty<T> ? never : unknown : never;
 export type RejectNever<R, E> = ([R] extends [never] ? {
     readonly run: never;
 } : unknown) & ([E] extends [never] ? {
     readonly want: never;
 } : unknown);
-export type Immutable<T> = T extends string | number | boolean | bigint | symbol | null | undefined | Function | Date | RegExp | Uint8Array | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown> ? T : T extends object ? {
+export type Immutable<T> = T extends string | number | boolean | bigint | symbol | null | undefined | Function | Date | RegExp | Uint8Array | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown> ? T : T extends object ? [{
+    [K in keyof T]: T[K];
+}] extends [T] ? {
     readonly [K in keyof T]: Immutable<T[K]>;
-} : T;
+} : T : T;
 type HasCallableThen<R> = R extends object ? "then" extends keyof R ? [unknown] extends [R["then"]] ? true : [Extract<R["then"], Function>] extends [never] ? false : true : false : false;
 export type SyncOnly<R> = [unknown] extends [R] ? never : true extends HasCallableThen<R> ? never : unknown;
 declare const BOUNDARY_BRAND: unique symbol;

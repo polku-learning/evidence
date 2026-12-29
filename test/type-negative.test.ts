@@ -90,6 +90,14 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2322", fixture: "array-evidence.ts" },
   { expectedCode: "TS2322", fixture: "readonly-array-evidence.ts" },
   { expectedCode: "TS2322", fixture: "optional-tuple-evidence.ts" },
+  { expectedCode: "TS2322", fixture: "nominal-private-only.ts" },
+  { expectedCode: "TS2322", fixture: "nominal-protected-only.ts" },
+  { expectedCode: "TS2741", fixture: "nominal-hash-private.ts" },
+  { expectedCode: "TS2741", fixture: "nominal-mixed-class.ts" },
+  { expectedCode: "TS2741", fixture: "nominal-nested-class.ts" },
+  { expectedCode: "TS2741", fixture: "nominal-scenario.ts" },
+  { expectedCode: "TS2741", fixture: "nominal-walk.ts" },
+  { expectedCode: "TS2741", fixture: "nominal-dialect.ts" },
 ];
 
 let batchedResult: TscResult | undefined;

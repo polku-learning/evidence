@@ -10,7 +10,9 @@ type IsEmpty<T> = T extends readonly unknown[]
     ? false
     : true
   : T extends object
-    ? {} extends Omit<T, symbol> ? true : false
+    ? [{ [K in keyof T]: T[K] }] extends [T]
+      ? {} extends Omit<T, symbol> ? true : false
+      : false
     : false;
 
 export type Evidence<T> = [T] extends [never]
@@ -28,7 +30,11 @@ export type Immutable<T> = T extends
   | string | number | boolean | bigint | symbol | null | undefined | Function
   | Date | RegExp | Uint8Array | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>
   ? T
-  : T extends object ? { readonly [K in keyof T]: Immutable<T[K]> } : T;
+  : T extends object
+    ? [{ [K in keyof T]: T[K] }] extends [T]
+      ? { readonly [K in keyof T]: Immutable<T[K]> }
+      : T
+    : T;
 
 type HasCallableThen<R> = R extends object
   ? "then" extends keyof R
