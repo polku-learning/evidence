@@ -3,6 +3,7 @@ import type { RuntimeBoundary } from "./types.ts";
 export interface BoundaryController<W = unknown> {
   activeCount: number;
   readonly close: ((world: W) => void | Promise<void>) | undefined;
+  closing: Promise<void> | undefined;
   readonly open: () => W | Promise<W>;
   opening: Promise<W> | undefined;
 }
@@ -20,7 +21,10 @@ export const getController = <W>(boundary: RuntimeBoundary<string, W>, name: str
 };
 
 export const acquireBoundary = <W>(ctrl: BoundaryController<W>): Promise<W> => {
-  ctrl.opening ??= Promise.resolve().then(() => ctrl.open());
+  if (!ctrl.opening) {
+    const closing = ctrl.closing;
+    ctrl.opening = (closing ?? Promise.resolve()).then(() => ctrl.open());
+  }
   return ctrl.opening;
 };
 
@@ -40,10 +44,22 @@ export const leaveBoundary = async <W>(ctrl: BoundaryController<W>): Promise<voi
   if (ctrl.activeCount !== 0) return;
   const opening = ctrl.opening;
   ctrl.opening = undefined;
-  if (!opening || !ctrl.close) return;
-  const resolved = await opening.then(
-    (value) => ({ ok: true as const, value }),
-    () => ({ ok: false as const })
+  const close = ctrl.close;
+  if (!opening || !close) return;
+  const teardown = opening
+    .then(
+      (value) => ({ ok: true as const, value }),
+      () => ({ ok: false as const })
+    )
+    .then((resolved) => (resolved.ok ? close(resolved.value) : undefined));
+  const barrier = teardown.then(
+    () => undefined,
+    () => undefined
   );
-  if (resolved.ok) await ctrl.close(resolved.value);
+  ctrl.closing = barrier;
+  try {
+    await teardown;
+  } finally {
+    if (ctrl.closing === barrier) ctrl.closing = undefined;
+  }
 };

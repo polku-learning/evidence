@@ -9,7 +9,10 @@ export const getController = (boundary, name) => {
     return ctrl;
 };
 export const acquireBoundary = (ctrl) => {
-    ctrl.opening ??= Promise.resolve().then(() => ctrl.open());
+    if (!ctrl.opening) {
+        const closing = ctrl.closing;
+        ctrl.opening = (closing ?? Promise.resolve()).then(() => ctrl.open());
+    }
     return ctrl.opening;
 };
 export const enterBoundary = async (ctrl) => {
@@ -32,9 +35,19 @@ export const leaveBoundary = async (ctrl) => {
         return;
     const opening = ctrl.opening;
     ctrl.opening = undefined;
-    if (!opening || !ctrl.close)
+    const close = ctrl.close;
+    if (!opening || !close)
         return;
-    const resolved = await opening.then((value) => ({ ok: true, value }), () => ({ ok: false }));
-    if (resolved.ok)
-        await ctrl.close(resolved.value);
+    const teardown = opening
+        .then((value) => ({ ok: true, value }), () => ({ ok: false }))
+        .then((resolved) => (resolved.ok ? close(resolved.value) : undefined));
+    const barrier = teardown.then(() => undefined, () => undefined);
+    ctrl.closing = barrier;
+    try {
+        await teardown;
+    }
+    finally {
+        if (ctrl.closing === barrier)
+            ctrl.closing = undefined;
+    }
 };

@@ -20,6 +20,7 @@ export const mintRuntimeBoundary = <K extends string, W>(
   registerBoundary(token, {
     activeCount: 0,
     close: options.close,
+    closing: undefined,
     open: options.open,
     opening: undefined,
   });
