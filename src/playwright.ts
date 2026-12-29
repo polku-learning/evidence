@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type * as PlaywrightModule from "@playwright/test";
@@ -10,16 +9,34 @@ import type { Evidence, Immutable, SyncOnly } from "./types.ts";
 
 const localRequire = createRequire(import.meta.url);
 
+const isModuleNotFound = (err: unknown): boolean =>
+  typeof err === "object" && err !== null && "code" in err && err.code === "MODULE_NOT_FOUND";
+
 const loadPlaywright = (): typeof PlaywrightModule => {
-  const cwdManifest = path.join(process.cwd(), "package.json");
-  if (existsSync(cwdManifest)) {
-    try {
-      return createRequire(cwdManifest)("@playwright/test") as typeof PlaywrightModule;
-    } catch {
-      return localRequire("@playwright/test") as typeof PlaywrightModule;
-    }
+  const cwdRequire = createRequire(path.join(process.cwd(), "package.json"));
+  let resolved: string | undefined;
+  try {
+    resolved = cwdRequire.resolve("@playwright/test");
+  } catch (err) {
+    if (!isModuleNotFound(err)) throw err;
   }
-  return localRequire("@playwright/test") as typeof PlaywrightModule;
+  if (resolved !== undefined) {
+    return cwdRequire(resolved) as typeof PlaywrightModule;
+  }
+
+  let localResolved: string;
+  try {
+    localResolved = localRequire.resolve("@playwright/test");
+  } catch (err) {
+    if (isModuleNotFound(err)) {
+      throw new Error(
+        'Failed to resolve "@playwright/test" from the current working directory or @polku/evidence install path. Install "@playwright/test" to use walk().',
+        { cause: err }
+      );
+    }
+    throw err;
+  }
+  return localRequire(localResolved) as typeof PlaywrightModule;
 };
 
 export type DomExpect = <T extends Locator | Page>(
