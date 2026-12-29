@@ -2,7 +2,7 @@ import * as fc from "fast-check";
 import { afterAll, beforeAll, test } from "vitest";
 import { arb } from "./arb.js";
 import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
-import { SyncOnlyError, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.js";
+import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.js";
 import { validateHeader } from "./types.js";
 const MIN_DISTINCT = 20;
 const SCENARIO_RUNS = 20;
@@ -113,11 +113,11 @@ const runScenario = (options) => {
     }
     addTest(title, async () => {
         const world = await acquireBoundary(ctrl);
-        const check = async (input) => {
-            const { sample, check: compare } = prepareCase(input, options.want);
-            compare(await options.run(world, sample));
-        };
         if ("arb" in options && options.arb !== undefined) {
+            const check = async (input) => {
+                const { sample, check: compare } = prepareCase(input, options.want);
+                compare(await options.run(world, sample));
+            };
             const seen = new Set();
             let fatalError;
             await fc.assert(fc.asyncProperty(options.arb, async (input) => {
@@ -155,18 +155,23 @@ const runScenario = (options) => {
         if ("cases" in options && options.cases !== undefined) {
             if (options.cases.length === 0)
                 throw new RangeError("scenario() cases requires at least 1 item");
-            for (const input of options.cases)
-                await check(input);
+            for (const input of options.cases) {
+                const { sample, check: compare } = prepareCase(input, options.want);
+                compare(await options.run(world, sample));
+            }
             return;
         }
-        await check(undefined);
+        assertEvidenceEqual(await options.run(world), options.want());
     }, options.timeout);
 };
 export function createDialect() {
+    function dialectScenario(options) {
+        runScenario(options);
+    }
     return {
         arb,
         property: (options) => { runProperty(options); },
-        scenario: (options) => { runScenario(options); },
+        scenario: dialectScenario,
     };
 }
 export function property(options) {
