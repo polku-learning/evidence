@@ -1,4 +1,4 @@
-import { createDialect } from "../../../src/index.ts";
+import { createDialect } from "../../../src/index.js";
 
 const d = createDialect<"neg.extra-dialect">();
 const makeWant = (n: number): { readonly count: number; readonly extra: number } => ({

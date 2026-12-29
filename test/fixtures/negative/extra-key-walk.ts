@@ -1,4 +1,4 @@
-import { walk } from "../../../src/playwright.ts";
+import { walk } from "../../../src/playwright.js";
 
 const expected = { path: "/home", extra: "nope" };
 

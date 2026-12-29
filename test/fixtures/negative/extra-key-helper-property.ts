@@ -1,4 +1,4 @@
-import { property } from "../../../src/index.ts";
+import { property } from "../../../src/index.js";
 
 const makeWant = (n: number): { readonly count: number; readonly extra: string } => ({
   count: n,

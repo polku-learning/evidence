@@ -1,4 +1,4 @@
-import { property } from "../../../src/index.ts";
+import { property } from "../../../src/index.js";
 
 const makeItems = (n: number): readonly { readonly count: number; readonly extra: boolean }[] => [
   { count: n, extra: true },
