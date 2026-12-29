@@ -1,5 +1,5 @@
-import { arb, createDialect, property } from "../src/index.ts";
-import type { Immutable } from "../src/types.ts";
+import { arb, createDialect, property } from "../src/index.js";
+import type { Immutable } from "../src/types.js";
 
 type Ok<T> = { readonly ok: true; readonly value: T };
 type Err<E> = { readonly ok: false; readonly error: E };

@@ -1,4 +1,4 @@
-import { createDialect } from "../../../src/index.ts";
+import { createDialect } from "../../../src/index.js";
 
 class Money {
   readonly currency: string;
