@@ -1,20 +1,33 @@
-import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { prepareCase } from "./compare.js";
 import { validateHeader } from "./types.js";
 const localRequire = createRequire(import.meta.url);
+const isModuleNotFound = (err) => typeof err === "object" && err !== null && "code" in err && err.code === "MODULE_NOT_FOUND";
 const loadPlaywright = () => {
-    const cwdManifest = path.join(process.cwd(), "package.json");
-    if (existsSync(cwdManifest)) {
-        try {
-            return createRequire(cwdManifest)("@playwright/test");
-        }
-        catch {
-            return localRequire("@playwright/test");
-        }
+    const cwdRequire = createRequire(path.join(process.cwd(), "package.json"));
+    let resolved;
+    try {
+        resolved = cwdRequire.resolve("@playwright/test");
     }
-    return localRequire("@playwright/test");
+    catch (err) {
+        if (!isModuleNotFound(err))
+            throw err;
+    }
+    if (resolved !== undefined) {
+        return cwdRequire(resolved);
+    }
+    let localResolved;
+    try {
+        localResolved = localRequire.resolve("@playwright/test");
+    }
+    catch (err) {
+        if (isModuleNotFound(err)) {
+            throw new Error('Failed to resolve "@playwright/test" from the current working directory or @polku/evidence install path. Install "@playwright/test" to use walk().', { cause: err });
+        }
+        throw err;
+    }
+    return localRequire(localResolved);
 };
 function registerPlaywrightTest(pw, title, fn) {
     const original = Error.captureStackTrace;
