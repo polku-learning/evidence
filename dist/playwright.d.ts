@@ -1,7 +1,7 @@
 import type * as PlaywrightModule from "@playwright/test";
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import type { SpecId } from "./index.js";
-import type { Evidence, Immutable, SyncOnly } from "./types.js";
+import type { Evidence, Immutable, RejectNever, SyncOnly } from "./types.js";
 type RawDomMatchers<T extends Locator | Page> = ReturnType<typeof PlaywrightModule.expect<T>>;
 export type DomMatchers<T extends Locator | Page> = {
     [K in keyof RawDomMatchers<T> as RawDomMatchers<T>[K] extends (...args: never[]) => Promise<void> ? K : never]: RawDomMatchers<T>[K];
@@ -26,6 +26,6 @@ export type WalkOptions<R, E extends Immutable<R>, X = void> = ({
     readonly spec: readonly [SpecId, ...SpecId[]];
     readonly timeout?: number | undefined;
     readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
-};
+} & RejectNever<R, E>;
 export declare function walk<const R, const E extends Immutable<R>, X = void>(options: WalkOptions<R, E, X>): void;
 export type { Evidence, Immutable, SyncOnly };
