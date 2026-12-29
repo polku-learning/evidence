@@ -90,6 +90,10 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
   options: ScenarioOptions<Spec, W, X, R, E>
 ): void => {
   const title = validateHeader(options.spec, options.name, "scenario");
+  const cases = "cases" in options && options.cases !== undefined ? options.cases : undefined;
+  if (cases !== undefined && cases.length === 0) {
+    throw new RangeError("scenario() cases requires at least 1 item");
+  }
   const ctrl = getController(options.boundary, options.name);
   let entered = false;
   const openHook = async (): Promise<void> => {
@@ -143,9 +147,8 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
         assertMinDistinct(seen.size, "scenario", options.name);
         return;
       }
-      if ("cases" in options && options.cases !== undefined) {
-        if (options.cases.length === 0) throw new RangeError("scenario() cases requires at least 1 item");
-        for (const input of options.cases) await check(input);
+      if (cases !== undefined) {
+        for (const input of cases) await check(input);
         return;
       }
       await check(undefined as X);

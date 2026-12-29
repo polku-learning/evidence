@@ -68,20 +68,23 @@ export function walk<const R, const E extends Immutable<R>, X = void>(
   options: WalkOptions<R, E, X>
 ): void {
   const title = validateHeader(options.spec, options.name, "walk");
+  const cases = "cases" in options && options.cases !== undefined ? options.cases : undefined;
+  if (cases !== undefined && cases.length === 0) {
+    throw new RangeError("walk() cases requires at least 1 item");
+  }
   const pw = loadPlaywright();
   const dom: DomExpect = (target, messageOrOptions) => pw.expect(target, messageOrOptions);
-  registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
+  const createRunner = (input: X) => async ({ page }: { readonly page: Page }, testInfo: TestInfo): Promise<void> => {
     if (options.timeout !== undefined) testInfo.setTimeout(options.timeout);
     const ctx: WalkContext = { dom, page, testInfo };
-    const run = async (input: X): Promise<void> => {
-      const { sample, check } = prepareCase(input, options.want);
-      check(await options.run(ctx, sample));
-    };
-    if ("cases" in options && options.cases !== undefined) {
-      if (options.cases.length === 0) throw new RangeError("walk() cases requires at least 1 item");
-      for (const input of options.cases) await run(input);
-      return;
+    const { sample, check } = prepareCase(input, options.want);
+    check(await options.run(ctx, sample));
+  };
+  if (cases !== undefined) {
+    for (const [index, input] of cases.entries()) {
+      registerPlaywrightTest(pw, `${title} [case ${index + 1}]`, createRunner(input));
     }
-    await run(undefined as X);
-  });
+    return;
+  }
+  registerPlaywrightTest(pw, title, createRunner(undefined as X));
 }
