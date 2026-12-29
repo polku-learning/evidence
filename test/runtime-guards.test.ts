@@ -204,29 +204,38 @@ scenario({
   }),
 });
 
+const runNegativeFixture = (testName: string): { readonly exitZero: boolean; readonly output: string } => {
+  const root = path.resolve(import.meta.dirname, "..");
+  const vitestBin = path.join(root, "node_modules/.bin/vitest");
+  const res = spawnSync(
+    vitestBin,
+    [
+      "run",
+      "--config",
+      "test/fixtures/negative/vitest.fixture.config.ts",
+      "-t",
+      testName,
+    ],
+    { cwd: root, encoding: "utf8" }
+  );
+  return {
+    exitZero: res.status === 0,
+    output: `${res.stdout ?? ""}${res.stderr ?? ""}`,
+  };
+};
+
 property({
   cases: [
     "small arb property fails minDistinct",
     "small arb scenario fails minDistinct",
+    "arb.pre property fails minDistinct",
+    "arb.pre scenario fails minDistinct",
   ],
   name: "enforces minDistinct >= 20 on arb for both property and scenario",
   run: (testName) => {
-    const root = path.resolve(import.meta.dirname, "..");
-    const vitestBin = path.join(root, "node_modules/.bin/vitest");
-    const res = spawnSync(
-      vitestBin,
-      [
-        "run",
-        "--config",
-        "test/fixtures/negative/vitest.fixture.config.ts",
-        "-t",
-        testName,
-      ],
-      { cwd: root, encoding: "utf8" }
-    );
-    const output = `${res.stdout ?? ""}${res.stderr ?? ""}`;
+    const { exitZero, output } = runNegativeFixture(testName);
     return {
-      exitZero: res.status === 0,
+      exitZero,
       hasMinDistinctError: output.includes(
         "observed only 3 distinct arb inputs (minimum 20)"
       ),
@@ -238,4 +247,64 @@ property({
     exitZero: false,
     hasMinDistinctError: true,
   }),
+});
+
+property({
+  cases: [
+    { expectedError: "top-up property boom", testName: "arb.pre property propagates top-up error" },
+    { expectedError: "top-up scenario boom", testName: "arb.pre scenario propagates top-up error" },
+  ],
+  name: "propagates non-precondition errors thrown during top-up sampling",
+  run: ({ expectedError, testName }) => {
+    const { exitZero, output } = runNegativeFixture(testName);
+    return {
+      exitZero,
+      hasExpectedError: output.includes(expectedError),
+    };
+  },
+  spec: ["evidence.runtime.top-up-errors"],
+  timeout: 30_000,
+  want: () => ({
+    exitZero: false,
+    hasExpectedError: true,
+  }),
+});
+
+const pre: (expectTruthy: boolean) => void = arb.pre;
+
+let propTopUpValidRuns = 0;
+property({
+  arb: arb.integer({ max: 60, min: 1 }),
+  name: "skips PreconditionFailure during property top-up and passes once 20 valid inputs are seen",
+  run: (n) => {
+    if (propTopUpValidRuns < 100) {
+      pre(n <= 5);
+      propTopUpValidRuns += 1;
+      return { n };
+    }
+    pre(n % 2 === 0);
+    return { n };
+  },
+  seed: 1,
+  spec: ["evidence.runtime.arb-pre-top-up"],
+  want: (n) => ({ n }),
+});
+
+let scenTopUpValidRuns = 0;
+scenario({
+  arb: arb.integer({ max: 60, min: 1 }),
+  boundary: lifecycleCheckBoundary,
+  name: "skips PreconditionFailure during scenario top-up and passes once 20 valid inputs are seen",
+  run: async (_w, n) => {
+    if (scenTopUpValidRuns < 20) {
+      pre(n <= 5);
+      scenTopUpValidRuns += 1;
+      return { n };
+    }
+    pre(n % 2 === 0);
+    return { n };
+  },
+  seed: 1,
+  spec: ["evidence.runtime.arb-pre-top-up"],
+  want: (n) => ({ n }),
 });

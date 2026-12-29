@@ -65,8 +65,9 @@ const runProperty = <Spec extends string, X, const R, const E extends Immutable<
       const seen = new Set<string>();
       fc.assert(
         fc.property(arbitrary, (input) => {
-          seen.add(stableKey(input));
+          const key = stableKey(input);
           check(input);
+          seen.add(key);
         }),
         fcParams(undefined, options.seed)
       );
@@ -75,8 +76,13 @@ const runProperty = <Spec extends string, X, const R, const E extends Immutable<
         for (const input of extra) {
           const key = stableKey(input);
           if (seen.has(key)) continue;
-          seen.add(key);
-          check(input);
+          try {
+            check(input);
+            seen.add(key);
+          } catch (err) {
+            if (fc.PreconditionFailure.isFailure(err)) continue;
+            throw err;
+          }
           if (seen.size >= MIN_DISTINCT) break;
         }
       }
@@ -125,8 +131,9 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
         const seen = new Set<string>();
         await fc.assert(
           fc.asyncProperty(options.arb, async (input) => {
-            seen.add(stableKey(input));
+            const key = stableKey(input);
             await check(input);
+            seen.add(key);
           }),
           fcParams(SCENARIO_RUNS, options.seed)
         );
@@ -135,8 +142,13 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
           for (const input of extra) {
             const key = stableKey(input);
             if (seen.has(key)) continue;
-            seen.add(key);
-            await check(input);
+            try {
+              await check(input);
+              seen.add(key);
+            } catch (err) {
+              if (fc.PreconditionFailure.isFailure(err)) continue;
+              throw err;
+            }
             if (seen.size >= MIN_DISTINCT) break;
           }
         }

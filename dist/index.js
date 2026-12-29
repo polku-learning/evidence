@@ -50,8 +50,9 @@ const runProperty = (options) => {
     addTest(title, () => {
         const seen = new Set();
         fc.assert(fc.property(arbitrary, (input) => {
-            seen.add(stableKey(input));
+            const key = stableKey(input);
             check(input);
+            seen.add(key);
         }), fcParams(undefined, options.seed));
         if (seen.size < MIN_DISTINCT) {
             const extra = fc.sample(arbitrary, { numRuns: TOP_UP_BUDGET, ...(options.seed !== undefined ? { seed: options.seed + 1 } : {}) });
@@ -59,8 +60,15 @@ const runProperty = (options) => {
                 const key = stableKey(input);
                 if (seen.has(key))
                     continue;
-                seen.add(key);
-                check(input);
+                try {
+                    check(input);
+                    seen.add(key);
+                }
+                catch (err) {
+                    if (fc.PreconditionFailure.isFailure(err))
+                        continue;
+                    throw err;
+                }
                 if (seen.size >= MIN_DISTINCT)
                     break;
             }
@@ -105,8 +113,9 @@ const runScenario = (options) => {
         if ("arb" in options && options.arb !== undefined) {
             const seen = new Set();
             await fc.assert(fc.asyncProperty(options.arb, async (input) => {
-                seen.add(stableKey(input));
+                const key = stableKey(input);
                 await check(input);
+                seen.add(key);
             }), fcParams(SCENARIO_RUNS, options.seed));
             if (seen.size < MIN_DISTINCT) {
                 const extra = fc.sample(options.arb, { numRuns: TOP_UP_BUDGET, ...(options.seed !== undefined ? { seed: options.seed + 1 } : {}) });
@@ -114,8 +123,15 @@ const runScenario = (options) => {
                     const key = stableKey(input);
                     if (seen.has(key))
                         continue;
-                    seen.add(key);
-                    await check(input);
+                    try {
+                        await check(input);
+                        seen.add(key);
+                    }
+                    catch (err) {
+                        if (fc.PreconditionFailure.isFailure(err))
+                            continue;
+                        throw err;
+                    }
                     if (seen.size >= MIN_DISTINCT)
                         break;
                 }
