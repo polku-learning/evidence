@@ -361,3 +361,93 @@ scenario({
     kind: item.kind,
   }),
 });
+
+scenario({
+  boundary: playwrightRuntimeBoundary,
+  cases: [
+    { kind: "single" as const },
+    { kind: "cases" as const },
+  ],
+  name: "rejects one-shot throwingThenable returned from walk() want() with SyncOnlyError without re-reading or unhandled rejection",
+  run: async (_world, item) =>
+    withTempCwd(setupStubPlaywright, async (dir) => {
+      const stub = loadStubModule(dir);
+      let wantCalls = 0;
+      let thenAccess = 0;
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown): void => {
+        unhandled.push(reason);
+      };
+      process.on("unhandledRejection", onUnhandled);
+      const createThrowingThenable = (): unknown => ({
+        get then() {
+          thenAccess += 1;
+          if (thenAccess === 1) {
+            return () => {
+              throw new Error("then threw");
+            };
+          }
+          throw new Error("getter threw");
+        },
+      });
+      try {
+        if (item.kind === "single") {
+          walk({
+            name: "single throwing thenable want",
+            run: () => ({ value: 1 }),
+            spec: ["evidence.playwright.sync-only"],
+            want: (() => {
+              wantCalls += 1;
+              return createThrowingThenable();
+            }) as unknown as () => { readonly value: number },
+          });
+        } else {
+          walk({
+            cases: [1],
+            name: "cases throwing thenable want",
+            run: (_ctx, n) => ({ value: n }),
+            spec: ["evidence.playwright.sync-only"],
+            want: ((_n: number) => {
+              wantCalls += 1;
+              return createThrowingThenable();
+            }) as unknown as (n: number) => { readonly value: number },
+          });
+        }
+
+        const entry = stub.registered[0];
+        if (!entry) {
+          return {
+            errorMessage: "",
+            errorName: "",
+            kind: item.kind,
+            thenAccess,
+            unhandledCount: unhandled.length,
+            wantCalls,
+          };
+        }
+        const err = await captureAsyncError(() =>
+          entry.fn({ page: {} }, { setTimeout: () => {} })
+        );
+        await new Promise((resolve) => setImmediate(resolve));
+        return {
+          errorMessage: err.message,
+          errorName: err.name,
+          kind: item.kind,
+          thenAccess,
+          unhandledCount: unhandled.length,
+          wantCalls,
+        };
+      } finally {
+        process.off("unhandledRejection", onUnhandled);
+      }
+    }),
+  spec: ["evidence.playwright.sync-only"],
+  want: (item) => ({
+    errorMessage: "want() must be synchronous",
+    errorName: "TypeError",
+    kind: item.kind,
+    thenAccess: 1,
+    unhandledCount: 0,
+    wantCalls: 1,
+  }),
+});

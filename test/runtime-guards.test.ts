@@ -1431,6 +1431,47 @@ property({
 
 property({
   cases: [
+    { actual: { value: 1 }, expectWantSyncError: true, label: "valid-actual" },
+    { actual: undefined, expectWantSyncError: false, label: "missing-actual" },
+  ] as const,
+  name: "rejects one-shot throwingThenable in paired assertEvidenceEqual without re-reading then",
+  run: (entry) => {
+    let thenAccess = 0;
+    const throwingThenable = {
+      get then() {
+        thenAccess += 1;
+        if (thenAccess === 1) {
+          return () => {
+            throw new Error("then threw");
+          };
+        }
+        throw new Error("getter threw");
+      },
+    };
+    let caught: unknown;
+    try {
+      assertEvidenceEqual(entry.actual, throwingThenable);
+    } catch (err) {
+      caught = err;
+    }
+    return {
+      isTypeError: caught instanceof TypeError,
+      message: caught instanceof Error ? caught.message : "",
+      thenAccess,
+    };
+  },
+  spec: ["evidence.runtime.sync-only"],
+  want: (entry) => ({
+    isTypeError: entry.expectWantSyncError,
+    message: entry.expectWantSyncError
+      ? "want() must be synchronous"
+      : "run did not return evidence. Return a concrete value on every path; on early failure, return the failure object itself.",
+    thenAccess: 1,
+  }),
+});
+
+property({
+  cases: [
     {
       countKey: "asyncPropertyRunCalls",
       expectedError: "TypeError: property() must be synchronous",
@@ -1445,6 +1486,16 @@ property({
       countKey: "asyncScenarioWantCalls",
       expectedError: "TypeError: want() must be synchronous",
       testName: "async want inside scenario throws TypeError without shrinking",
+    },
+    {
+      countKey: "throwingThenablePropertyWantCalls",
+      expectedError: "TypeError: want() must be synchronous",
+      testName: "throwingThenable want inside property throws TypeError without shrinking",
+    },
+    {
+      countKey: "throwingThenableScenarioWantCalls",
+      expectedError: "TypeError: want() must be synchronous",
+      testName: "throwingThenable want inside scenario throws TypeError without shrinking",
     },
   ],
   name: "aborts shrinking, suppresses rejections, and throws TypeError for async property() and want()",
