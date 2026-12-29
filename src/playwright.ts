@@ -3,10 +3,10 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import type * as PlaywrightModule from "@playwright/test";
 import type { Locator, Page, TestInfo } from "@playwright/test";
-import { prepareCase } from "./compare.ts";
-import type { SpecId } from "./index.ts";
-import { validateHeader } from "./types.ts";
-import type { Evidence, Immutable, SyncOnly } from "./types.ts";
+import { prepareCase } from "./compare.js";
+import type { SpecId } from "./index.js";
+import { validateHeader } from "./types.js";
+import type { Evidence, Immutable, SyncOnly } from "./types.js";
 
 const localRequire = createRequire(import.meta.url);
 
@@ -24,7 +24,7 @@ const loadPlaywright = (): typeof PlaywrightModule => {
 
 export type DomExpect = <T extends Locator | Page>(
   target: T,
-  messageOrOptions?: string | { readonly message?: string }
+  messageOrOptions?: string | { readonly message?: string | undefined } | undefined
 ) => ReturnType<typeof PlaywrightModule.expect<T>>;
 
 export interface WalkContext {
@@ -40,7 +40,7 @@ export type WalkOptions<R, E extends Immutable<R>, X = void> = (
   readonly name: string;
   readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
   readonly spec: readonly [SpecId, ...SpecId[]];
-  readonly timeout?: number;
+  readonly timeout?: number | undefined;
   readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 };
 
@@ -69,7 +69,12 @@ export function walk<const R, const E extends Immutable<R>, X = void>(
 ): void {
   const title = validateHeader(options.spec, options.name, "walk");
   const pw = loadPlaywright();
-  const dom: DomExpect = (target, messageOrOptions) => pw.expect(target, messageOrOptions);
+  const dom: DomExpect = (target, messageOrOptions) => {
+    if (messageOrOptions === undefined) return pw.expect(target);
+    if (typeof messageOrOptions === "string") return pw.expect(target, messageOrOptions);
+    if (messageOrOptions.message === undefined) return pw.expect(target);
+    return pw.expect(target, { message: messageOrOptions.message });
+  };
   registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
     if (options.timeout !== undefined) testInfo.setTimeout(options.timeout);
     const ctx: WalkContext = { dom, page, testInfo };
@@ -85,3 +90,5 @@ export function walk<const R, const E extends Immutable<R>, X = void>(
     await run(undefined as X);
   });
 }
+
+export type { Evidence, Immutable, SyncOnly };
