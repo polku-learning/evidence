@@ -39,32 +39,65 @@ export const stableKey = (v) => {
         }
         return `Scheduler#${id}`;
     }
-    return inspect(v, { compact: true, depth: null, sorted: true });
+    return inspect(v, { compact: true, depth: null, maxArrayLength: Infinity, maxStringLength: Infinity, sorted: true });
 };
-const collectDiffs = (actual, expected, path, out) => {
+const enterPair = (seen, actual, expected) => {
+    let expectedSet = seen.get(actual);
+    if (expectedSet?.has(expected))
+        return undefined;
+    if (!expectedSet) {
+        expectedSet = new WeakSet();
+        seen.set(actual, expectedSet);
+    }
+    expectedSet.add(expected);
+    return expectedSet;
+};
+const collectDiffs = (actual, expected, path, out, seen = new WeakMap()) => {
     if (Object.is(actual, expected))
         return;
     if (Array.isArray(actual) && Array.isArray(expected)) {
-        const n = Math.max(actual.length, expected.length);
-        for (let i = 0; i < n; i += 1) {
-            if (i >= actual.length)
-                out.push(`  ${path}[${i}]: missing (expected ${inline(expected[i])})`);
-            else if (i >= expected.length)
-                out.push(`  ${path}[${i}]: extra ${inline(actual[i])}`);
-            else
-                collectDiffs(actual[i], expected[i], `${path}[${i}]`, out);
+        const active = enterPair(seen, actual, expected);
+        if (!active) {
+            if (!isDeepStrictEqual(actual, expected))
+                out.push(`  ${path}: [Circular]`);
+            return;
+        }
+        try {
+            const n = Math.max(actual.length, expected.length);
+            for (let i = 0; i < n; i += 1) {
+                if (i >= actual.length)
+                    out.push(`  ${path}[${i}]: missing (expected ${inline(expected[i])})`);
+                else if (i >= expected.length)
+                    out.push(`  ${path}[${i}]: extra ${inline(actual[i])}`);
+                else
+                    collectDiffs(actual[i], expected[i], `${path}[${i}]`, out, seen);
+            }
+        }
+        finally {
+            active.delete(expected);
         }
         return;
     }
     if (isPlainObject(actual) && isPlainObject(expected)) {
-        for (const k of [...new Set([...Object.keys(expected), ...Object.keys(actual)])].sort()) {
-            const next = path === "$" ? `.${k}` : `${path}.${k}`;
-            if (!Object.hasOwn(actual, k))
-                out.push(`  ${next}: missing (expected ${inline(expected[k])})`);
-            else if (!Object.hasOwn(expected, k))
-                out.push(`  ${next}: extra ${inline(actual[k])}`);
-            else
-                collectDiffs(actual[k], expected[k], next, out);
+        const active = enterPair(seen, actual, expected);
+        if (!active) {
+            if (!isDeepStrictEqual(actual, expected))
+                out.push(`  ${path}: [Circular]`);
+            return;
+        }
+        try {
+            for (const k of [...new Set([...Object.keys(expected), ...Object.keys(actual)])].sort()) {
+                const next = path === "$" ? `.${k}` : `${path}.${k}`;
+                if (!Object.hasOwn(actual, k))
+                    out.push(`  ${next}: missing (expected ${inline(expected[k])})`);
+                else if (!Object.hasOwn(expected, k))
+                    out.push(`  ${next}: extra ${inline(actual[k])}`);
+                else
+                    collectDiffs(actual[k], expected[k], next, out, seen);
+            }
+        }
+        finally {
+            active.delete(expected);
         }
         return;
     }

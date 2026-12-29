@@ -1,4 +1,5 @@
 import { arb, createDialect, property } from "../src/index.js";
+import type { Immutable } from "../src/types.js";
 
 type Ok<T> = { readonly ok: true; readonly value: T };
 type Err<E> = { readonly ok: false; readonly error: E };
@@ -150,4 +151,161 @@ property({
     length: values.length,
     uniqueCount: values.length,
   }),
+});
+
+property({
+  cases: [1, 2],
+  name: "accepts objects with a non-callable then string property",
+  run: (n) => ({ then: `step-${n}`, value: n }),
+  spec: ["evidence.prop.non-callable-then"],
+  want: (n) => ({ then: `step-${n}`, value: n }),
+});
+
+const META = Symbol("meta");
+
+property({
+  cases: [1, 2],
+  name: "accepts objects that pair a string key with a symbol key",
+  run: (n) => ({ [META]: n, value: n }),
+  spec: ["evidence.prop.string-and-symbol"],
+  want: (n) => ({ [META]: n, value: n }),
+});
+
+const leadingTuple = (n: number): readonly [number, ...number[]] => [n, n + 1];
+const trailingTuple = (n: number): [...number[], number] => [n, n + 2];
+const wrappedItems = (n: number): { readonly items: number[] } => ({ items: n > 0 ? [n] : [] });
+
+property({
+  cases: [1, 2],
+  name: "accepts fixed non-empty tuples as evidence",
+  run: (n): [number, number] => [n, n * 2],
+  spec: ["evidence.prop.tuples.fixed"],
+  want: (n): readonly [number, number] => [n, n * 2],
+});
+
+property({
+  cases: [1, 2],
+  name: "accepts leading non-empty variadic tuples as evidence",
+  run: (n) => leadingTuple(n),
+  spec: ["evidence.prop.tuples.leading"],
+  want: (n) => leadingTuple(n),
+});
+
+property({
+  cases: [1, 2],
+  name: "accepts trailing non-empty variadic tuples as evidence",
+  run: (n) => trailingTuple(n),
+  spec: ["evidence.prop.tuples.trailing"],
+  want: (n) => trailingTuple(n),
+});
+
+property({
+  cases: [0, 3],
+  name: "accepts structured objects with array fields as evidence",
+  run: (n) => wrappedItems(n),
+  spec: ["evidence.prop.object-with-array"],
+  want: (n) => wrappedItems(n),
+});
+
+class PrivateOnly {
+  private readonly value: number;
+  constructor(value: number) {
+    this.value = value;
+  }
+}
+
+class ProtectedOnly {
+  protected readonly value: number;
+  constructor(value: number) {
+    this.value = value;
+  }
+}
+
+class HashPrivateOnly {
+  readonly #value: number;
+  constructor(value: number) {
+    this.#value = value;
+  }
+  read(): number {
+    return this.#value;
+  }
+}
+
+class Money {
+  readonly currency: string;
+  private readonly cents: number;
+  constructor(currency: string, cents: number) {
+    this.currency = currency;
+    this.cents = cents;
+  }
+}
+
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
+  ? true
+  : false;
+type Assert<T extends true> = T;
+
+type _AssertImmutablePrivateOnly = Assert<Equal<Immutable<PrivateOnly>, PrivateOnly>>;
+type _AssertImmutableProtectedOnly = Assert<Equal<Immutable<ProtectedOnly>, ProtectedOnly>>;
+type _AssertImmutableHashPrivateOnly = Assert<Equal<Immutable<HashPrivateOnly>, HashPrivateOnly>>;
+type _AssertImmutableMoney = Assert<Equal<Immutable<Money>, Money>>;
+type _AssertImmutableNestedMoney = Assert<
+  Equal<
+    Immutable<{ amount: Money; tags: string[] }>,
+    { readonly amount: Money; readonly tags: readonly string[] }
+  >
+>;
+
+property({
+  cases: [100, 250],
+  name: "preserves nominal class instances at the top level",
+  run: (n) => new Money("USD", n),
+  spec: ["evidence.prop.nominal"],
+  want: (n) => new Money("USD", n),
+});
+
+property({
+  cases: [1, 2],
+  name: "preserves private, protected, and #private nominal classes",
+  run: (n) => ({
+    hashPrivate: new HashPrivateOnly(n),
+    privateOnly: new PrivateOnly(n),
+    protectedOnly: new ProtectedOnly(n),
+  }),
+  spec: ["evidence.prop.nominal-kinds"],
+  want: (n) => ({
+    hashPrivate: new HashPrivateOnly(n),
+    privateOnly: new PrivateOnly(n),
+    protectedOnly: new ProtectedOnly(n),
+  }),
+});
+
+property({
+  cases: [100, 250],
+  name: "preserves nested nominal classes while mapping sibling mutable arrays to readonly",
+  run: (n) => ({
+    amount: new Money("USD", n),
+    tags: ["usd", String(n)].map((tag) => tag.toUpperCase()),
+  }),
+  spec: ["evidence.prop.nominal-nested"],
+  want: (n) => ({
+    amount: new Money("USD", n),
+    tags: n === 100 ? ["USD", "100"] : ["USD", "250"],
+  }),
+});
+
+interface RecursiveNode {
+  label?: string;
+  children: RecursiveNode[];
+}
+
+const makeTree = (n: number): RecursiveNode =>
+  n > 0 ? { children: [{ children: [] }], label: `node-${n}` } : { children: [] };
+
+property({
+  cases: [0, 2],
+  name: "supports recursive interfaces with optional properties under exactOptionalPropertyTypes",
+  run: (n) => makeTree(n),
+  spec: ["evidence.prop.recursive-optional"],
+  want: (n) => (n > 0 ? { children: [{ children: [] }], label: `node-${n}` } : { children: [] }),
 });
