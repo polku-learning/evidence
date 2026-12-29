@@ -1,31 +1,67 @@
-import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type * as PlaywrightModule from "@playwright/test";
 import type { Locator, Page, TestInfo } from "@playwright/test";
-import { prepareCase } from "./compare.js";
+import { assertEvidenceEqual, prepareCase } from "./compare.js";
 import type { SpecId } from "./index.js";
 import { validateHeader } from "./types.js";
-import type { Evidence, Immutable, SyncOnly } from "./types.js";
+import type { Evidence, Immutable, RejectNever, SyncOnly } from "./types.js";
 
 const localRequire = createRequire(import.meta.url);
+const playwrightByCwd = new Map<string, typeof PlaywrightModule>();
+
+const isModuleNotFound = (err: unknown): boolean =>
+  typeof err === "object" && err !== null && "code" in err && err.code === "MODULE_NOT_FOUND";
 
 const loadPlaywright = (): typeof PlaywrightModule => {
-  const cwdManifest = path.join(process.cwd(), "package.json");
-  if (existsSync(cwdManifest)) {
-    try {
-      return createRequire(cwdManifest)("@playwright/test") as typeof PlaywrightModule;
-    } catch {
-      return localRequire("@playwright/test") as typeof PlaywrightModule;
-    }
+  const cwd = process.cwd();
+  const cached = playwrightByCwd.get(cwd);
+  if (cached !== undefined) return cached;
+
+  const cwdRequire = createRequire(path.join(cwd, "package.json"));
+  let resolvedPath: string | undefined;
+  try {
+    resolvedPath = cwdRequire.resolve("@playwright/test");
+  } catch (err) {
+    if (!isModuleNotFound(err)) throw err;
   }
-  return localRequire("@playwright/test") as typeof PlaywrightModule;
+  let resolved: typeof PlaywrightModule;
+  if (resolvedPath !== undefined) {
+    resolved = cwdRequire(resolvedPath) as typeof PlaywrightModule;
+  } else {
+    let localResolved: string;
+    try {
+      localResolved = localRequire.resolve("@playwright/test");
+    } catch (err) {
+      if (isModuleNotFound(err)) {
+        throw new Error(
+          'Failed to resolve "@playwright/test" from the current working directory or @polku/evidence install path. Install "@playwright/test" to use walk().',
+          { cause: err }
+        );
+      }
+      throw err;
+    }
+    resolved = localRequire(localResolved) as typeof PlaywrightModule;
+  }
+
+  playwrightByCwd.set(cwd, resolved);
+  return resolved;
+};
+
+type RawDomMatchers<T extends Locator | Page> = ReturnType<typeof PlaywrightModule.expect<T>>;
+
+export type DomMatchers<T extends Locator | Page> = {
+  [K in keyof RawDomMatchers<T> as RawDomMatchers<T>[K] extends (...args: never[]) => Promise<void>
+    ? K
+    : never]: RawDomMatchers<T>[K];
+} & {
+  readonly not: DomMatchers<T>;
 };
 
 export type DomExpect = <T extends Locator | Page>(
   target: T,
   messageOrOptions?: string | { readonly message?: string | undefined } | undefined
-) => ReturnType<typeof PlaywrightModule.expect<T>>;
+) => DomMatchers<T>;
 
 export interface WalkContext {
   readonly dom: DomExpect;
@@ -33,16 +69,24 @@ export interface WalkContext {
   readonly testInfo: TestInfo;
 }
 
-export type WalkOptions<R, E extends Immutable<R>, X = void> = (
-  | { readonly cases: readonly [X, ...X[]] }
-  | { readonly cases?: never }
-) & {
+type WalkBaseOptions = {
   readonly name: string;
-  readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
   readonly spec: readonly [SpecId, ...SpecId[]];
   readonly timeout?: number | undefined;
-  readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 };
+
+export type WalkOptions<R, E extends Immutable<R>, X = void> = (
+  | {
+      readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
+      readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
+      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
+    }
+  | {
+      readonly cases?: never;
+      readonly run: (ctx: WalkContext) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
+      readonly want: () => E & Evidence<E> & SyncOnly<E>;
+    }
+) & WalkBaseOptions & RejectNever<R, E>;
 
 function registerPlaywrightTest(
   pw: typeof PlaywrightModule,
@@ -78,16 +122,15 @@ export function walk<const R, const E extends Immutable<R>, X = void>(
   registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
     if (options.timeout !== undefined) testInfo.setTimeout(options.timeout);
     const ctx: WalkContext = { dom, page, testInfo };
-    const run = async (input: X): Promise<void> => {
-      const { sample, check } = prepareCase(input, options.want);
-      check(await options.run(ctx, sample));
-    };
     if ("cases" in options && options.cases !== undefined) {
       if (options.cases.length === 0) throw new RangeError("walk() cases requires at least 1 item");
-      for (const input of options.cases) await run(input);
+      for (const input of options.cases) {
+        const { sample, check } = prepareCase(input, options.want);
+        check(await options.run(ctx, sample));
+      }
       return;
     }
-    await run(undefined as X);
+    assertEvidenceEqual(await options.run(ctx), options.want());
   });
 }
 
