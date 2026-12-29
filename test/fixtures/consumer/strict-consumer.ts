@@ -104,13 +104,14 @@ export const exerciseUndefinedOptionals = (): void => {
   });
 
   scenario({
+    arb: arb.integer(),
     boundary,
     name: "scenario accepts explicit undefined seed and timeout",
-    run: async (world) => ({ ready: world.ready }),
+    run: async (world, n) => ({ n, ready: world.ready }),
     seed: undefined,
     spec: ["consumer.scenario"],
     timeout: undefined,
-    want: () => ({ ready: true }),
+    want: (n) => ({ n, ready: true }),
   });
 
   walk({

@@ -37,6 +37,82 @@ export const registerWalkTypecheckExamples = (): void => {
     want: (route) => ({ path: route }),
   });
 
+  walk({
+    cases: ["/a", "/b"],
+    name: "accepts ReadonlyMap and ReadonlySet with nested readonly values in walk",
+    run: async ({ dom, page }, route): Promise<{
+      headers: Map<string, { values: string[] }>;
+      sections: Set<{ id: string; classes: string[] }>;
+    }> => {
+      await page.goto(`https://example.test${route}`);
+      await dom(page.locator("main")).toBeVisible();
+      return {
+        headers: new Map([["route", { values: [route] }]]),
+        sections: new Set([{ classes: ["main"], id: route }]),
+      };
+    },
+    spec: ["evidence.walk.collections"],
+    want: (route): {
+      readonly headers: ReadonlyMap<string, { readonly values: readonly string[] }>;
+      readonly sections: ReadonlySet<{ readonly id: string; readonly classes: readonly string[] }>;
+    } => ({
+      headers: new Map([["route", { values: [route] } as const]]),
+      sections: new Set([{ classes: ["main"], id: route } as const]),
+    }),
+  });
+};
+
+type AssertEqual<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : never;
+
+
+
+  const roleCases = [{ role: "admin" }, { role: "user" }] as const;
+  type RoleCase = { readonly role: "admin" } | { readonly role: "user" };
+
+  walk({
+    cases: roleCases,
+    name: "supports as const case table in walk",
+    run: async ({ page }, x) => {
+      const _check: AssertEqual<typeof x, RoleCase> = true;
+      void _check;
+      await page.goto(`https://example.test/${x.role}`);
+      return { role: x.role };
+    },
+    spec: ["evidence.walk.const-cases"],
+    want: (x) => {
+      const _check: AssertEqual<typeof x, RoleCase> = true;
+      void _check;
+      return { role: x.role };
+    },
+  });
+
+  walk({
+    cases: [1, "a"],
+    name: "supports inline mixed literal tuple cases in walk",
+    run: async ({ page }, x) => {
+      const _check: AssertEqual<typeof x, string | number> = true;
+      void _check;
+      await page.goto(`https://example.test/${String(x)}`);
+      return { text: String(x) };
+    },
+    spec: ["evidence.walk.mixed-cases"],
+    want: (x) => ({ text: String(x) }),
+  });
+
+  walk({
+    cases: [{ kind: "a", a: 1 }, { kind: "b", b: "x" }],
+    name: "supports inline disjoint object cases in walk",
+    run: async ({ page }, x) => {
+      const segment = "a" in x ? String(x.a) : x.b;
+      await page.goto(`https://example.test/${segment}`);
+      return { value: segment };
+    },
+    spec: ["evidence.walk.disjoint-cases"],
+    want: (x) => ({ value: "a" in x ? String(x.a) : x.b }),
+  });
+
+
   const walkUnionHelper = (n: number): { readonly n: number; readonly status: "ok" | "err" } => ({
     n,
     status: "ok",
@@ -62,4 +138,3 @@ export const registerWalkTypecheckExamples = (): void => {
     spec: ["evidence.walk.wider-string"],
     want: (n) => walkStringHelper(n),
   });
-};
