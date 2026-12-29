@@ -5,7 +5,7 @@ import type { Locator, Page, TestInfo } from "@playwright/test";
 import { assertEvidenceEqual, prepareCase } from "./compare.js";
 import type { SpecId } from "./index.js";
 import { validateHeader } from "./types.js";
-import type { Evidence, Immutable, SyncOnly } from "./types.js";
+import type { Evidence, Immutable, RejectNever, SyncOnly } from "./types.js";
 
 const localRequire = createRequire(import.meta.url);
 const playwrightByCwd = new Map<string, typeof PlaywrightModule>();
@@ -48,10 +48,20 @@ const loadPlaywright = (): typeof PlaywrightModule => {
   return resolved;
 };
 
+type RawDomMatchers<T extends Locator | Page> = ReturnType<typeof PlaywrightModule.expect<T>>;
+
+export type DomMatchers<T extends Locator | Page> = {
+  [K in keyof RawDomMatchers<T> as RawDomMatchers<T>[K] extends (...args: never[]) => Promise<void>
+    ? K
+    : never]: RawDomMatchers<T>[K];
+} & {
+  readonly not: DomMatchers<T>;
+};
+
 export type DomExpect = <T extends Locator | Page>(
   target: T,
   messageOrOptions?: string | { readonly message?: string | undefined } | undefined
-) => ReturnType<typeof PlaywrightModule.expect<T>>;
+) => DomMatchers<T>;
 
 export interface WalkContext {
   readonly dom: DomExpect;
@@ -67,7 +77,7 @@ type WalkBaseOptions = {
 
 export type WalkOptions<R, E extends Immutable<R>, X = void> = (
   | {
-      readonly cases: readonly [X, ...X[]];
+      readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
       readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
       readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
     }
@@ -76,7 +86,7 @@ export type WalkOptions<R, E extends Immutable<R>, X = void> = (
       readonly run: (ctx: WalkContext) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
       readonly want: () => E & Evidence<E> & SyncOnly<E>;
     }
-) & WalkBaseOptions;
+) & WalkBaseOptions & RejectNever<R, E>;
 
 function registerPlaywrightTest(
   pw: typeof PlaywrightModule,
