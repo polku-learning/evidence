@@ -18,6 +18,7 @@ export const mintRuntimeBoundary = <K extends string, W>(
   }
   const token = Object.freeze({ kind: options.kind }) as RuntimeBoundary<K, W>;
   registerBoundary(token, {
+    abortController: undefined,
     activeCount: 0,
     close: options.close,
     open: options.open,

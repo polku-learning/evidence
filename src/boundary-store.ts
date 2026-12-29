@@ -1,6 +1,7 @@
 import type { RuntimeBoundary } from "./types.ts";
 
 export interface BoundaryController<W = unknown> {
+  abortController: AbortController | undefined;
   activeCount: number;
   readonly close: ((world: W) => void | Promise<void>) | undefined;
   readonly open: () => W | Promise<W>;
@@ -19,7 +20,13 @@ export const getController = <W>(boundary: RuntimeBoundary<string, W>, name: str
   return ctrl as BoundaryController<W>;
 };
 
+export const getBoundarySignal = <W>(ctrl: BoundaryController<W>): AbortSignal => {
+  ctrl.abortController ??= new AbortController();
+  return ctrl.abortController.signal;
+};
+
 export const acquireBoundary = <W>(ctrl: BoundaryController<W>): Promise<W> => {
+  ctrl.abortController ??= new AbortController();
   ctrl.opening ??= Promise.resolve().then(() => ctrl.open());
   return ctrl.opening;
 };
@@ -30,7 +37,10 @@ export const enterBoundary = async <W>(ctrl: BoundaryController<W>): Promise<W> 
     return await acquireBoundary(ctrl);
   } catch (err) {
     if (ctrl.activeCount > 0) ctrl.activeCount -= 1;
-    if (ctrl.activeCount === 0) ctrl.opening = undefined;
+    if (ctrl.activeCount === 0) {
+      ctrl.opening = undefined;
+      ctrl.abortController = undefined;
+    }
     throw err;
   }
 };
@@ -38,8 +48,11 @@ export const enterBoundary = async <W>(ctrl: BoundaryController<W>): Promise<W> 
 export const leaveBoundary = async <W>(ctrl: BoundaryController<W>): Promise<void> => {
   if (ctrl.activeCount > 0) ctrl.activeCount -= 1;
   if (ctrl.activeCount !== 0) return;
+  const abortController = ctrl.abortController;
   const opening = ctrl.opening;
+  ctrl.abortController = undefined;
   ctrl.opening = undefined;
+  abortController?.abort(new Error("Runtime boundary closed"));
   if (!opening || !ctrl.close) return;
   const resolved = await opening.then(
     (value) => ({ ok: true as const, value }),

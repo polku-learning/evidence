@@ -1,0 +1,166 @@
+import { describe } from "vitest";
+import { mintRuntimeBoundary } from "../../../src/harness.ts";
+import { arb, property, scenario } from "../../../src/index.ts";
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+const busyWait = (ms: number): void => {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {
+    // intentional synchronous busy-wait
+  }
+};
+
+const makeTrackedBoundary = (label: string) => {
+  let closed = false;
+  let totalCalls = 0;
+  let postCloseCalls = 0;
+  const boundary = mintRuntimeBoundary({
+    close: async () => {
+      closed = true;
+      await sleep(45);
+      console.log(`PROBE_RESULT:${label}:${JSON.stringify({ postCloseCalls, totalCalls })}`);
+    },
+    kind: `tracked-${label}`,
+    open: async () => ({
+      record: async (delayMs: number): Promise<number> => {
+        totalCalls += 1;
+        if (closed) {
+          postCloseCalls += 1;
+        }
+        await sleep(delayMs);
+        return totalCalls;
+      },
+    }),
+  });
+  return boundary;
+};
+
+describe("arb-timeout", () => {
+  const arbTimeoutBoundary = makeTrackedBoundary("arb-timeout");
+
+  scenario({
+    arb: arb.integer({ max: 1000, min: 1 }),
+    boundary: arbTimeoutBoundary,
+    name: "arb scenario timeout cancels before close",
+    run: async (world, n) => {
+      await world.record(25);
+      return { n };
+    },
+    spec: ["guard.timeout.arb"],
+    timeout: 80,
+    want: (n) => ({ n }),
+  });
+});
+
+describe("arb-shrink", () => {
+  const arbShrinkBoundary = makeTrackedBoundary("arb-shrink");
+
+  scenario({
+    arb: arb.integer({ max: 1000, min: 10 }),
+    boundary: arbShrinkBoundary,
+    name: "arb scenario shrink cancels before close",
+    run: async (world, n) => {
+      await world.record(25);
+      return { n: n + 1 };
+    },
+    spec: ["guard.timeout.arb-shrink"],
+    timeout: 80,
+    want: (n) => ({ n }),
+  });
+});
+
+describe("cases-timeout", () => {
+  const casesTimeoutBoundary = makeTrackedBoundary("cases-timeout");
+
+  scenario({
+    boundary: casesTimeoutBoundary,
+    cases: ["c1", "c2", "c3", "c4", "c5"],
+    name: "cases scenario timeout cancels before close",
+    run: async (world, id) => {
+      await world.record(30);
+      return { id };
+    },
+    spec: ["guard.timeout.cases"],
+    timeout: 80,
+    want: (id) => ({ id }),
+  });
+});
+
+describe("global-timeout", () => {
+  const globalTimeoutBoundary = makeTrackedBoundary("global-timeout");
+
+  scenario({
+    arb: arb.integer({ max: 1000, min: 1 }),
+    boundary: globalTimeoutBoundary,
+    name: "arb scenario without explicit timeout cancels on vitest global testTimeout",
+    run: async (world, n) => {
+      await world.record(25);
+      return { n };
+    },
+    spec: ["guard.timeout.global"],
+    want: (n) => ({ n }),
+  });
+});
+
+describe("top-up-timeout", () => {
+  const topUpTimeoutBoundary = makeTrackedBoundary("top-up-timeout");
+  let topUpCalls = 0;
+
+  scenario({
+    arb: arb.integer({ max: 100, min: 1 }).map((n) => (topUpCalls < 20 ? 1 : n + 100)),
+    boundary: topUpTimeoutBoundary,
+    name: "arb scenario top-up loop cancels before close",
+    run: async (world, n) => {
+      topUpCalls += 1;
+      await world.record(topUpCalls <= 20 ? 0 : 25);
+      return { n };
+    },
+    spec: ["guard.timeout.top-up"],
+    timeout: 90,
+    want: (n) => ({ n }),
+  });
+});
+
+describe("sync-arb", () => {
+  let syncArbCalls = 0;
+  let syncArbStart = 0;
+
+  property({
+    arb: arb.integer({ max: 10_000, min: 1 }),
+    name: "slow synchronous arb property stops at timeout",
+    run: (n) => {
+      if (syncArbCalls === 0) syncArbStart = performance.now();
+      syncArbCalls += 1;
+      busyWait(5);
+      if (syncArbCalls === 100) {
+        console.log(`SYNC_ARB_FINISHED_ALL:100:${Math.round(performance.now() - syncArbStart)}`);
+      }
+      return { n };
+    },
+    spec: ["guard.timeout.sync-arb"],
+    timeout: 50,
+    want: (n) => ({ n }),
+  });
+});
+
+describe("sync-cases", () => {
+  let syncCasesCalls = 0;
+
+  property({
+    cases: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+    name: "slow synchronous cases property stops at timeout",
+    run: (n) => {
+      syncCasesCalls += 1;
+      busyWait(10);
+      if (syncCasesCalls === 20) {
+        console.log("SYNC_CASES_FINISHED_ALL:20");
+      }
+      return { n };
+    },
+    spec: ["guard.timeout.sync-cases"],
+    timeout: 50,
+    want: (n) => ({ n }),
+  });
+});

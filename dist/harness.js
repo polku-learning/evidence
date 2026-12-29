@@ -8,6 +8,7 @@ export const mintRuntimeBoundary = (options) => {
     }
     const token = Object.freeze({ kind: options.kind });
     registerBoundary(token, {
+        abortController: undefined,
         activeCount: 0,
         close: options.close,
         open: options.open,
