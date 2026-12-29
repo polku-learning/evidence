@@ -9,8 +9,8 @@ export interface BoundaryLease<W = unknown> {
     readonly span: BoundarySpan<W>;
 }
 export interface BoundaryController<W = unknown> {
-    readonly close: ((world: W) => void | Promise<void>) | undefined;
-    readonly open: () => W | Promise<W>;
+    readonly close: ((world: W) => void | PromiseLike<void>) | undefined;
+    readonly open: () => W | PromiseLike<W>;
     span: BoundarySpan<W> | undefined;
 }
 export declare const registerBoundary: <K extends string, W>(token: RuntimeBoundary<K, W>, ctrl: BoundaryController<W>) => void;

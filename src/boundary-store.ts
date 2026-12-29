@@ -12,8 +12,8 @@ export interface BoundaryLease<W = unknown> {
 }
 
 export interface BoundaryController<W = unknown> {
-  readonly close: ((world: W) => void | Promise<void>) | undefined;
-  readonly open: () => W | Promise<W>;
+  readonly close: ((world: W) => void | PromiseLike<void>) | undefined;
+  readonly open: () => W | PromiseLike<W>;
   span: BoundarySpan<W> | undefined;
 }
 

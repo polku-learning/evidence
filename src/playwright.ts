@@ -5,7 +5,7 @@ import type { Locator, Page, TestInfo } from "@playwright/test";
 import { assertEvidenceEqual, prepareCase } from "./compare.js";
 import type { SpecId } from "./index.js";
 import { validateHeader } from "./types.js";
-import type { Evidence, Immutable, RejectNever, SyncOnly } from "./types.js";
+import type { Evidence, Immutable, NoExtraKeys, RejectNever, SyncOnly, WantBase } from "./types.js";
 
 const localRequire = createRequire(import.meta.url);
 const playwrightByCwd = new Map<string, typeof PlaywrightModule>();
@@ -75,18 +75,31 @@ type WalkBaseOptions = {
   readonly timeout?: number | undefined;
 };
 
-export type WalkOptions<R, E extends Immutable<R>, X = void> = (
+export type WalkOptions<R, E extends WantBase<R>, X = void> = (
   | {
       readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
-      readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
+      readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
+      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
+    }
+  | {
+      readonly cases?: never;
+      readonly run: (ctx: WalkContext) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
+      readonly want: () => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
+    }
+) & WalkBaseOptions & RejectNever<R, E>;
+
+export type AsyncUnionWalkOptions<R, E extends Immutable<Awaited<R>>, X = void> = (
+  | {
+      readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
+      readonly run: (ctx: WalkContext, x: X) => R & Evidence<Awaited<R>>;
       readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
     }
   | {
       readonly cases?: never;
-      readonly run: (ctx: WalkContext) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
+      readonly run: (ctx: WalkContext) => R & Evidence<Awaited<R>>;
       readonly want: () => E & Evidence<E> & SyncOnly<E>;
     }
-) & WalkBaseOptions & RejectNever<R, E>;
+) & WalkBaseOptions & RejectNever<Awaited<R>, E>;
 
 function registerPlaywrightTest(
   pw: typeof PlaywrightModule,
@@ -108,8 +121,14 @@ function registerPlaywrightTest(
   }
 }
 
-export function walk<const R, const E extends Immutable<R>, X = void>(
+export function walk<const R, const E extends WantBase<R>, X = void>(
   options: WalkOptions<R, E, X>
+): void;
+export function walk<const R, const E extends Immutable<Awaited<R>>, X = void>(
+  options: AsyncUnionWalkOptions<R, E, X>
+): void;
+export function walk<R, E extends WantBase<Awaited<R>> & Immutable<Awaited<R>>, X = void>(
+  options: WalkOptions<Awaited<R>, E, X> | AsyncUnionWalkOptions<R, E, X>
 ): void {
   const title = validateHeader(options.spec, options.name, "walk");
   const pw = loadPlaywright();
@@ -134,4 +153,4 @@ export function walk<const R, const E extends Immutable<R>, X = void>(
   });
 }
 
-export type { Evidence, Immutable, SyncOnly };
+export type { Evidence, Immutable, NoExtraKeys, SyncOnly, WantBase };

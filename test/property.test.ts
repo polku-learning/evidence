@@ -29,6 +29,14 @@ property({
 });
 
 property({
+  arb: arb.integer({ max: 50, min: 1 }),
+  name: "medium finite arb passes all default runs after reaching minDistinct",
+  run: (n) => ({ doubled: n * 2, inRange: n >= 1 && n <= 50 }),
+  spec: ["evidence.prop.arb.medium-domain"],
+  want: (n) => ({ doubled: n + n, inRange: true }),
+});
+
+property({
   arb: arb.integer({ max: 1000, min: -1000 }),
   name: "accepts seed on arb property",
   run: (n) => ({ doubled: n * 2 }),
@@ -499,4 +507,47 @@ custom.property({
     entries: new Map([[word, { tags: [word.toUpperCase()] } as const]]),
     seen: new Set([word]),
   }),
+});
+
+
+const widerUnionHelper = (n: number): { readonly n: number; readonly status: "ok" | "err" } => ({
+  n,
+  status: "ok",
+});
+
+const widerStringHelper = (n: number): { readonly n: number; readonly status: string } => ({
+  n,
+  status: "ok",
+});
+
+property({
+  cases: [1, 2],
+  name: "accepts wider union helper return type in property want",
+  run: (n) => ({ n, status: "ok" }),
+  spec: ["evidence.prop.wider-union"],
+  want: (n) => widerUnionHelper(n),
+});
+
+property({
+  cases: [1, 2],
+  name: "accepts wider string helper return type in property want",
+  run: (n) => ({ n, status: "ok" }),
+  spec: ["evidence.prop.wider-string"],
+  want: (n) => widerStringHelper(n),
+});
+
+custom.property({
+  cases: [1, 2],
+  name: "accepts wider union helper return type in createDialect property want",
+  run: (n) => ({ n, status: "ok" }),
+  spec: ["custom.spec.2"],
+  want: (n) => widerUnionHelper(n),
+});
+
+custom.property({
+  cases: [1, 2],
+  name: "accepts wider string helper return type in createDialect property want",
+  run: (n) => ({ n, status: "ok" }),
+  spec: ["custom.spec.2"],
+  want: (n) => widerStringHelper(n),
 });
