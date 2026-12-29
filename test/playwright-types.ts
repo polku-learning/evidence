@@ -111,3 +111,30 @@ type AssertEqual<A, B> =
     spec: ["evidence.walk.disjoint-cases"],
     want: (x) => ({ value: "a" in x ? String(x.a) : x.b }),
   });
+
+
+  const walkUnionHelper = (n: number): { readonly n: number; readonly status: "ok" | "err" } => ({
+    n,
+    status: "ok",
+  });
+
+  const walkStringHelper = (n: number): { readonly n: number; readonly status: string } => ({
+    n,
+    status: "ok",
+  });
+
+  walk({
+    cases: [1, 2],
+    name: "accepts wider union helper return type in walk want",
+    run: async (_ctx, n) => ({ n, status: "ok" }),
+    spec: ["evidence.walk.wider-union"],
+    want: (n) => walkUnionHelper(n),
+  });
+
+  walk({
+    cases: [1, 2],
+    name: "accepts wider string helper return type in walk want",
+    run: async (_ctx, n) => ({ n, status: "ok" }),
+    spec: ["evidence.walk.wider-string"],
+    want: (n) => walkStringHelper(n),
+  });

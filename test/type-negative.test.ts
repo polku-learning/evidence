@@ -115,6 +115,15 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2322", fixture: "single-run-scenario-input.ts" },
   { expectedCode: "TS2322", fixture: "single-run-dialect-scenario-input.ts" },
   { expectedCode: "TS2322", fixture: "single-run-walk-input.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-variable-property.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-helper-property.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-nested-object.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-array-element.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-union-branch.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-scenario.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-walk.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-dialect.ts" },
+  { expectedCode: "TS2322", fixture: "disjoint-literal-want.ts" },
 ];
 
 let batchedResult: TscResult | undefined;

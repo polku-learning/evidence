@@ -5,7 +5,7 @@ import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./
 import { assertEvidenceEqual, prepareCase, stableKey } from "./compare.js";
 import { validateHeader } from "./types.js";
 import type {
-  Evidence, Immutable, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly,
+  Evidence, Immutable, NoExtraKeys, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, WantBase,
 } from "./types.js";
 
 export interface SpecRegistry {}
@@ -41,7 +41,7 @@ const addTest = (title: string, fn: () => void | Promise<void>, timeout: number 
   else test(title, fn);
 };
 
-const runProperty = <Spec extends string, X, const R, const E extends Immutable<R>>(
+const runProperty = <Spec extends string, X, const R, const E extends WantBase<R>>(
   options: PropertyOptions<Spec, X, R, E>
 ): void => {
   const title = validateHeader(options.spec, options.name, "property");
@@ -86,7 +86,7 @@ const runProperty = <Spec extends string, X, const R, const E extends Immutable<
   );
 };
 
-const runScenario = <Spec extends string, W, const R, const E extends Immutable<R>, X = void>(
+const runScenario = <Spec extends string, W, const R, const E extends WantBase<R>, X = void>(
   options: ScenarioOptions<Spec, W, X, R, E>
 ): void => {
   const title = validateHeader(options.spec, options.name, "scenario");
@@ -159,8 +159,8 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
 
 export interface Dialect<Spec extends string = SpecId> {
   readonly arb: typeof arb;
-  property<X, const R, const E extends Immutable<R>>(options: PropertyOptions<Spec, X, R, E>): void;
-  scenario<W, const R, const E extends Immutable<R>, X = void>(options: ScenarioOptions<Spec, W, X, R, E>): void;
+  property<X, const R, const E extends WantBase<R>>(options: PropertyOptions<Spec, X, R, E>): void;
+  scenario<W, const R, const E extends WantBase<R>, X = void>(options: ScenarioOptions<Spec, W, X, R, E>): void;
 }
 
 export function createDialect<Spec extends string = SpecId>(): Dialect<Spec> {
@@ -171,17 +171,17 @@ export function createDialect<Spec extends string = SpecId>(): Dialect<Spec> {
   };
 }
 
-export function property<X, const R, const E extends Immutable<R>>(
+export function property<X, const R, const E extends WantBase<R>>(
   options: PropertyOptions<SpecId, X, R, E>
 ): void {
   runProperty(options);
 }
 
-export function scenario<W, const R, const E extends Immutable<R>, X = void>(
+export function scenario<W, const R, const E extends WantBase<R>, X = void>(
   options: ScenarioOptions<SpecId, W, X, R, E>
 ): void {
   runScenario(options);
 }
 
 export { arb };
-export type { Evidence, Immutable, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly };
+export type { Evidence, Immutable, NoExtraKeys, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, WantBase };

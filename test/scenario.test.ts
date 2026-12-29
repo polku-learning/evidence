@@ -1,5 +1,5 @@
+import { arb, createDialect, scenario } from "../src/index.js";
 import { mintRuntimeBoundary } from "../src/harness.js";
-import { arb, scenario } from "../src/index.js";
 
 type AssertEqual<A, B> =
   (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : never;
@@ -215,4 +215,45 @@ scenario({
     stored: "a" in x ? x.a : x.b.length,
     value: "a" in x ? String(x.a) : x.b,
   }),
+});
+
+
+
+const scenarioUnionHelper = (n: number): { readonly n: number; readonly status: "ok" | "err" } => ({
+  n,
+  status: "ok",
+});
+
+const scenarioStringHelper = (n: number): { readonly n: number; readonly status: string } => ({
+  n,
+  status: "ok",
+});
+
+scenario({
+  boundary: memoryBoundary,
+  cases: [1, 2],
+  name: "accepts wider union helper return type in scenario want",
+  run: async (_world, n) => ({ n, status: "ok" }),
+  spec: ["evidence.scenario.wider-union"],
+  want: (n) => scenarioUnionHelper(n),
+});
+
+scenario({
+  boundary: memoryBoundary,
+  cases: [1, 2],
+  name: "accepts wider string helper return type in scenario want",
+  run: async (_world, n) => ({ n, status: "ok" }),
+  spec: ["evidence.scenario.wider-string"],
+  want: (n) => scenarioStringHelper(n),
+});
+
+const customScenarioDialect = createDialect<"custom.scenario.1">();
+
+customScenarioDialect.scenario({
+  boundary: memoryBoundary,
+  cases: [1, 2],
+  name: "accepts wider union helper return type in createDialect scenario want",
+  run: async (_world, n) => ({ n, status: "ok" }),
+  spec: ["custom.scenario.1"],
+  want: (n) => scenarioUnionHelper(n),
 });
