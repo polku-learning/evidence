@@ -1,6 +1,9 @@
 import { mintRuntimeBoundary } from "../src/harness.js";
 import { arb, scenario } from "../src/index.js";
 
+type AssertEqual<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : never;
+
 let openCalls = 0;
 let closeCalls = 0;
 
@@ -81,6 +84,22 @@ scenario({
 });
 
 scenario({
+  arb: arb.integer({ max: 50, min: 1 }),
+  boundary: memoryBoundary,
+  name: "accepts seed on arb scenario",
+  run: async (world, n) => ({
+    openCount: world.openCalls(),
+    stored: await world.put(`s-${n}`, n * 3),
+  }),
+  seed: 42,
+  spec: ["evidence.scenario.arb.seed"],
+  want: (n) => ({
+    openCount: 1,
+    stored: n * 3,
+  }),
+});
+
+scenario({
   boundary: memoryBoundary,
   name: "captures async rejections as tagged evidence",
   run: async (world) => {
@@ -106,7 +125,94 @@ scenario({
   boundary: memoryBoundary,
   cases: [{ rows: [1, 2] }],
   name: "the asynchronous run and want receive separate arrays",
-  run: async (_world, input) => input.rows.reverse(),
+  run: async (_world, input) => ({ rows: input.rows.reverse() }),
   spec: ["evidence.scenario.cases"],
-  want: (input) => [...input.rows].reverse(),
+  want: (input) => ({ rows: [...input.rows].reverse() }),
+});
+
+scenario({
+  boundary: memoryBoundary,
+  cases: [
+    { key: "alpha", value: 1 },
+    { key: "beta", value: 2 },
+  ],
+  name: "accepts ReadonlyMap and ReadonlySet with nested readonly values in scenario",
+  run: async (world, item): Promise<{
+    records: Map<string, { values: number[] }>;
+    keys: Set<{ label: string; tags: string[] }>;
+  }> => {
+    const stored = await world.put(item.key, item.value);
+    return {
+      keys: new Set([{ label: item.key, tags: [item.key] }]),
+      records: new Map([[item.key, { values: [stored] }]]),
+    };
+  },
+  spec: ["evidence.scenario.collections"],
+  want: (item): {
+    readonly records: ReadonlyMap<string, { readonly values: readonly number[] }>;
+    readonly keys: ReadonlySet<{ readonly label: string; readonly tags: readonly string[] }>;
+  } => ({
+    keys: new Set([{ label: item.key, tags: [item.key] } as const]),
+    records: new Map([[item.key, { values: [item.value] } as const]]),
+  }),
+});
+
+const roleCases = [{ role: "admin" }, { role: "user" }] as const;
+type RoleCase = { readonly role: "admin" } | { readonly role: "user" };
+
+scenario({
+  boundary: memoryBoundary,
+  cases: roleCases,
+  name: "accepts as const case table and infers readonly literal union",
+  run: async (world, x) => {
+    const _check: AssertEqual<typeof x, RoleCase> = true;
+    void _check;
+    return {
+      role: x.role,
+      stored: await world.put(`role-${x.role}`, x.role.length),
+    };
+  },
+  spec: ["evidence.scenario.const-cases"],
+  want: (x) => {
+    const _check: AssertEqual<typeof x, RoleCase> = true;
+    void _check;
+    return {
+      role: x.role,
+      stored: x.role.length,
+    };
+  },
+});
+
+scenario({
+  boundary: memoryBoundary,
+  cases: [1, "a"],
+  name: "accepts inline mixed literal tuple cases",
+  run: async (world, x) => {
+    const _check: AssertEqual<typeof x, string | number> = true;
+    void _check;
+    return {
+      stored: await world.put(`mixed-${String(x)}`, typeof x === "number" ? x : x.length),
+      text: String(x),
+    };
+  },
+  spec: ["evidence.scenario.mixed-cases"],
+  want: (x) => ({
+    stored: typeof x === "number" ? x : x.length,
+    text: String(x),
+  }),
+});
+
+scenario({
+  boundary: memoryBoundary,
+  cases: [{ kind: "a", a: 1 }, { kind: "b", b: "x" }],
+  name: "accepts inline disjoint object cases",
+  run: async (world, x) => ({
+    stored: await world.put(`disjoint-${x.kind}`, "a" in x ? x.a : x.b.length),
+    value: "a" in x ? String(x.a) : x.b,
+  }),
+  spec: ["evidence.scenario.disjoint-cases"],
+  want: (x) => ({
+    stored: "a" in x ? x.a : x.b.length,
+    value: "a" in x ? String(x.a) : x.b,
+  }),
 });
