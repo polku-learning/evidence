@@ -17,12 +17,11 @@ const captureMessage = (fn: () => void): string => {
 };
 
 property({
-  cases: [undefined, null, true, false, "symbol", "function", {}, []],
+  cases: [undefined, null, true, false, Symbol("s"), () => 1, {}, []],
   name: "rejects bad or empty runtime evidence with clear one-sentence guidance",
   run: (bad) => ({
     message: captureMessage(() => {
-      const value = bad === "symbol" ? Symbol("s") : bad === "function" ? () => 1 : bad;
-      assertValidEvidence(value, "run");
+      assertValidEvidence(bad, "run");
     }),
   }),
   spec: ["evidence.runtime.guard"],
