@@ -86,22 +86,25 @@ const runProperty = (options) => {
 const runScenario = (options) => {
     const title = validateHeader(options.spec, options.name, "scenario");
     const ctrl = getController(options.boundary, options.name);
-    let entered = false;
+    let lease;
     const openHook = async () => {
-        entered = true;
+        const activeLease = enterBoundary(ctrl);
+        lease = activeLease;
         try {
-            await enterBoundary(ctrl);
+            await activeLease.ready;
         }
         catch (error) {
-            entered = false;
+            if (lease === activeLease)
+                lease = undefined;
             throw error;
         }
     };
     const closeHook = async () => {
-        if (!entered)
+        const activeLease = lease;
+        if (!activeLease)
             return;
-        entered = false;
-        await leaveBoundary(ctrl);
+        lease = undefined;
+        await leaveBoundary(ctrl, activeLease);
     };
     if (options.timeout !== undefined) {
         beforeAll(openHook, options.timeout);
@@ -112,7 +115,7 @@ const runScenario = (options) => {
         afterAll(closeHook);
     }
     addTest(title, async () => {
-        const world = await acquireBoundary(ctrl);
+        const world = await (lease ? lease.span.opening : acquireBoundary(ctrl));
         if ("arb" in options && options.arb !== undefined) {
             const check = async (input) => {
                 const { sample, check: compare } = prepareCase(input, options.want);
