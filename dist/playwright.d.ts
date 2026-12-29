@@ -17,6 +17,7 @@ export interface WalkContext {
     readonly testInfo: TestInfo;
 }
 type WalkBaseOptions<Spec extends string = SpecId> = {
+    readonly caller?: Function | undefined;
     readonly name: string;
     readonly spec: NonEmptySpec<Spec>;
     readonly timeout?: number | undefined;
@@ -46,4 +47,4 @@ export interface PlaywrightDialect<Spec extends string = SpecId> {
 export declare function createPlaywrightDialect<Spec extends string = SpecId>(..._guard: ValidSpecArgs<Spec>): PlaywrightDialect<Spec>;
 export declare function walk<const R, const E extends WantBase<R>, X = void>(options: WalkOptions<R, E, X, SpecId>): void;
 export declare function walk<const R, const E extends Immutable<Awaited<R>>, X = void>(options: AsyncUnionWalkOptions<R, E, X, SpecId>): void;
-export type { Evidence, Immutable, NoExtraKeys, SyncOnly, WantBase };
+export type { Evidence, Immutable, NoExtraKeys, NonEmptySpec, SyncOnly, WantBase };

@@ -70,6 +70,7 @@ export interface WalkContext {
 }
 
 type WalkBaseOptions<Spec extends string = SpecId> = {
+  readonly caller?: Function | undefined;
   readonly name: string;
   readonly spec: NonEmptySpec<Spec>;
   readonly timeout?: number | undefined;
@@ -109,25 +110,68 @@ export interface PlaywrightDialect<Spec extends string = SpecId> {
 function registerPlaywrightTest(
   pw: typeof PlaywrightModule,
   title: string,
-  fn: (args: { readonly page: Page }, testInfo: TestInfo) => Promise<void>
+  fn: (args: { readonly page: Page }, testInfo: TestInfo) => Promise<void>,
+  timeout?: number | undefined,
+  caller?: Function | undefined,
+  fallback: Function = registerPlaywrightTest
 ): void {
+  const register = (): void => {
+    if (timeout !== undefined) {
+      pw.test.describe(() => {
+        pw.test.setTimeout(timeout);
+        pw.test(title, fn);
+      });
+      return;
+    }
+    pw.test(title, fn);
+  };
+
   const original = Error.captureStackTrace;
   if (typeof original !== "function") {
-    pw.test(title, fn);
+    register();
     return;
   }
+
   Error.captureStackTrace = (target, opt) => {
-    original(target, opt ?? runWalk);
+    if (opt !== undefined) {
+      original(target, opt);
+      return;
+    }
+    if (caller !== undefined) {
+      const currentPrepare = Error.prepareStackTrace;
+      const currentLimit = Error.stackTraceLimit;
+      let callerFrame: NodeJS.CallSite | undefined;
+      Error.prepareStackTrace = (_error, frames) => frames;
+      Error.stackTraceLimit = 1;
+      try {
+        const tempObj: { stack?: NodeJS.CallSite[] } = {};
+        original(tempObj, caller);
+        const frames = tempObj.stack;
+        if (Array.isArray(frames) && frames.length > 0) {
+          callerFrame = frames[0];
+        }
+      } finally {
+        Error.prepareStackTrace = currentPrepare;
+        Error.stackTraceLimit = currentLimit;
+      }
+      if (callerFrame !== undefined && typeof currentPrepare === "function") {
+        (target as { stack?: unknown }).stack = currentPrepare(target as Error, [callerFrame, callerFrame]);
+        return;
+      }
+    }
+    original(target, fallback);
   };
+
   try {
-    pw.test(title, fn);
+    register();
   } finally {
     Error.captureStackTrace = original;
   }
 }
 
 function runWalk<Spec extends string, R, E extends WantBase<Awaited<R>> & Immutable<Awaited<R>>, X = void>(
-  options: WalkOptions<Awaited<R>, E, X, Spec> | AsyncUnionWalkOptions<R, E, X, Spec>
+  options: WalkOptions<Awaited<R>, E, X, Spec> | AsyncUnionWalkOptions<R, E, X, Spec>,
+  defaultCaller?: Function | undefined
 ): void {
   const title = validateHeader(options.spec, options.name, "walk");
   if ("cases" in options && options.cases !== undefined && options.cases.length === 0) {
@@ -150,11 +194,13 @@ function runWalk<Spec extends string, R, E extends WantBase<Awaited<R>> & Immuta
         pw,
         `${title} [case ${index}]`,
         async ({ page }: { readonly page: Page }, testInfo: TestInfo): Promise<void> => {
-          if (options.timeout !== undefined) testInfo.setTimeout(options.timeout);
           const ctx: WalkContext = { dom, page, testInfo };
           const { sample, check } = prepareCase(input, want);
           check(await run(ctx, sample));
-        }
+        },
+        options.timeout,
+        options.caller ?? defaultCaller,
+        runWalk
       );
     }
     return;
@@ -163,10 +209,12 @@ function runWalk<Spec extends string, R, E extends WantBase<Awaited<R>> & Immuta
     pw,
     title,
     async ({ page }: { readonly page: Page }, testInfo: TestInfo): Promise<void> => {
-      if (options.timeout !== undefined) testInfo.setTimeout(options.timeout);
       const ctx: WalkContext = { dom, page, testInfo };
       assertEvidenceEqual(await options.run(ctx), options.want());
-    }
+    },
+    options.timeout,
+    options.caller ?? defaultCaller,
+    runWalk
   );
 }
 
@@ -182,7 +230,7 @@ export function createPlaywrightDialect<Spec extends string = SpecId>(
   function dialectWalk<R, E extends WantBase<Awaited<R>> & Immutable<Awaited<R>>, X = void>(
     options: WalkOptions<Awaited<R>, E, X, Spec> | AsyncUnionWalkOptions<R, E, X, Spec>
   ): void {
-    runWalk<Spec, R, E, X>(options);
+    runWalk<Spec, R, E, X>(options, dialectWalk);
   }
   return {
     walk: dialectWalk,
@@ -201,4 +249,4 @@ export function walk<R, E extends WantBase<Awaited<R>> & Immutable<Awaited<R>>, 
   runWalk<SpecId, R, E, X>(options);
 }
 
-export type { Evidence, Immutable, NoExtraKeys, SyncOnly, WantBase };
+export type { Evidence, Immutable, NoExtraKeys, NonEmptySpec, SyncOnly, WantBase };
