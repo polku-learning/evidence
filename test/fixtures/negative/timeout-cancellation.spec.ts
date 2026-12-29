@@ -106,15 +106,19 @@ describe("global-timeout", () => {
 
 describe("top-up-timeout", () => {
   const topUpTimeoutBoundary = makeTrackedBoundary("top-up-timeout");
+  let mapCalls = 0;
   let topUpCalls = 0;
 
   scenario({
-    arb: arb.integer({ max: 100, min: 1 }).map((n) => (topUpCalls < 20 ? 1 : n + 100)),
+    arb: arb.integer({ max: 100, min: 1 }).map((n) => {
+      mapCalls += 1;
+      return mapCalls <= 5 ? 1 : n + 100;
+    }),
     boundary: topUpTimeoutBoundary,
     name: "arb scenario top-up loop cancels before close",
     run: async (world, n) => {
       topUpCalls += 1;
-      await world.record(topUpCalls <= 20 ? 0 : 25);
+      await world.record(topUpCalls <= 1 ? 0 : 25);
       return { n };
     },
     spec: ["guard.timeout.top-up"],
