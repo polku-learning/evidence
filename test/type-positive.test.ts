@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { property } from "../src/index.ts";
+import { property } from "../src/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const TSC = path.join(ROOT, "node_modules/.bin/tsc");
@@ -24,7 +24,6 @@ const runTscOnSnippet = (source: string): { readonly code: number; readonly outp
         "--exactOptionalPropertyTypes",
         "--noUncheckedIndexedAccess",
         "--noImplicitReturns",
-        "--allowImportingTsExtensions",
         "--target",
         "es2023",
         "--lib",
@@ -54,8 +53,8 @@ interface PositiveCase {
   readonly source: string;
 }
 
-const INDEX_PATH = JSON.stringify(path.join(ROOT, "src/index.ts"));
-const PLAYWRIGHT_PATH = JSON.stringify(path.join(ROOT, "src/playwright.ts"));
+const INDEX_PATH = JSON.stringify(path.join(ROOT, "src/index.js"));
+const PLAYWRIGHT_PATH = JSON.stringify(path.join(ROOT, "src/playwright.js"));
 
 const POSITIVE_CASES: readonly [PositiveCase, PositiveCase, ...PositiveCase[]] = [
   {

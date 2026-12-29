@@ -1,6 +1,6 @@
-import { createDialect } from "../src/index.ts";
-import { createPlaywrightDialect, walk } from "../src/playwright.ts";
-import type { WalkOptions } from "../src/playwright.ts";
+import { createDialect } from "../src/index.js";
+import { createPlaywrightDialect, walk } from "../src/playwright.js";
+import type { WalkOptions } from "../src/playwright.js";
 
 type CanonId = "evidence.walk.single" | "evidence.walk.cases";
 

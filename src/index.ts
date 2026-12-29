@@ -1,12 +1,12 @@
 import * as fc from "fast-check";
 import { afterAll, beforeAll, test } from "vitest";
-import { arb } from "./arb.ts";
-import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.ts";
-import { prepareCase, stableKey } from "./compare.ts";
-import { validateHeader } from "./types.ts";
+import { arb } from "./arb.js";
+import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
+import { prepareCase, stableKey } from "./compare.js";
+import { validateHeader } from "./types.js";
 import type {
-  Evidence, Immutable, NonBlankSpec, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, ValidSpec, ValidSpecArgs,
-} from "./types.ts";
+  Evidence, Immutable, NonBlankSpec, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, ValidSpec, ValidSpecArgs,
+} from "./types.js";
 
 export interface SpecRegistry {}
 
@@ -183,4 +183,4 @@ export function scenario<W, const R, const E extends Immutable<R>, X = void>(
 }
 
 export { arb };
-export type { Evidence, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, ValidSpec, ValidSpecArgs };
+export type { Evidence, Immutable, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, ValidSpec, ValidSpecArgs };

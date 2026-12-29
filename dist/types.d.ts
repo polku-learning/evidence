@@ -1,5 +1,5 @@
 import type { Arbitrary } from "fast-check";
-import type { SpecId } from "./index.ts";
+import type { SpecId } from "./index.js";
 export type NonEmptySpec<Spec extends string = SpecId> = readonly [Spec, ...Spec[]];
 type Whitespace = " " | "\n" | "\r" | "\t" | "\f" | "\v";
 type TrimWhitespace<S extends string> = S extends `${Whitespace}${infer Rest}` ? TrimWhitespace<Rest> : S extends `${infer Rest}${Whitespace}` ? TrimWhitespace<Rest> : S;
@@ -33,9 +33,9 @@ export type PropertyOptions<Spec extends string, X, R, E extends Immutable<R>> =
 }) & {
     readonly name: string;
     readonly run: (x: X) => R & Evidence<R> & SyncOnly<R>;
-    readonly seed?: number;
+    readonly seed?: number | undefined;
     readonly spec: NonEmptySpec<Spec>;
-    readonly timeout?: number;
+    readonly timeout?: number | undefined;
     readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 };
 export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>> = ({
@@ -51,9 +51,9 @@ export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>
     readonly boundary: RuntimeBoundary<string, W>;
     readonly name: string;
     readonly run: (world: W, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
-    readonly seed?: number;
+    readonly seed?: number | undefined;
     readonly spec: NonEmptySpec<Spec>;
-    readonly timeout?: number;
+    readonly timeout?: number | undefined;
     readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 };
 export declare const validateHeader: (spec: readonly string[], name: string, kind: string) => string;

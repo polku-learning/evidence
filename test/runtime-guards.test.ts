@@ -1,11 +1,11 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
-import { enterBoundary, getController, leaveBoundary } from "../src/boundary-store.ts";
-import { assertEvidenceEqual, assertValidEvidence } from "../src/compare.ts";
-import { mintRuntimeBoundary } from "../src/harness.ts";
-import { arb, property, scenario } from "../src/index.ts";
-import type { RuntimeBoundary } from "../src/index.ts";
+import { enterBoundary, getController, leaveBoundary } from "../src/boundary-store.js";
+import { assertEvidenceEqual, assertValidEvidence } from "../src/compare.js";
+import { mintRuntimeBoundary } from "../src/harness.js";
+import { arb, property, scenario } from "../src/index.js";
+import type { RuntimeBoundary } from "../src/index.js";
 
 const captureMessage = (fn: () => void): string => {
   try {
@@ -17,12 +17,11 @@ const captureMessage = (fn: () => void): string => {
 };
 
 property({
-  cases: [undefined, null, true, false, "symbol", "function", {}, []],
+  cases: [undefined, null, true, false, Symbol("s"), () => 1, {}, []],
   name: "rejects bad or empty runtime evidence with clear one-sentence guidance",
   run: (bad) => ({
     message: captureMessage(() => {
-      const value = bad === "symbol" ? Symbol("s") : bad === "function" ? () => 1 : bad;
-      assertValidEvidence(value, "run");
+      assertValidEvidence(bad, "run");
     }),
   }),
   spec: ["evidence.runtime.guard"],
@@ -66,6 +65,100 @@ property({
     hasInput: true,
     hasMissing: true,
     hasStatus: true,
+  }),
+});
+
+property({
+  cases: [4, 16, 32],
+  name: "traverses equal deep sibling subtrees in a single pass without redundant reads",
+  run: (depth) => {
+    let reads = 0;
+    const makeTree = (mismatchValue: string, withGetter: boolean): Record<string, unknown> => {
+      const sibling: Record<string, unknown> = {};
+      if (withGetter) {
+        Object.defineProperty(sibling, "leaf", {
+          enumerable: true,
+          get: () => {
+            reads += 1;
+            return "same";
+          },
+        });
+      } else {
+        sibling.leaf = "same";
+      }
+      let node: Record<string, unknown> = { sibling, mismatch: mismatchValue };
+      for (let i = 0; i < depth; i += 1) {
+        node = { child: node, level: i };
+      }
+      return node;
+    };
+
+    const msg = captureMessage(() => {
+      assertEvidenceEqual(makeTree("actual", true), makeTree("expected", false));
+    });
+    return {
+      hasMismatch: msg.includes(".mismatch: expected 'expected', received 'actual'"),
+      reads,
+      withinLimit: reads <= 2,
+    };
+  },
+  spec: ["evidence.runtime.diff.single-pass"],
+  want: () => ({
+    hasMismatch: true,
+    reads: 2,
+    withinLimit: true,
+  }),
+});
+
+property({
+  cases: ["edge-1", "edge-2"],
+  name: "handles -0/+0, NaN, Date, Map, and Set accurately in structural diffs",
+  run: () => {
+    const msg = captureMessage(() => {
+      assertEvidenceEqual(
+        {
+          diffDate: new Date("2026-01-02T00:00:00.000Z"),
+          diffMap: new Map([["k", 2]]),
+          diffSet: new Set(["b"]),
+          nan: Number.NaN,
+          sameDate: new Date("2026-01-01T00:00:00.000Z"),
+          sameMap: new Map([["k", 1]]),
+          sameSet: new Set(["a"]),
+          zero: -0,
+        },
+        {
+          diffDate: new Date("2026-01-01T00:00:00.000Z"),
+          diffMap: new Map([["k", 1]]),
+          diffSet: new Set(["a"]),
+          nan: Number.NaN,
+          sameDate: new Date("2026-01-01T00:00:00.000Z"),
+          sameMap: new Map([["k", 1]]),
+          sameSet: new Set(["a"]),
+          zero: +0,
+        }
+      );
+    });
+    return {
+      hasDiffDate: msg.includes(".diffDate: expected"),
+      hasDiffMap: msg.includes(".diffMap: expected"),
+      hasDiffSet: msg.includes(".diffSet: expected"),
+      hasZeroDiff: msg.includes(".zero: expected 0, received -0"),
+      omitsNan: !msg.includes(".nan:"),
+      omitsSameDate: !msg.includes(".sameDate:"),
+      omitsSameMap: !msg.includes(".sameMap:"),
+      omitsSameSet: !msg.includes(".sameSet:"),
+    };
+  },
+  spec: ["evidence.runtime.diff.edge-cases"],
+  want: () => ({
+    hasDiffDate: true,
+    hasDiffMap: true,
+    hasDiffSet: true,
+    hasZeroDiff: true,
+    omitsNan: true,
+    omitsSameDate: true,
+    omitsSameMap: true,
+    omitsSameSet: true,
   }),
 });
 
@@ -157,12 +250,24 @@ property({
     const msg = captureMessage(() => {
       assertEvidenceEqual(nullProto, { a: n });
     });
+    const nestedNullProto = {
+      nested: Object.assign(Object.create(null) as Record<string, number>, { a: n }),
+    };
+    const nestedMsg = captureMessage(() => {
+      assertEvidenceEqual(nestedNullProto, { nested: { a: n } });
+    });
     return {
       hasDiffHeader: msg.includes("Diff:\n  $: expected"),
+      hasNestedDiffHeader: nestedMsg.includes("Diff:\n  $: expected"),
+      omitsNestedFieldDiff: !nestedMsg.includes(".nested"),
     };
   },
   spec: ["evidence.runtime.fallback-diff"],
-  want: () => ({ hasDiffHeader: true }),
+  want: () => ({
+    hasDiffHeader: true,
+    hasNestedDiffHeader: true,
+    omitsNestedFieldDiff: true,
+  }),
 });
 
 scenario({

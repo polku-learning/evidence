@@ -1,4 +1,4 @@
-import { createPlaywrightDialect } from "../../../src/playwright.ts";
+import { createPlaywrightDialect } from "../../../src/playwright.js";
 
 const dialect = createPlaywrightDialect<"known.walk.1" | "known.walk.2">();
 
