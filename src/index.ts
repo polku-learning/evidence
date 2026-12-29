@@ -1,9 +1,8 @@
 import * as fc from "fast-check";
 import { afterAll, test } from "vitest";
 import { arb } from "./arb.js";
-import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
-import type { BoundaryLease } from "./boundary-store.js";
-import { assertEvidenceEqual, prepareCase, stableKey } from "./compare.js";
+import { type BoundaryLease, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
+import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.js";
 import { validateHeader } from "./types.js";
 import type {
   AsyncUnionScenarioOptions, Evidence, Immutable, NoExtraKeys, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, WantBase,
@@ -19,9 +18,6 @@ const MIN_DISTINCT = 20;
 const SCENARIO_RUNS = 20;
 const DEFAULT_PROPERTY_RUNS = 100;
 const TOP_UP_BUDGET = 200;
-
-const isPromiseLike = (v: unknown): v is PromiseLike<unknown> =>
-  (typeof v === "object" || typeof v === "function") && v !== null && "then" in v && typeof (v as { then?: unknown }).then === "function";
 
 const fcParams = (numRuns: number | undefined, seed: number | undefined): fc.Parameters<unknown[]> => {
   const effectiveRuns = numRuns ?? fc.readConfigureGlobal().numRuns ?? DEFAULT_PROPERTY_RUNS;
@@ -70,7 +66,10 @@ const runProperty = <Spec extends string, X, const R, const E extends WantBase<R
   const check = (input: X): void => {
     const { sample, check: compare } = prepareCase(input, options.want);
     const actual = options.run(sample);
-    if (isPromiseLike(actual)) throw new TypeError("property() must be synchronous");
+    if (isPromiseLike(actual)) {
+      suppressRejection(actual);
+      throw new SyncOnlyError("property() must be synchronous");
+    }
     compare(actual);
   };
   if ("cases" in options && options.cases !== undefined) {
@@ -86,24 +85,34 @@ const runProperty = <Spec extends string, X, const R, const E extends WantBase<R
     () => {
       const seen = new Set<string>();
       let failed = false;
+      let fatalError: SyncOnlyError | undefined;
       const out = fc.check(
         fc.property(arbitrary, (input) => {
-          if (!failed && seen.size < MIN_DISTINCT) {
-            const key = stableKey(input);
-            fc.pre(!seen.has(key));
+          if (fatalError !== undefined) return;
+          const runCheck = (): void => {
             try {
               check(input);
             } catch (error) {
+              if (error instanceof SyncOnlyError) {
+                fatalError = error;
+                return;
+              }
               failed = true;
               throw error;
             }
-            seen.add(key);
+          };
+          if (!failed && seen.size < MIN_DISTINCT) {
+            const key = stableKey(input);
+            fc.pre(!seen.has(key));
+            runCheck();
+            if (fatalError === undefined) seen.add(key);
             return;
           }
-          check(input);
+          runCheck();
         }),
         fcParams(undefined, options.seed)
       );
+      if (fatalError !== undefined) throw fatalError;
       reportCheckResult(
         out,
         seen.size,
@@ -156,24 +165,34 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
         };
         const seen = new Set<string>();
         let failed = false;
+        let fatalError: SyncOnlyError | undefined;
         const out = await fc.check(
           fc.asyncProperty(options.arb, async (input) => {
-            if (!failed && seen.size < MIN_DISTINCT) {
-              const key = stableKey(input);
-              fc.pre(!seen.has(key));
+            if (fatalError !== undefined) return;
+            const runCheck = async (): Promise<void> => {
               try {
                 await check(input);
               } catch (error) {
+                if (error instanceof SyncOnlyError) {
+                  fatalError = error;
+                  return;
+                }
                 failed = true;
                 throw error;
               }
-              seen.add(key);
+            };
+            if (!failed && seen.size < MIN_DISTINCT) {
+              const key = stableKey(input);
+              fc.pre(!seen.has(key));
+              await runCheck();
+              if (fatalError === undefined) seen.add(key);
               return;
             }
-            await check(input);
+            await runCheck();
           }),
           fcParams(SCENARIO_RUNS, options.seed)
         );
+        if (fatalError !== undefined) throw fatalError;
         reportCheckResult(
           out,
           seen.size,

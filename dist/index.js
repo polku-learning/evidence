@@ -2,13 +2,12 @@ import * as fc from "fast-check";
 import { afterAll, test } from "vitest";
 import { arb } from "./arb.js";
 import { enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
-import { assertEvidenceEqual, prepareCase, stableKey } from "./compare.js";
+import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.js";
 import { validateHeader } from "./types.js";
 const MIN_DISTINCT = 20;
 const SCENARIO_RUNS = 20;
 const DEFAULT_PROPERTY_RUNS = 100;
 const TOP_UP_BUDGET = 200;
-const isPromiseLike = (v) => (typeof v === "object" || typeof v === "function") && v !== null && "then" in v && typeof v.then === "function";
 const fcParams = (numRuns, seed) => {
     const effectiveRuns = numRuns ?? fc.readConfigureGlobal().numRuns ?? DEFAULT_PROPERTY_RUNS;
     const params = {
@@ -46,8 +45,10 @@ const runProperty = (options) => {
     const check = (input) => {
         const { sample, check: compare } = prepareCase(input, options.want);
         const actual = options.run(sample);
-        if (isPromiseLike(actual))
-            throw new TypeError("property() must be synchronous");
+        if (isPromiseLike(actual)) {
+            suppressRejection(actual);
+            throw new SyncOnlyError("property() must be synchronous");
+        }
         compare(actual);
     };
     if ("cases" in options && options.cases !== undefined) {
@@ -64,22 +65,35 @@ const runProperty = (options) => {
     addTest(title, () => {
         const seen = new Set();
         let failed = false;
+        let fatalError;
         const out = fc.check(fc.property(arbitrary, (input) => {
-            if (!failed && seen.size < MIN_DISTINCT) {
-                const key = stableKey(input);
-                fc.pre(!seen.has(key));
+            if (fatalError !== undefined)
+                return;
+            const runCheck = () => {
                 try {
                     check(input);
                 }
                 catch (error) {
+                    if (error instanceof SyncOnlyError) {
+                        fatalError = error;
+                        return;
+                    }
                     failed = true;
                     throw error;
                 }
-                seen.add(key);
+            };
+            if (!failed && seen.size < MIN_DISTINCT) {
+                const key = stableKey(input);
+                fc.pre(!seen.has(key));
+                runCheck();
+                if (fatalError === undefined)
+                    seen.add(key);
                 return;
             }
-            check(input);
+            runCheck();
         }), fcParams(undefined, options.seed));
+        if (fatalError !== undefined)
+            throw fatalError;
         reportCheckResult(out, seen.size, "property", options.name, out.failed ? fc.defaultReportMessage(out) : undefined);
     }, options.timeout);
 };
@@ -124,22 +138,35 @@ const runScenario = (options) => {
             };
             const seen = new Set();
             let failed = false;
+            let fatalError;
             const out = await fc.check(fc.asyncProperty(options.arb, async (input) => {
-                if (!failed && seen.size < MIN_DISTINCT) {
-                    const key = stableKey(input);
-                    fc.pre(!seen.has(key));
+                if (fatalError !== undefined)
+                    return;
+                const runCheck = async () => {
                     try {
                         await check(input);
                     }
                     catch (error) {
+                        if (error instanceof SyncOnlyError) {
+                            fatalError = error;
+                            return;
+                        }
                         failed = true;
                         throw error;
                     }
-                    seen.add(key);
+                };
+                if (!failed && seen.size < MIN_DISTINCT) {
+                    const key = stableKey(input);
+                    fc.pre(!seen.has(key));
+                    await runCheck();
+                    if (fatalError === undefined)
+                        seen.add(key);
                     return;
                 }
-                await check(input);
+                await runCheck();
             }), fcParams(SCENARIO_RUNS, options.seed));
+            if (fatalError !== undefined)
+                throw fatalError;
             reportCheckResult(out, seen.size, "scenario", options.name, out.failed ? await fc.asyncDefaultReportMessage(out) : undefined);
             return;
         }
