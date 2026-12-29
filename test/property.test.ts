@@ -1,4 +1,4 @@
-import { arb, createDialect, property } from "../src/index.ts";
+import { arb, createDialect, property } from "../src/index.js";
 
 type Ok<T> = { readonly ok: true; readonly value: T };
 type Err<E> = { readonly ok: false; readonly error: E };
@@ -113,6 +113,61 @@ property({
   run: (input) => ++input.row.n,
   spec: ["evidence.prop.cases"],
   want: (input) => input.row.n + 1,
+});
+
+property({
+  arb: arb.set(arb.integer()),
+  name: "arb.set yields Set instances with clone isolation between run and want",
+  run: (values: Set<number>) => {
+    const isSet = values instanceof Set;
+    const before = values.size;
+    values.clear();
+    return {
+      afterClear: values.size,
+      before,
+      isSet,
+    };
+  },
+  spec: ["evidence.prop.arb.set"],
+  want: (values: Set<number>) => ({
+    afterClear: 0,
+    before: values.size,
+    isSet: true,
+  }),
+});
+
+property({
+  arb: arb.uniqueArray(arb.integer()),
+  name: "arb.uniqueArray still yields Array instances",
+  run: (values: number[]) => ({
+    isArray: Array.isArray(values),
+    length: values.length,
+    uniqueCount: new Set(values).size,
+  }),
+  spec: ["evidence.prop.arb.unique-array"],
+  want: (values: number[]) => ({
+    isArray: true,
+    length: values.length,
+    uniqueCount: values.length,
+  }),
+});
+
+property({
+  cases: [1, 2],
+  name: "accepts objects with a non-callable then string property",
+  run: (n) => ({ then: `step-${n}`, value: n }),
+  spec: ["evidence.prop.non-callable-then"],
+  want: (n) => ({ then: `step-${n}`, value: n }),
+});
+
+const META = Symbol("meta");
+
+property({
+  cases: [1, 2],
+  name: "accepts objects that pair a string key with a symbol key",
+  run: (n) => ({ [META]: n, value: n }),
+  spec: ["evidence.prop.string-and-symbol"],
+  want: (n) => ({ [META]: n, value: n }),
 });
 
 const leadingTuple = (n: number): readonly [number, ...number[]] => [n, n + 1];

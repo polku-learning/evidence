@@ -1,5 +1,5 @@
 import type { Arbitrary } from "fast-check";
-import type { SpecId } from "./index.ts";
+import type { SpecId } from "./index.js";
 
 export type NonEmptySpec<Spec extends string = SpecId> = readonly [Spec, ...Spec[]];
 
@@ -10,7 +10,7 @@ type IsEmpty<T> = T extends readonly unknown[]
     ? false
     : true
   : T extends object
-    ? {} extends T ? true : false
+    ? {} extends Omit<T, symbol> ? true : false
     : false;
 
 export type Evidence<T> = [T] extends [never]
@@ -30,9 +30,19 @@ export type Immutable<T> = T extends
   ? T
   : T extends object ? { readonly [K in keyof T]: Immutable<T[K]> } : T;
 
+type HasCallableThen<R> = R extends object
+  ? "then" extends keyof R
+    ? [unknown] extends [R["then"]]
+      ? true
+      : [Extract<R["then"], Function>] extends [never]
+        ? false
+        : true
+    : false
+  : false;
+
 export type SyncOnly<R> = [unknown] extends [R]
   ? never
-  : [Extract<R, PromiseLike<unknown>>] extends [never] ? unknown : never;
+  : true extends HasCallableThen<R> ? never : unknown;
 
 declare const BOUNDARY_BRAND: unique symbol;
 declare const BOUNDARY_WORLD: unique symbol;
@@ -49,9 +59,9 @@ export type PropertyOptions<Spec extends string, X, R, E extends Immutable<R>> =
 ) & {
   readonly name: string;
   readonly run: (x: X) => R & Evidence<R> & SyncOnly<R>;
-  readonly seed?: number;
+  readonly seed?: number | undefined;
   readonly spec: NonEmptySpec<Spec>;
-  readonly timeout?: number;
+  readonly timeout?: number | undefined;
   readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 } & RejectNever<R, E>;
 
@@ -63,9 +73,9 @@ export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>
   readonly boundary: RuntimeBoundary<string, W>;
   readonly name: string;
   readonly run: (world: W, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
-  readonly seed?: number;
+  readonly seed?: number | undefined;
   readonly spec: NonEmptySpec<Spec>;
-  readonly timeout?: number;
+  readonly timeout?: number | undefined;
   readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 } & RejectNever<R, E>;
 

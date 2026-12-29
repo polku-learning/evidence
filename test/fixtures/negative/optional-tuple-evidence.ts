@@ -1,4 +1,4 @@
-import { property } from "../../../src/index.ts";
+import { property } from "../../../src/index.js";
 
 const maybeTuple = (n: number): [number?] => [n];
 
