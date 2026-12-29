@@ -2,7 +2,7 @@ import * as fc from "fast-check";
 import { afterAll, beforeAll, test } from "vitest";
 import { arb } from "./arb.ts";
 import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.ts";
-import { prepareCase, stableKey } from "./compare.ts";
+import { SyncOnlyError, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.ts";
 import { validateHeader } from "./types.ts";
 import type {
   Evidence, Immutable, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions,
@@ -17,9 +17,6 @@ export type SpecId = keyof SpecRegistry extends never
 const MIN_DISTINCT = 20;
 const SCENARIO_RUNS = 20;
 const TOP_UP_BUDGET = 200;
-
-const isPromiseLike = (v: unknown): v is PromiseLike<unknown> =>
-  (typeof v === "object" || typeof v === "function") && v !== null && "then" in v && typeof (v as { then?: unknown }).then === "function";
 
 const fcParams = (numRuns: number | undefined, seed: number | undefined): fc.Parameters<unknown[]> => {
   const params: fc.Parameters<unknown[]> = {};
@@ -48,7 +45,10 @@ const runProperty = <Spec extends string, X, const R, const E extends Immutable<
   const check = (input: X): void => {
     const { sample, check: compare } = prepareCase(input, options.want);
     const actual = options.run(sample);
-    if (isPromiseLike(actual)) throw new TypeError("property() must be synchronous");
+    if (isPromiseLike(actual)) {
+      suppressRejection(actual);
+      throw new SyncOnlyError("property() must be synchronous");
+    }
     compare(actual);
   };
   if ("cases" in options && options.cases !== undefined) {
@@ -63,13 +63,24 @@ const runProperty = <Spec extends string, X, const R, const E extends Immutable<
     title,
     () => {
       const seen = new Set<string>();
+      let fatalError: SyncOnlyError | undefined;
       fc.assert(
         fc.property(arbitrary, (input) => {
+          if (fatalError !== undefined) return;
           seen.add(stableKey(input));
-          check(input);
+          try {
+            check(input);
+          } catch (error) {
+            if (error instanceof SyncOnlyError) {
+              fatalError = error;
+              return;
+            }
+            throw error;
+          }
         }),
         fcParams(undefined, options.seed)
       );
+      if (fatalError !== undefined) throw fatalError;
       if (seen.size < MIN_DISTINCT) {
         const extra = fc.sample(arbitrary, { numRuns: TOP_UP_BUDGET, ...(options.seed !== undefined ? { seed: options.seed + 1 } : {}) });
         for (const input of extra) {
@@ -123,13 +134,24 @@ const runScenario = <Spec extends string, W, const R, const E extends Immutable<
       };
       if ("arb" in options && options.arb !== undefined) {
         const seen = new Set<string>();
+        let fatalError: SyncOnlyError | undefined;
         await fc.assert(
           fc.asyncProperty(options.arb, async (input) => {
+            if (fatalError !== undefined) return;
             seen.add(stableKey(input));
-            await check(input);
+            try {
+              await check(input);
+            } catch (error) {
+              if (error instanceof SyncOnlyError) {
+                fatalError = error;
+                return;
+              }
+              throw error;
+            }
           }),
           fcParams(SCENARIO_RUNS, options.seed)
         );
+        if (fatalError !== undefined) throw fatalError;
         if (seen.size < MIN_DISTINCT) {
           const extra = fc.sample(options.arb, { numRuns: TOP_UP_BUDGET, ...(options.seed !== undefined ? { seed: options.seed + 1 } : {}) });
           for (const input of extra) {

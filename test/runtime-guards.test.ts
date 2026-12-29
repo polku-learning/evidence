@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 import { enterBoundary, getController, leaveBoundary } from "../src/boundary-store.ts";
 import { assertEvidenceEqual, assertValidEvidence } from "../src/compare.ts";
@@ -237,5 +238,162 @@ property({
   want: () => ({
     exitZero: false,
     hasMinDistinctError: true,
+  }),
+});
+
+property({
+  cases: ["run", "want"] as const,
+  name: "rejects PromiseLike values in assertValidEvidence with TypeError and tolerates throwing thenables",
+  run: (phase) => {
+    const rejected = Promise.reject(new Error("suppressed"));
+    let promiseErr: unknown;
+    try {
+      assertValidEvidence(rejected, phase);
+    } catch (err) {
+      promiseErr = err;
+    }
+
+    let thenAccess = 0;
+    const throwingThenable = {
+      get then() {
+        thenAccess += 1;
+        if (thenAccess === 1) {
+          return () => {
+            throw new Error("then threw");
+          };
+        }
+        throw new Error("getter threw");
+      },
+    };
+    let thenableErr: unknown;
+    try {
+      assertValidEvidence(throwingThenable, phase);
+    } catch (err) {
+      thenableErr = err;
+    }
+
+    return {
+      promiseIsTypeError: promiseErr instanceof TypeError,
+      promiseMessage: promiseErr instanceof Error ? promiseErr.message : "",
+      thenableIsTypeError: thenableErr instanceof TypeError,
+      thenableMessage: thenableErr instanceof Error ? thenableErr.message : "",
+    };
+  },
+  spec: ["evidence.runtime.sync-only"],
+  want: (phase) => ({
+    promiseIsTypeError: true,
+    promiseMessage: `${phase}() must be synchronous`,
+    thenableIsTypeError: true,
+    thenableMessage: `${phase}() must be synchronous`,
+  }),
+});
+
+property({
+  cases: [
+    {
+      countKey: "asyncPropertyRunCalls",
+      expectedError: "TypeError: property() must be synchronous",
+      testName: "async run inside property aborts shrinking and suppresses rejection",
+    },
+    {
+      countKey: "asyncPropertyWantCalls",
+      expectedError: "TypeError: want() must be synchronous",
+      testName: "async want inside property throws TypeError without shrinking",
+    },
+    {
+      countKey: "asyncScenarioWantCalls",
+      expectedError: "TypeError: want() must be synchronous",
+      testName: "async want inside scenario throws TypeError without shrinking",
+    },
+  ],
+  name: "aborts shrinking, suppresses rejections, and throws TypeError for async property() and want()",
+  run: (entry) => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const res = spawnSync(
+      vitestBin,
+      [
+        "run",
+        "--config",
+        "test/fixtures/negative/vitest.fixture.config.ts",
+        "-t",
+        entry.testName,
+      ],
+      { cwd: root, encoding: "utf8" }
+    );
+    const output = stripVTControlCharacters(`${res.stdout ?? ""}${res.stderr ?? ""}`);
+    const countsMatch = /COUNTS:(\{[^\n]+\})/.exec(output);
+    const counts = countsMatch
+      ? (JSON.parse(countsMatch[1] ?? "{}") as Record<string, number>)
+      : {};
+    return {
+      calls: counts[entry.countKey] ?? -1,
+      exitZero: res.status === 0,
+      hasEvidenceMismatch: output.includes("Evidence mismatch"),
+      hasExpectedError: output.includes(entry.expectedError),
+      hasShrunk: output.includes("Shrunk") || output.includes("Property failed after"),
+      hasUnhandled:
+        output.includes("Unhandled Rejection") || output.includes("Unhandled Errors"),
+    };
+  },
+  spec: ["evidence.runtime.async-abort"],
+  timeout: 30_000,
+  want: () => ({
+    calls: 1,
+    exitZero: false,
+    hasEvidenceMismatch: false,
+    hasExpectedError: true,
+    hasShrunk: false,
+    hasUnhandled: false,
+  }),
+});
+
+property({
+  cases: [
+    {
+      countKey: "userTypeErrorCalls",
+      expectedError: "TypeError: user type error",
+      testName: "ordinary user TypeError inside property still shrinks",
+    },
+    {
+      countKey: "scenarioUserTypeErrorCalls",
+      expectedError: "TypeError: user scenario type error",
+      testName: "ordinary user TypeError inside scenario still shrinks",
+    },
+  ],
+  name: "preserves fast-check shrinking for ordinary user TypeError exceptions",
+  run: (entry) => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const res = spawnSync(
+      vitestBin,
+      [
+        "run",
+        "--config",
+        "test/fixtures/negative/vitest.fixture.config.ts",
+        "-t",
+        entry.testName,
+      ],
+      { cwd: root, encoding: "utf8" }
+    );
+    const output = stripVTControlCharacters(`${res.stdout ?? ""}${res.stderr ?? ""}`);
+    const countsMatch = /COUNTS:(\{[^\n]+\})/.exec(output);
+    const counts = countsMatch
+      ? (JSON.parse(countsMatch[1] ?? "{}") as Record<string, number>)
+      : {};
+    return {
+      exitZero: res.status === 0,
+      hasShrunk: output.includes("Shrunk") && output.includes("Property failed after"),
+      hasUserError: output.includes(entry.expectedError),
+      ranMultipleTimes: (counts[entry.countKey] ?? 0) > 1,
+    };
+  },
+  spec: ["evidence.runtime.user-type-error-shrink"],
+  timeout: 30_000,
+  want: () => ({
+    exitZero: false,
+    hasShrunk: true,
+    hasUserError: true,
+    ranMultipleTimes: true,
   }),
 });

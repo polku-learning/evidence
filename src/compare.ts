@@ -5,6 +5,22 @@ const MISSING_RUN_EVIDENCE =
 const MISSING_WANT_EVIDENCE =
   "want did not return evidence. Return a concrete expected value on every path.";
 
+export class SyncOnlyError extends TypeError {}
+
+export const isPromiseLike = (v: unknown): v is PromiseLike<unknown> =>
+  (typeof v === "object" || typeof v === "function") &&
+  v !== null &&
+  "then" in v &&
+  typeof (v as { then?: unknown }).then === "function";
+
+export const suppressRejection = (value: PromiseLike<unknown>): void => {
+  try {
+    value.then(undefined, () => {});
+  } catch {
+    // Ignore custom thenables whose `then` getter or method throws.
+  }
+};
+
 const isPlainObject = (v: unknown): v is Record<string, unknown> => {
   if (typeof v !== "object" || v === null) return false;
   const p = Object.getPrototypeOf(v);
@@ -12,6 +28,12 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => {
 };
 
 export const assertValidEvidence = (v: unknown, phase: "run" | "want"): void => {
+  if (isPromiseLike(v)) {
+    suppressRejection(v);
+    throw new SyncOnlyError(
+      phase === "want" ? "want() must be synchronous" : "run() must be synchronous"
+    );
+  }
   const msg = phase === "run" ? MISSING_RUN_EVIDENCE : MISSING_WANT_EVIDENCE;
   if (
     v === undefined ||
@@ -54,6 +76,7 @@ const collectDiffs = (actual: unknown, expected: unknown, path: string, out: str
 };
 
 export const assertEvidenceEqual = (actual: unknown, expected: unknown, input?: unknown): void => {
+  if (isPromiseLike(expected)) suppressRejection(expected);
   assertValidEvidence(actual, "run");
   assertValidEvidence(expected, "want");
   if (isDeepStrictEqual(actual, expected)) return;

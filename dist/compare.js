@@ -1,6 +1,20 @@
 import { inspect, isDeepStrictEqual } from "node:util";
 const MISSING_RUN_EVIDENCE = "run did not return evidence. Return a concrete value on every path; on early failure, return the failure object itself.";
 const MISSING_WANT_EVIDENCE = "want did not return evidence. Return a concrete expected value on every path.";
+export class SyncOnlyError extends TypeError {
+}
+export const isPromiseLike = (v) => (typeof v === "object" || typeof v === "function") &&
+    v !== null &&
+    "then" in v &&
+    typeof v.then === "function";
+export const suppressRejection = (value) => {
+    try {
+        value.then(undefined, () => { });
+    }
+    catch {
+        // Ignore custom thenables whose `then` getter or method throws.
+    }
+};
 const isPlainObject = (v) => {
     if (typeof v !== "object" || v === null)
         return false;
@@ -8,6 +22,10 @@ const isPlainObject = (v) => {
     return p === Object.prototype || p === null;
 };
 export const assertValidEvidence = (v, phase) => {
+    if (isPromiseLike(v)) {
+        suppressRejection(v);
+        throw new SyncOnlyError(phase === "want" ? "want() must be synchronous" : "run() must be synchronous");
+    }
     const msg = phase === "run" ? MISSING_RUN_EVIDENCE : MISSING_WANT_EVIDENCE;
     if (v === undefined ||
         v === null ||
@@ -52,6 +70,8 @@ const collectDiffs = (actual, expected, path, out) => {
     out.push(`  ${path}: expected ${inline(expected)}, received ${inline(actual)}`);
 };
 export const assertEvidenceEqual = (actual, expected, input) => {
+    if (isPromiseLike(expected))
+        suppressRejection(expected);
     assertValidEvidence(actual, "run");
     assertValidEvidence(expected, "want");
     if (isDeepStrictEqual(actual, expected))

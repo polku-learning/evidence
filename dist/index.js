@@ -2,12 +2,11 @@ import * as fc from "fast-check";
 import { afterAll, beforeAll, test } from "vitest";
 import { arb } from "./arb.js";
 import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
-import { prepareCase, stableKey } from "./compare.js";
+import { SyncOnlyError, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.js";
 import { validateHeader } from "./types.js";
 const MIN_DISTINCT = 20;
 const SCENARIO_RUNS = 20;
 const TOP_UP_BUDGET = 200;
-const isPromiseLike = (v) => (typeof v === "object" || typeof v === "function") && v !== null && "then" in v && typeof v.then === "function";
 const fcParams = (numRuns, seed) => {
     const params = {};
     if (numRuns !== undefined)
@@ -32,8 +31,10 @@ const runProperty = (options) => {
     const check = (input) => {
         const { sample, check: compare } = prepareCase(input, options.want);
         const actual = options.run(sample);
-        if (isPromiseLike(actual))
-            throw new TypeError("property() must be synchronous");
+        if (isPromiseLike(actual)) {
+            suppressRejection(actual);
+            throw new SyncOnlyError("property() must be synchronous");
+        }
         compare(actual);
     };
     if ("cases" in options && options.cases !== undefined) {
@@ -49,10 +50,24 @@ const runProperty = (options) => {
         throw new TypeError("property() requires arb or cases");
     addTest(title, () => {
         const seen = new Set();
+        let fatalError;
         fc.assert(fc.property(arbitrary, (input) => {
+            if (fatalError !== undefined)
+                return;
             seen.add(stableKey(input));
-            check(input);
+            try {
+                check(input);
+            }
+            catch (error) {
+                if (error instanceof SyncOnlyError) {
+                    fatalError = error;
+                    return;
+                }
+                throw error;
+            }
         }), fcParams(undefined, options.seed));
+        if (fatalError !== undefined)
+            throw fatalError;
         if (seen.size < MIN_DISTINCT) {
             const extra = fc.sample(arbitrary, { numRuns: TOP_UP_BUDGET, ...(options.seed !== undefined ? { seed: options.seed + 1 } : {}) });
             for (const input of extra) {
@@ -104,10 +119,24 @@ const runScenario = (options) => {
         };
         if ("arb" in options && options.arb !== undefined) {
             const seen = new Set();
+            let fatalError;
             await fc.assert(fc.asyncProperty(options.arb, async (input) => {
+                if (fatalError !== undefined)
+                    return;
                 seen.add(stableKey(input));
-                await check(input);
+                try {
+                    await check(input);
+                }
+                catch (error) {
+                    if (error instanceof SyncOnlyError) {
+                        fatalError = error;
+                        return;
+                    }
+                    throw error;
+                }
             }), fcParams(SCENARIO_RUNS, options.seed));
+            if (fatalError !== undefined)
+                throw fatalError;
             if (seen.size < MIN_DISTINCT) {
                 const extra = fc.sample(options.arb, { numRuns: TOP_UP_BUDGET, ...(options.seed !== undefined ? { seed: options.seed + 1 } : {}) });
                 for (const input of extra) {
