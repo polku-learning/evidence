@@ -5,6 +5,7 @@ Zero-assertion `run`/`want` test dialect for TypeScript.
 - **0 value-assertion APIs**: no `expect`, no `assert`, no `beforeAll`/`afterAll` exports.
 - **Structural separation**: `run` returns concrete evidence; `want(x)` computes expected evidence from input `x` alone and cannot observe `world` or SUT output.
 - **Compile-time sealing**: `Evidence<T>` rejects `undefined`, `void`, `null`, `boolean`, `symbol`, functions, `{}`, and `[]` at `tsc` time (`if (!r.ok) return;` and missing `want` fields fail to compile) when `strictNullChecks: true` is enabled.
+- **Input isolation**: `property`, `scenario`, and `walk` deep-clone inputs for `run` and `want` while preserving prototypes, symbol keys, built-in containers, cyclic references, functions, symbols, and `fast-check`'s `[fc.cloneMethod]()` protocol. Class instances that rely on ES `#private` fields or exotic native internal slots cannot be cloned via `Object.create` and `Reflect.ownKeys`; implement `[fc.cloneMethod]()` on such classes or pass plain data.
 
 ## Setup
 
@@ -35,9 +36,9 @@ npm install -D @playwright/test
 
 | Entrypoint | Exports | Capability boundary |
 |---|---|---|
-| `@polku/evidence` | `property`, `scenario`, `arb`, `createDialect` | `property`: synchronous only, requires `arb` or `cases` (`>= 2`). `scenario`: injects `world` into `run(world, x)` only, registers Vitest `beforeAll`/`afterAll` hooks for its boundary, and supports single run, `cases` (`>= 1`), or `arb`. |
-| `@polku/evidence/harness` | `mintRuntimeBoundary` | Runner-agnostic (no Vitest import); mints a sealed `RuntimeBoundary` token from `{ kind, open, close? }` with lazy file-scoped `open()` and an optional `close(world)` callback. |
-| `@polku/evidence/playwright` | `walk` | Injects `{ page, dom, testInfo }` (`WalkContext`) where `dom` (`DomExpect`) narrows Playwright's Web-First `expect` strictly to `Locator \| Page`; supports single run or `cases` (`>= 1`), with final evidence verified by `{ run, want }`. |
+| `@polku/evidence` | `property`, `scenario`, `arb`, `createDialect` | `property`: synchronous only, requires `arb` or `cases` (`>= 2`). `scenario`: injects `world` into `run(world, x)` only, lazily enters its boundary on the first executed scenario and registers Vitest `afterAll` cleanup, and supports single run, `cases` (`>= 1`), or `arb`. |
+| `@polku/evidence/harness` | `mintRuntimeBoundary` | Runner-agnostic (no Vitest import); mints a sealed `RuntimeBoundary` token from `{ kind, open, close? }` with lazy file-scoped `open()` on first executed scenario and an optional `close(world)` callback. |
+| `@polku/evidence/playwright` | `walk`, `createPlaywrightDialect` | Injects `{ page, dom, testInfo }` (`WalkContext`) where `dom` (`DomExpect`) narrows Playwright's Web-First `expect` strictly to `Locator \| Page`; supports single run or `cases` (`>= 1`), with final evidence verified by `{ run, want }`. |
 
 ## Usage
 
@@ -152,10 +153,19 @@ walk({
 ### Pluggable `SpecId` union
 
 ```ts
+// Unit and scenario tests (@polku/evidence)
 import { createDialect } from "@polku/evidence";
 
 type CanonId = "spec.a" | "spec.b";
 export const { property, scenario, arb } = createDialect<CanonId>();
+```
+
+```ts
+// Browser tests (@polku/evidence/playwright)
+import { createPlaywrightDialect } from "@polku/evidence/playwright";
+
+type CanonId = "spec.a" | "spec.b";
+export const { walk } = createPlaywrightDialect<CanonId>();
 ```
 
 Or augment `SpecRegistry` globally so `property`, `scenario`, and `walk` all enforce your generated spec union:
@@ -177,7 +187,7 @@ export {};
 
 - `MIN_DISTINCT = 20`: `property({ arb })` and `scenario({ arb })` require at least 20 distinct generated inputs (throwing `RangeError` otherwise; widen the arbitrary or use `cases` for small finite sets).
 - `SCENARIO_RUNS = 20`: `scenario({ arb })` runs 20 fast-check iterations by default (`property({ arb })` uses fast-check's default of 100).
-- `TOP_UP_BUDGET = 200`: when an `arb` run observes fewer than `MIN_DISTINCT` distinct inputs, up to 200 additional samples are drawn (using `seed + 1` if `seed` is provided) before throwing `RangeError`.
+- `TOP_UP_BUDGET = 200`: duplicate-skip budget within a single `fc.check` pass (`maxSkipsPerRun`) used to skip already-seen inputs while reaching `MIN_DISTINCT` distinct inputs before throwing `RangeError`.
 - `cases` minimums:
   - `property({ cases })`: at least `2` items (`readonly [X, X, ...X[]]`, throws `RangeError` if `< 2`).
   - `scenario({ cases })`: at least `1` item (`readonly [X, ...X[]]`, throws `RangeError` if empty).
@@ -189,7 +199,7 @@ export {};
 
 - `fc.constant` is intentionally omitted to prevent degenerate single-value properties.
 - `arb.constantFrom` requires at least 2 values (enforced at compile time and with a runtime `RangeError`).
-- `arb.set` is an alias for `fc.uniqueArray`.
+- `arb.set` is bound to `fc.set`.
 
 ## Options & Exported Types
 
@@ -197,13 +207,13 @@ export {};
 
 | API | Options |
 |---|---|
-| `property(options)` | `spec`, `name`, `arb` or `cases` (`>= 2`), `run`, `want`, `seed?`, `timeout?` |
-| `scenario(options)` | `spec`, `name`, `boundary`, optional `arb` or `cases` (`>= 1`), `run`, `want`, `seed?`, `timeout?` |
+| `property(options)` | `spec`, `name`, `arb` (with optional `seed?`) or `cases` (`>= 2`), `run`, `want`, `timeout?` |
+| `scenario(options)` | `spec`, `name`, `boundary`, optional `arb` (with optional `seed?`) or `cases` (`>= 1`), `run`, `want`, `timeout?` |
 | `mintRuntimeBoundary(options)` | `kind`, `open`, `close?` (optional) |
-| `walk(options)` | `spec`, `name`, optional `cases` (`>= 1`), `run`, `want`, `timeout?` |
+| `walk(options)` | `spec`, `name`, optional `cases` (`>= 1`), `run`, `want`, `timeout?`, `caller?` |
 
 ### Exported types
 
-- `@polku/evidence`: `Dialect`, `Evidence`, `NonEmptySpec`, `PropertyOptions`, `RuntimeBoundary`, `ScenarioOptions`, `SpecId`, `SpecRegistry`
-- `@polku/evidence/harness`: `BoundaryOptions`, `RuntimeBoundary`
-- `@polku/evidence/playwright`: `DomExpect`, `WalkContext`, `WalkOptions`
+- `@polku/evidence`: `AsyncUnionScenarioOptions`, `Dialect`, `Evidence`, `Immutable`, `NoExtraKeys`, `NonEmptySpec`, `PropertyOptions`, `RuntimeBoundary`, `ScenarioOptions`, `SpecId`, `SpecRegistry`, `SyncOnly`, `ValidSpec`, `ValidSpecArgs`, `WantBase`
+- `@polku/evidence/harness`: `AsyncUnionBoundaryOptions`, `BoundaryOptions`, `RuntimeBoundary`
+- `@polku/evidence/playwright`: `AsyncUnionWalkOptions`, `DomExpect`, `DomMatchers`, `Evidence`, `Immutable`, `NoExtraKeys`, `NonEmptySpec`, `PlaywrightDialect`, `SyncOnly`, `WalkContext`, `WalkOptions`, `WantBase`

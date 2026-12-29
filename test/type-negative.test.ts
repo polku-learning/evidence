@@ -1,13 +1,21 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { property } from "../src/index.ts";
+import { property } from "../src/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const TSC = path.join(ROOT, "node_modules/.bin/tsc");
+const FIXTURE_DIR = path.join(ROOT, "test/fixtures/negative");
+const AUGMENTATION_PATTERN = /\bdeclare\s+(?:module|global)\b/;
 
-const runTsc = (fixture: string): { readonly code: number; readonly lines: readonly string[] } => {
-  const file = path.join(ROOT, "test/fixtures/negative", fixture);
+interface TscResult {
+  readonly code: number;
+  readonly lines: readonly string[];
+}
+
+const runTsc = (fixtures: readonly string[]): TscResult => {
+  const files = fixtures.map((fixture) => path.join(FIXTURE_DIR, fixture));
   const res = spawnSync(
     TSC,
     [
@@ -19,7 +27,6 @@ const runTsc = (fixture: string): { readonly code: number; readonly lines: reado
       "--exactOptionalPropertyTypes",
       "--noUncheckedIndexedAccess",
       "--noImplicitReturns",
-      "--allowImportingTsExtensions",
       "--target",
       "es2023",
       "--lib",
@@ -31,7 +38,7 @@ const runTsc = (fixture: string): { readonly code: number; readonly lines: reado
       "--moduleResolution",
       "bundler",
       "--skipLibCheck",
-      file,
+      ...files,
     ],
     { cwd: ROOT, encoding: "utf8" }
   );
@@ -45,6 +52,7 @@ const runTsc = (fixture: string): { readonly code: number; readonly lines: reado
 interface NegativeCase {
   readonly expectedCode: string;
   readonly fixture: string;
+  readonly isolated?: boolean;
 }
 
 const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] = [
@@ -58,25 +66,108 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2322", fixture: "empty-array.ts" },
   { expectedCode: "TS2322", fixture: "early-return-empty-object.ts" },
   { expectedCode: "TS2322", fixture: "async-property.ts" },
-  { expectedCode: "TS2741", fixture: "async-want.ts" },
+  { expectedCode: "TS2769", fixture: "async-want.ts" },
   { expectedCode: "TS2322", fixture: "unknown-return.ts" },
-  { expectedCode: "TS2322", fixture: "promise-unknown.ts" },
+  { expectedCode: "TS2769", fixture: "promise-unknown.ts" },
+  { expectedCode: "TS2769", fixture: "promise-any.ts" },
+  { expectedCode: "TS2769", fixture: "promise-void.ts" },
+  { expectedCode: "TS2769", fixture: "promise-boolean.ts" },
+  { expectedCode: "TS2769", fixture: "promise-empty-object.ts" },
+  { expectedCode: "TS2769", fixture: "promise-union-boolean.ts" },
+  { expectedCode: "TS2769", fixture: "mixed-false-promise.ts" },
+  { expectedCode: "TS2769", fixture: "async-unknown-tag-scenario.ts" },
+  { expectedCode: "TS2769", fixture: "async-multi-branch-unknown-tag-scenario.ts" },
+  { expectedCode: "TS2769", fixture: "async-unknown-tag-walk.ts" },
+  { expectedCode: "TS2769", fixture: "async-multi-branch-unknown-tag-walk.ts" },
   { expectedCode: "TS2322", fixture: "function-evidence.ts" },
   { expectedCode: "TS2322", fixture: "single-case-property.ts" },
   { expectedCode: "TS2345", fixture: "dom-non-locator.ts" },
+  { expectedCode: "TS2339", fixture: "dom-sync-matcher-locator.ts" },
+  { expectedCode: "TS2339", fixture: "dom-sync-matcher-not.ts" },
+  { expectedCode: "TS2339", fixture: "dom-sync-matcher-page.ts" },
   { expectedCode: "TS2820", fixture: "unknown-spec-id.ts" },
   { expectedCode: "TS2322", fixture: "unknown-tag.ts" },
-  { expectedCode: "TS2322", fixture: "spec-registry-dist.ts" },
+  { expectedCode: "TS2322", fixture: "spec-registry-dist.ts", isolated: true },
   { expectedCode: "TS2353", fixture: "num-runs-property.ts" },
-  { expectedCode: "TS2353", fixture: "num-runs-scenario.ts" },
-  { expectedCode: "TS2322", fixture: "walk-unknown-spec-id.ts" },
+  { expectedCode: "TS2769", fixture: "num-runs-scenario.ts" },
+  { expectedCode: "TS2769", fixture: "walk-unknown-spec-id.ts", isolated: true },
+  { expectedCode: "TS2554", fixture: "dialect-empty-spec.ts" },
+  { expectedCode: "TS2554", fixture: "dialect-never-spec.ts" },
+  { expectedCode: "TS2554", fixture: "dialect-union-empty-spec.ts" },
+  { expectedCode: "TS2554", fixture: "dialect-whitespace-spec.ts" },
+  { expectedCode: "TS2554", fixture: "playwright-dialect-empty-spec.ts" },
+  { expectedCode: "TS2554", fixture: "playwright-dialect-never-spec.ts" },
+  { expectedCode: "TS2769", fixture: "playwright-dialect-unknown-spec-id.ts" },
+  { expectedCode: "TS2322", fixture: "symbol-only-object.ts" },
+  { expectedCode: "TS2322", fixture: "custom-thenable.ts" },
+  { expectedCode: "TS2322", fixture: "never-return.ts" },
+  { expectedCode: "TS2322", fixture: "never-want.ts" },
+  { expectedCode: "TS2769", fixture: "promise-never.ts" },
+  { expectedCode: "TS2769", fixture: "walk-promise-never.ts" },
+  { expectedCode: "TS2322", fixture: "array-evidence.ts" },
+  { expectedCode: "TS2322", fixture: "readonly-array-evidence.ts" },
+  { expectedCode: "TS2322", fixture: "optional-tuple-evidence.ts" },
+  { expectedCode: "TS2322", fixture: "nominal-private-only.ts" },
+  { expectedCode: "TS2322", fixture: "nominal-protected-only.ts" },
+  { expectedCode: "TS2741", fixture: "nominal-hash-private.ts" },
+  { expectedCode: "TS2741", fixture: "nominal-mixed-class.ts" },
+  { expectedCode: "TS2741", fixture: "nominal-nested-class.ts" },
+  { expectedCode: "TS2769", fixture: "nominal-scenario.ts" },
+  { expectedCode: "TS2769", fixture: "nominal-walk.ts" },
+  { expectedCode: "TS2741", fixture: "nominal-dialect.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-map-set.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-map-delete.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-map-clear.ts" },
+  { expectedCode: "TS2540", fixture: "immutable-map-nested-write.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-set-add.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-set-delete.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-set-clear.ts" },
+  { expectedCode: "TS2540", fixture: "immutable-set-nested-write.ts" },
+  { expectedCode: "TS2769", fixture: "empty-cases-scenario.ts" },
+  { expectedCode: "TS2769", fixture: "empty-cases-walk.ts" },
+  { expectedCode: "TS2555", fixture: "single-value-constant-from.ts" },
+  { expectedCode: "TS2322", fixture: "seed-cases-property.ts" },
+  { expectedCode: "TS2769", fixture: "seed-cases-scenario.ts" },
+  { expectedCode: "TS2769", fixture: "seed-single-scenario.ts" },
+  { expectedCode: "TS2769", fixture: "single-run-scenario-input.ts" },
+  { expectedCode: "TS2769", fixture: "single-run-dialect-scenario-input.ts" },
+  { expectedCode: "TS2769", fixture: "single-run-walk-input.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-variable-property.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-helper-property.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-nested-object.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-array-element.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-union-branch.ts" },
+  { expectedCode: "TS2769", fixture: "extra-key-scenario.ts" },
+  { expectedCode: "TS2769", fixture: "extra-key-walk.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-dialect.ts" },
+  { expectedCode: "TS2322", fixture: "disjoint-literal-want.ts" },
 ];
+
+let batchedResult: TscResult | undefined;
+
+const getBatchedResult = (): TscResult => {
+  if (batchedResult === undefined) {
+    const batchedFixtures = NEGATIVE_CASES.filter((entry) => !entry.isolated).map(
+      (entry) => entry.fixture
+    );
+    for (const fixture of batchedFixtures) {
+      const source = readFileSync(path.join(FIXTURE_DIR, fixture), "utf8");
+      if (AUGMENTATION_PATTERN.test(source)) {
+        throw new Error(
+          `Negative fixture "${fixture}" contains module/global augmentation and must set isolated: true`
+        );
+      }
+    }
+    batchedResult = runTsc(batchedFixtures);
+  }
+  return batchedResult;
+};
 
 property({
   cases: NEGATIVE_CASES,
   name: "rejects all adversarial negative fixtures with expected tsc error codes",
   run: (entry) => {
-    const result = runTsc(entry.fixture);
+    const result = entry.isolated ? runTsc([entry.fixture]) : getBatchedResult();
     const srcErrors = result.lines.filter(
       (line) => line.startsWith("src/") || line.startsWith("dist/")
     );

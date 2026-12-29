@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { arb, property } from "../src/index.ts";
+import { arb, property } from "../src/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const TSC = path.join(ROOT, "node_modules/.bin/tsc");
@@ -340,8 +340,8 @@ property({
       if (!readmeText.includes("`arb.constantFrom`")) {
         missing.push("missing note on `arb.constantFrom`");
       }
-      if (!readmeText.includes("`arb.set`") || !readmeText.includes("`fc.uniqueArray`")) {
-        missing.push("missing note on `arb.set` alias for `fc.uniqueArray`");
+      if (!readmeText.includes("`arb.set`") || !readmeText.includes("`fc.set`")) {
+        missing.push("missing note on `arb.set` binding to `fc.set`");
       }
       return { check, missing };
     }
