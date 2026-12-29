@@ -2,7 +2,7 @@ import * as fc from "fast-check";
 import { afterAll, beforeAll, test } from "vitest";
 import { arb } from "./arb.js";
 import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
-import { assertEvidenceEqual, stableKey } from "./compare.js";
+import { prepareCase, stableKey } from "./compare.js";
 import { validateHeader } from "./types.js";
 const MIN_DISTINCT = 20;
 const SCENARIO_RUNS = 20;
@@ -30,10 +30,11 @@ const addTest = (title, fn, timeout) => {
 const runProperty = (options) => {
     const title = validateHeader(options.spec, options.name, "property");
     const check = (input) => {
-        const actual = options.run(input);
+        const { sample, check: compare } = prepareCase(input, options.want);
+        const actual = options.run(sample);
         if (isPromiseLike(actual))
             throw new TypeError("property() must be synchronous");
-        assertEvidenceEqual(actual, options.want(input), input);
+        compare(actual);
     };
     if ("cases" in options && options.cases !== undefined) {
         if (options.cases.length < 2)
@@ -97,11 +98,12 @@ const runScenario = (options) => {
     }
     addTest(title, async () => {
         const world = await acquireBoundary(ctrl);
+        const check = async (input) => {
+            const { sample, check: compare } = prepareCase(input, options.want);
+            compare(await options.run(world, sample));
+        };
         if ("arb" in options && options.arb !== undefined) {
             const seen = new Set();
-            const check = async (input) => {
-                assertEvidenceEqual(await options.run(world, input), options.want(input), input);
-            };
             await fc.assert(fc.asyncProperty(options.arb, async (input) => {
                 seen.add(stableKey(input));
                 await check(input);
@@ -125,10 +127,10 @@ const runScenario = (options) => {
             if (options.cases.length === 0)
                 throw new RangeError("scenario() cases requires at least 1 item");
             for (const input of options.cases)
-                assertEvidenceEqual(await options.run(world, input), options.want(input), input);
+                await check(input);
             return;
         }
-        assertEvidenceEqual(await options.run(world, undefined), options.want(undefined));
+        await check(undefined);
     }, options.timeout);
 };
 export function createDialect() {

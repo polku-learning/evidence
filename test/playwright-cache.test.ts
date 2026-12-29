@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { vi } from "vitest";
 
-import { mintRuntimeBoundary } from "../src/harness.ts";
-import { scenario } from "../src/index.ts";
+import { mintRuntimeBoundary } from "../src/harness.js";
+import { scenario } from "../src/index.js";
 
 interface FakePlaywright {
   readonly expect: ReturnType<typeof vi.fn>;

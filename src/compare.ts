@@ -1,4 +1,5 @@
 import { inspect, isDeepStrictEqual } from "node:util";
+import * as fc from "fast-check";
 
 const MISSING_RUN_EVIDENCE =
   "run did not return evidence. Return a concrete value on every path; on early failure, return the failure object itself.";
@@ -28,28 +29,89 @@ export const assertValidEvidence = (v: unknown, phase: "run" | "want"): void => 
 
 const show = (v: unknown): string => inspect(v, { compact: false, depth: null, sorted: true });
 const inline = (v: unknown): string => inspect(v, { compact: true, depth: 3, sorted: true });
-export const stableKey = (v: unknown): string => inspect(v, { compact: true, depth: null, sorted: true });
+const schedulerIds = new WeakMap<object, number>();
+let nextSchedulerId = 0;
 
-const collectDiffs = (actual: unknown, expected: unknown, path: string, out: string[]): void => {
-  if (isDeepStrictEqual(actual, expected)) return;
+const isScheduler = (v: unknown): v is object =>
+  typeof v === "object" &&
+  v !== null &&
+  fc.hasCloneMethod(v) &&
+  typeof (v as { schedule?: unknown }).schedule === "function" &&
+  typeof (v as { waitAll?: unknown }).waitAll === "function" &&
+  typeof (v as { report?: unknown }).report === "function";
+
+export const stableKey = (v: unknown): string => {
+  if (isScheduler(v)) {
+    let id = schedulerIds.get(v);
+    if (id === undefined) {
+      id = nextSchedulerId += 1;
+      schedulerIds.set(v, id);
+    }
+    return `Scheduler#${id}`;
+  }
+  return inspect(v, { compact: true, depth: null, maxArrayLength: Infinity, maxStringLength: Infinity, sorted: true });
+};
+
+const enterPair = (
+  seen: WeakMap<object, WeakSet<object>>,
+  actual: object,
+  expected: object
+): WeakSet<object> | undefined => {
+  let expectedSet = seen.get(actual);
+  if (expectedSet?.has(expected)) return undefined;
+  if (!expectedSet) {
+    expectedSet = new WeakSet<object>();
+    seen.set(actual, expectedSet);
+  }
+  expectedSet.add(expected);
+  return expectedSet;
+};
+
+const collectDiffs = (
+  actual: unknown,
+  expected: unknown,
+  path: string,
+  out: string[],
+  seen: WeakMap<object, WeakSet<object>> = new WeakMap()
+): void => {
+  if (Object.is(actual, expected)) return;
   if (Array.isArray(actual) && Array.isArray(expected)) {
-    const n = Math.max(actual.length, expected.length);
-    for (let i = 0; i < n; i += 1) {
-      if (i >= actual.length) out.push(`  ${path}[${i}]: missing (expected ${inline(expected[i])})`);
-      else if (i >= expected.length) out.push(`  ${path}[${i}]: extra ${inline(actual[i])}`);
-      else collectDiffs(actual[i], expected[i], `${path}[${i}]`, out);
+    const active = enterPair(seen, actual, expected);
+    if (!active) {
+      if (!isDeepStrictEqual(actual, expected)) out.push(`  ${path}: [Circular]`);
+      return;
+    }
+    try {
+      const n = Math.max(actual.length, expected.length);
+      for (let i = 0; i < n; i += 1) {
+        if (i >= actual.length) out.push(`  ${path}[${i}]: missing (expected ${inline(expected[i])})`);
+        else if (i >= expected.length) out.push(`  ${path}[${i}]: extra ${inline(actual[i])}`);
+        else collectDiffs(actual[i], expected[i], `${path}[${i}]`, out, seen);
+      }
+    } finally {
+      active.delete(expected);
     }
     return;
   }
   if (isPlainObject(actual) && isPlainObject(expected)) {
-    for (const k of [...new Set([...Object.keys(expected), ...Object.keys(actual)])].sort()) {
-      const next = path === "$" ? `.${k}` : `${path}.${k}`;
-      if (!Object.hasOwn(actual, k)) out.push(`  ${next}: missing (expected ${inline(expected[k])})`);
-      else if (!Object.hasOwn(expected, k)) out.push(`  ${next}: extra ${inline(actual[k])}`);
-      else collectDiffs(actual[k], expected[k], next, out);
+    const active = enterPair(seen, actual, expected);
+    if (!active) {
+      if (!isDeepStrictEqual(actual, expected)) out.push(`  ${path}: [Circular]`);
+      return;
+    }
+    try {
+      for (const k of [...new Set([...Object.keys(expected), ...Object.keys(actual)])].sort()) {
+        const next = path === "$" ? `.${k}` : `${path}.${k}`;
+        if (!Object.hasOwn(actual, k)) out.push(`  ${next}: missing (expected ${inline(expected[k])})`);
+        else if (!Object.hasOwn(expected, k)) out.push(`  ${next}: extra ${inline(actual[k])}`);
+        else collectDiffs(actual[k], expected[k], next, out, seen);
+      }
+    } finally {
+      active.delete(expected);
     }
     return;
   }
+  if (isDeepStrictEqual(actual, expected)) return;
   out.push(`  ${path}: expected ${inline(expected)}, received ${inline(actual)}`);
 };
 
@@ -70,4 +132,180 @@ export const assertEvidenceEqual = (actual: unknown, expected: unknown, input?: 
   err.expected = expected;
   err.showDiff = true;
   throw err;
+};
+
+const ARRAY_SKIP_KEYS = new Set<PropertyKey>(["length"]);
+const REGEXP_SKIP_KEYS = new Set<PropertyKey>(["lastIndex"]);
+
+const restorePrototype = (source: object, target: object, baseProto: object): void => {
+  const proto: unknown = Object.getPrototypeOf(source);
+  if (proto !== baseProto) {
+    Object.setPrototypeOf(target, proto as object | null);
+  }
+};
+
+const copyOwnProperties = (
+  source: object,
+  target: object,
+  seen: WeakMap<object, unknown>,
+  skip?: ReadonlySet<PropertyKey>
+): void => {
+  for (const key of Reflect.ownKeys(source)) {
+    if (skip?.has(key)) continue;
+    const existing = Object.getOwnPropertyDescriptor(target, key);
+    if (existing && !existing.configurable) continue;
+    const desc = Object.getOwnPropertyDescriptor(source, key);
+    if (!desc) continue;
+    if ("value" in desc) {
+      Object.defineProperty(target, key, {
+        ...desc,
+        value: cloneValue(desc.value, seen),
+      });
+    } else {
+      Object.defineProperty(target, key, desc);
+    }
+  }
+};
+
+const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
+  if (value === null || typeof value !== "object") return value;
+  if (seen.has(value)) return seen.get(value) as T;
+
+  if (fc.hasCloneMethod(value)) {
+    const copy = value[fc.cloneMethod]();
+    seen.set(value, copy);
+    return copy as T;
+  }
+
+  if (value instanceof WeakMap || value instanceof WeakSet) {
+    return value;
+  }
+
+  if (Array.isArray(value)) {
+    const copy: unknown[] = new Array(value.length);
+    restorePrototype(value, copy, Array.prototype);
+    seen.set(value, copy);
+    copyOwnProperties(value, copy, seen, ARRAY_SKIP_KEYS);
+    return copy as unknown as T;
+  }
+
+  if (value instanceof Date) {
+    const copy = new Date(value.getTime());
+    restorePrototype(value, copy, Date.prototype);
+    seen.set(value, copy);
+    copyOwnProperties(value, copy, seen);
+    return copy as unknown as T;
+  }
+
+  if (value instanceof RegExp) {
+    const copy = new RegExp(value.source, value.flags);
+    copy.lastIndex = value.lastIndex;
+    restorePrototype(value, copy, RegExp.prototype);
+    seen.set(value, copy);
+    copyOwnProperties(value, copy, seen, REGEXP_SKIP_KEYS);
+    return copy as unknown as T;
+  }
+
+  if (value instanceof Map) {
+    const copy = new Map<unknown, unknown>();
+    restorePrototype(value, copy, Map.prototype);
+    seen.set(value, copy);
+    for (const [k, v] of value.entries()) {
+      copy.set(cloneValue(k, seen), cloneValue(v, seen));
+    }
+    copyOwnProperties(value, copy, seen);
+    return copy as unknown as T;
+  }
+
+  if (value instanceof Set) {
+    const copy = new Set<unknown>();
+    restorePrototype(value, copy, Set.prototype);
+    seen.set(value, copy);
+    for (const v of value.values()) {
+      copy.add(cloneValue(v, seen));
+    }
+    copyOwnProperties(value, copy, seen);
+    return copy as unknown as T;
+  }
+
+  if (value instanceof ArrayBuffer) {
+    const copy = value.slice(0);
+    restorePrototype(value, copy, ArrayBuffer.prototype);
+    seen.set(value, copy);
+    copyOwnProperties(value, copy, seen);
+    return copy as unknown as T;
+  }
+
+  if (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer) {
+    const copy = value.slice(0);
+    restorePrototype(value, copy, SharedArrayBuffer.prototype);
+    seen.set(value, copy);
+    copyOwnProperties(value, copy, seen);
+    return copy as unknown as T;
+  }
+
+  if (ArrayBuffer.isView(value)) {
+    const bufferCopy = cloneValue(value.buffer, seen);
+    if (value instanceof DataView) {
+      const copy = new DataView(bufferCopy, value.byteOffset, value.byteLength);
+      restorePrototype(value, copy, DataView.prototype);
+      seen.set(value, copy);
+      copyOwnProperties(value, copy, seen);
+      return copy as unknown as T;
+    }
+    if (typeof Buffer !== "undefined" && Buffer.isBuffer(value)) {
+      const copy = Buffer.from(bufferCopy, value.byteOffset, value.byteLength);
+      seen.set(value, copy);
+      copyOwnProperties(value, copy, seen);
+      return copy as unknown as T;
+    }
+    const typed = value as unknown as ArrayBufferView & {
+      readonly length: number;
+      readonly constructor: new (buffer: ArrayBufferLike, byteOffset: number, length: number) => ArrayBufferView;
+    };
+    const copy = new typed.constructor(bufferCopy, typed.byteOffset, typed.length);
+    seen.set(value, copy);
+    copyOwnProperties(value, copy, seen);
+    return copy as unknown as T;
+  }
+
+  if (value instanceof Error) {
+    const copy = new Error(value.message);
+    Object.setPrototypeOf(copy, Object.getPrototypeOf(value) as object | null);
+    seen.set(value, copy);
+    copyOwnProperties(value, copy, seen);
+    return copy as unknown as T;
+  }
+
+  if (value instanceof URL) {
+    const copy = new URL(value.href);
+    restorePrototype(value, copy, URL.prototype);
+    seen.set(value, copy);
+    copyOwnProperties(value, copy, seen);
+    return copy as unknown as T;
+  }
+
+  if (value instanceof URLSearchParams) {
+    const copy = new URLSearchParams(value);
+    restorePrototype(value, copy, URLSearchParams.prototype);
+    seen.set(value, copy);
+    copyOwnProperties(value, copy, seen);
+    return copy as unknown as T;
+  }
+
+  const copy = Object.create(Object.getPrototypeOf(value) as object | null) as object;
+  seen.set(value, copy);
+  copyOwnProperties(value, copy, seen);
+  return copy as T;
+};
+
+export const deepClone = <T>(value: T): T => cloneValue(value, new WeakMap<object, unknown>());
+
+export const prepareCase = <X>(input: X, want: (value: X) => unknown) => {
+  const sample = deepClone(input);
+  const expectedInput = deepClone(input);
+  return {
+    sample,
+    check: (actual: unknown): void => assertEvidenceEqual(actual, want(expectedInput), input),
+  };
 };
