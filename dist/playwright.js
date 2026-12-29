@@ -1,20 +1,43 @@
-import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { prepareCase } from "./compare.js";
+import { assertEvidenceEqual, prepareCase } from "./compare.js";
 import { validateHeader } from "./types.js";
 const localRequire = createRequire(import.meta.url);
+const playwrightByCwd = new Map();
+const isModuleNotFound = (err) => typeof err === "object" && err !== null && "code" in err && err.code === "MODULE_NOT_FOUND";
 const loadPlaywright = () => {
-    const cwdManifest = path.join(process.cwd(), "package.json");
-    if (existsSync(cwdManifest)) {
-        try {
-            return createRequire(cwdManifest)("@playwright/test");
-        }
-        catch {
-            return localRequire("@playwright/test");
-        }
+    const cwd = process.cwd();
+    const cached = playwrightByCwd.get(cwd);
+    if (cached !== undefined)
+        return cached;
+    const cwdRequire = createRequire(path.join(cwd, "package.json"));
+    let resolvedPath;
+    try {
+        resolvedPath = cwdRequire.resolve("@playwright/test");
     }
-    return localRequire("@playwright/test");
+    catch (err) {
+        if (!isModuleNotFound(err))
+            throw err;
+    }
+    let resolved;
+    if (resolvedPath !== undefined) {
+        resolved = cwdRequire(resolvedPath);
+    }
+    else {
+        let localResolved;
+        try {
+            localResolved = localRequire.resolve("@playwright/test");
+        }
+        catch (err) {
+            if (isModuleNotFound(err)) {
+                throw new Error('Failed to resolve "@playwright/test" from the current working directory or @polku/evidence install path. Install "@playwright/test" to use walk().', { cause: err });
+            }
+            throw err;
+        }
+        resolved = localRequire(localResolved);
+    }
+    playwrightByCwd.set(cwd, resolved);
+    return resolved;
 };
 function registerPlaywrightTest(pw, title, fn) {
     const original = Error.captureStackTrace;
@@ -48,17 +71,15 @@ export function walk(options) {
         if (options.timeout !== undefined)
             testInfo.setTimeout(options.timeout);
         const ctx = { dom, page, testInfo };
-        const run = async (input) => {
-            const { sample, check } = prepareCase(input, options.want);
-            check(await options.run(ctx, sample));
-        };
         if ("cases" in options && options.cases !== undefined) {
             if (options.cases.length === 0)
                 throw new RangeError("walk() cases requires at least 1 item");
-            for (const input of options.cases)
-                await run(input);
+            for (const input of options.cases) {
+                const { sample, check } = prepareCase(input, options.want);
+                check(await options.run(ctx, sample));
+            }
             return;
         }
-        await run(undefined);
+        assertEvidenceEqual(await options.run(ctx), options.want());
     });
 }

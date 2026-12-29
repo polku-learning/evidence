@@ -1,9 +1,9 @@
 import type { RuntimeBoundary } from "./types.js";
 export interface BoundaryController<W = unknown> {
     activeCount: number;
-    readonly close: ((world: W) => void | Promise<void>) | undefined;
+    readonly close: ((world: W) => void | PromiseLike<void>) | undefined;
     closing: Promise<void> | undefined;
-    readonly open: () => W | Promise<W>;
+    readonly open: () => W | PromiseLike<W>;
     opening: Promise<W> | undefined;
 }
 export declare const registerBoundary: <K extends string, W>(token: RuntimeBoundary<K, W>, ctrl: BoundaryController<W>) => void;
