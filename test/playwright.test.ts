@@ -20,15 +20,23 @@ interface ExpectCall {
 interface StubPlaywrightModule {
   readonly expectCalls: ExpectCall[];
   readonly registered: RegisteredTest[];
+  readonly timeouts: number[];
 }
 
 const STUB_PLAYWRIGHT_SOURCE = `
 const registered = [];
 const expectCalls = [];
+const timeouts = [];
 
 function test(title, fn) {
   registered.push({ title, fn });
 }
+test.describe = function describe(fn) {
+  fn();
+};
+test.setTimeout = function setTimeout(ms) {
+  timeouts.push(ms);
+};
 
 function expect(target, messageOrOptions) {
   expectCalls.push({ target, messageOrOptions });
@@ -44,7 +52,7 @@ function expect(target, messageOrOptions) {
   };
 }
 
-module.exports = { test, expect, registered, expectCalls };
+module.exports = { test, expect, registered, expectCalls, timeouts };
 `;
 
 const withTempCwd = async <T>(
@@ -182,13 +190,8 @@ scenario({
   run: async () =>
     withTempCwd(setupStubPlaywright, async (dir) => {
       const stub = loadStubModule(dir);
-      const timeouts: number[] = [];
       const fakePage = { id: "page-1" };
-      const fakeTestInfo = {
-        setTimeout: (ms: number) => {
-          timeouts.push(ms);
-        },
-      };
+      const fakeTestInfo = { setTimeout: () => {} };
 
       let observedSamePage = false;
       let observedSameTestInfo = false;
@@ -223,7 +226,7 @@ scenario({
         observedSamePage,
         observedSameTestInfo,
         registeredCount: stub.registered.length,
-        timeouts,
+        timeouts: [...stub.timeouts],
         title: entry.title,
       };
     }),
@@ -245,11 +248,10 @@ scenario({
 
 scenario({
   boundary: playwrightRuntimeBoundary,
-  name: "skips setTimeout when timeout is omitted and iterates all cases in order",
+  name: "skips setTimeout when timeout is omitted and registers isolated per-case tests in order",
   run: async () =>
     withTempCwd(setupStubPlaywright, async (dir) => {
       const stub = loadStubModule(dir);
-      const timeouts: number[] = [];
       const visited: string[] = [];
 
       walk({
@@ -263,57 +265,43 @@ scenario({
         want: (route) => ({ path: route, segments: route.length }),
       });
 
-      const entry = stub.registered[0];
-      if (!entry) return { registeredCount: 0 };
-      await entry.fn(
-        { page: { id: "page-2" } },
-        {
-          setTimeout: (ms: number) => {
-            timeouts.push(ms);
-          },
-        }
-      );
+      for (const entry of stub.registered) {
+        await entry.fn({ page: { id: "page-2" } }, { setTimeout: () => {} });
+      }
 
       return {
-        timeouts,
-        title: entry.title,
+        timeouts: [...stub.timeouts],
+        titles: stub.registered.map((entry) => entry.title),
         visited,
       };
     }),
   spec: ["evidence.playwright.cases"],
   want: () => ({
     timeouts: [],
-    title: "[evidence.playwright.cases] iterates cases",
+    titles: [
+      "[evidence.playwright.cases] iterates cases [case 1]",
+      "[evidence.playwright.cases] iterates cases [case 2]",
+      "[evidence.playwright.cases] iterates cases [case 3]",
+    ],
     visited: ["/first", "/second", "/third"],
   }),
 });
 
 scenario({
   boundary: playwrightRuntimeBoundary,
-  name: "throws RangeError when walk() cases is empty at runtime",
+  name: "throws RangeError eagerly when walk() cases is empty at runtime",
   run: async () =>
-    withTempCwd(setupStubPlaywright, async (dir) => {
-      const stub = loadStubModule(dir);
+    withTempCwd(setupStubPlaywright, () => {
       const rawWalk = walk as unknown as (options: Record<string, unknown>) => void;
-
-      rawWalk({
-        cases: [],
-        name: "empty cases",
-        run: () => ({ ok: 1 }),
-        spec: ["evidence.playwright.empty-cases"],
-        want: () => ({ ok: 1 }),
+      return captureSyncError(() => {
+        rawWalk({
+          cases: [],
+          name: "empty cases",
+          run: () => ({ ok: 1 }),
+          spec: ["evidence.playwright.empty-cases"],
+          want: () => ({ ok: 1 }),
+        });
       });
-
-      const entry = stub.registered[0];
-      if (!entry) return { message: "", name: "" };
-      return captureAsyncError(() =>
-        entry.fn(
-          { page: {} },
-          {
-            setTimeout: () => {},
-          }
-        )
-      );
     }),
   spec: ["evidence.playwright.empty-cases"],
   want: () => ({
@@ -351,15 +339,10 @@ scenario({
         });
       }
 
-      const entry = stub.registered[0];
+      const entry = item.kind === "single" ? stub.registered[0] : stub.registered[1];
       if (!entry) return { hasDiff: false, hasInput: false, kind: item.kind };
       const err = await captureAsyncError(() =>
-        entry.fn(
-          { page: {} },
-          {
-            setTimeout: () => {},
-          }
-        )
+        entry.fn({ page: {} }, { setTimeout: () => {} })
       );
 
       return {
