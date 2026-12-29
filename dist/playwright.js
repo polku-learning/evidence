@@ -46,7 +46,7 @@ function registerPlaywrightTest(pw, title, fn) {
         return;
     }
     Error.captureStackTrace = (target, opt) => {
-        original(target, opt ?? registerPlaywrightTest);
+        original(target, opt ?? runWalk);
     };
     try {
         pw.test(title, fn);
@@ -55,7 +55,7 @@ function registerPlaywrightTest(pw, title, fn) {
         Error.captureStackTrace = original;
     }
 }
-export function walk(options) {
+function runWalk(options) {
     const title = validateHeader(options.spec, options.name, "walk");
     if ("cases" in options && options.cases !== undefined && options.cases.length === 0) {
         throw new RangeError("walk() cases requires at least 1 item");
@@ -92,4 +92,15 @@ export function walk(options) {
         const ctx = { dom, page, testInfo };
         assertEvidenceEqual(await options.run(ctx), options.want());
     });
+}
+export function createPlaywrightDialect(..._guard) {
+    function dialectWalk(options) {
+        runWalk(options);
+    }
+    return {
+        walk: dialectWalk,
+    };
+}
+export function walk(options) {
+    runWalk(options);
 }
