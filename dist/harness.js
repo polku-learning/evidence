@@ -1,5 +1,5 @@
 import { registerBoundary } from "./boundary-store.js";
-export const mintRuntimeBoundary = (options) => {
+export function mintRuntimeBoundary(options) {
     if (typeof options.kind !== "string" || options.kind.trim().length === 0) {
         throw new TypeError("mintRuntimeBoundary() requires a non-empty kind");
     }
@@ -17,4 +17,4 @@ export const mintRuntimeBoundary = (options) => {
         opening: undefined,
     });
     return token;
-};
+}
