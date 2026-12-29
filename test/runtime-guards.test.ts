@@ -346,6 +346,57 @@ property({
 });
 
 property({
+  cases: [
+    "bounded arb scenario shrinks counterexample on seed 397",
+    "bounded arb property shrinks counterexample on seed 397",
+  ],
+  name: "shrinks bounded arb failures inside fc.check and replays deterministically on seed 397",
+  run: (testName) => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const runOnce = () => {
+      const res = spawnSync(
+        vitestBin,
+        [
+          "run",
+          "--config",
+          "test/fixtures/negative/vitest.fixture.config.ts",
+          "-t",
+          testName,
+        ],
+        { cwd: root, encoding: "utf8" }
+      );
+      return {
+        exitZero: res.status === 0,
+        output: `${res.stdout ?? ""}${res.stderr ?? ""}`,
+      };
+    };
+    const first = runOnce();
+    const second = runOnce();
+    const firstPath = first.output.match(/path: "([^"]+)"/)?.[1] ?? "";
+    const secondPath = second.output.match(/path: "([^"]+)"/)?.[1] ?? "";
+    return {
+      exitZero: first.exitZero || second.exitZero,
+      hasCounterexample40: first.output.includes("Counterexample: [40]"),
+      hasInput40: first.output.includes("Input: 40"),
+      hasPath: firstPath.length > 0,
+      hasSeed397: first.output.includes("seed: 397"),
+      sameReplayPath: firstPath.length > 0 && firstPath === secondPath,
+    };
+  },
+  spec: ["evidence.runtime.shrink-replay"],
+  timeout: 60_000,
+  want: () => ({
+    exitZero: false,
+    hasCounterexample40: true,
+    hasInput40: true,
+    hasPath: true,
+    hasSeed397: true,
+    sameReplayPath: true,
+  }),
+});
+
+property({
   cases: [1, 2],
   name: "diffs unequal cyclic plain objects and cyclic arrays without stack overflow",
   run: (n) => {

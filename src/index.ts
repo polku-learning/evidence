@@ -16,13 +16,17 @@ export type SpecId = keyof SpecRegistry extends never
 
 const MIN_DISTINCT = 20;
 const SCENARIO_RUNS = 20;
+const DEFAULT_PROPERTY_RUNS = 100;
 const TOP_UP_BUDGET = 200;
 
 const isPromiseLike = (v: unknown): v is PromiseLike<unknown> =>
   (typeof v === "object" || typeof v === "function") && v !== null && "then" in v && typeof (v as { then?: unknown }).then === "function";
 
 const fcParams = (numRuns: number | undefined, seed: number | undefined): fc.Parameters<unknown[]> => {
-  const params: fc.Parameters<unknown[]> = {};
+  const effectiveRuns = numRuns ?? fc.readConfigureGlobal().numRuns ?? DEFAULT_PROPERTY_RUNS;
+  const params: fc.Parameters<unknown[]> = {
+    maxSkipsPerRun: Math.max(1, Math.ceil(TOP_UP_BUDGET / effectiveRuns)),
+  };
   if (numRuns !== undefined) params.numRuns = numRuns;
   if (seed !== undefined) params.seed = seed;
   return params;
@@ -34,6 +38,23 @@ const assertMinDistinct = (distinctCount: number, kind: string, name: string): v
       `${kind} "${name}" observed only ${distinctCount} distinct arb inputs (minimum ${MIN_DISTINCT}); widen the arbitrary or use cases for small finite sets.`
     );
   }
+};
+
+const reportCheckResult = <Ts>(
+  out: fc.RunDetails<Ts>,
+  distinctCount: number,
+  kind: string,
+  name: string,
+  message: string | undefined
+): void => {
+  if (!out.failed) {
+    assertMinDistinct(distinctCount, kind, name);
+    return;
+  }
+  if (out.counterexample === null && distinctCount < MIN_DISTINCT) {
+    assertMinDistinct(distinctCount, kind, name);
+  }
+  throw new Error(message ?? "Property failed", { cause: out.errorInstance });
 };
 
 const addTest = (title: string, fn: () => void | Promise<void>, timeout: number | undefined): void => {
@@ -63,24 +84,32 @@ const runProperty = <Spec extends string, X, const R, const E extends WantBase<R
     title,
     () => {
       const seen = new Set<string>();
-      fc.assert(
+      let failed = false;
+      const out = fc.check(
         fc.property(arbitrary, (input) => {
-          seen.add(stableKey(input));
+          if (!failed && seen.size < MIN_DISTINCT) {
+            const key = stableKey(input);
+            fc.pre(!seen.has(key));
+            try {
+              check(input);
+            } catch (error) {
+              failed = true;
+              throw error;
+            }
+            seen.add(key);
+            return;
+          }
           check(input);
         }),
         fcParams(undefined, options.seed)
       );
-      if (seen.size < MIN_DISTINCT) {
-        const extra = fc.sample(arbitrary, { numRuns: TOP_UP_BUDGET, ...(options.seed !== undefined ? { seed: options.seed + 1 } : {}) });
-        for (const input of extra) {
-          const key = stableKey(input);
-          if (seen.has(key)) continue;
-          seen.add(key);
-          check(input);
-          if (seen.size >= MIN_DISTINCT) break;
-        }
-      }
-      assertMinDistinct(seen.size, "property", options.name);
+      reportCheckResult(
+        out,
+        seen.size,
+        "property",
+        options.name,
+        out.failed ? fc.defaultReportMessage(out) : undefined
+      );
     },
     options.timeout
   );
@@ -123,24 +152,32 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
           compare(await options.run(world, sample));
         };
         const seen = new Set<string>();
-        await fc.assert(
+        let failed = false;
+        const out = await fc.check(
           fc.asyncProperty(options.arb, async (input) => {
-            seen.add(stableKey(input));
+            if (!failed && seen.size < MIN_DISTINCT) {
+              const key = stableKey(input);
+              fc.pre(!seen.has(key));
+              try {
+                await check(input);
+              } catch (error) {
+                failed = true;
+                throw error;
+              }
+              seen.add(key);
+              return;
+            }
             await check(input);
           }),
           fcParams(SCENARIO_RUNS, options.seed)
         );
-        if (seen.size < MIN_DISTINCT) {
-          const extra = fc.sample(options.arb, { numRuns: TOP_UP_BUDGET, ...(options.seed !== undefined ? { seed: options.seed + 1 } : {}) });
-          for (const input of extra) {
-            const key = stableKey(input);
-            if (seen.has(key)) continue;
-            seen.add(key);
-            await check(input);
-            if (seen.size >= MIN_DISTINCT) break;
-          }
-        }
-        assertMinDistinct(seen.size, "scenario", options.name);
+        reportCheckResult(
+          out,
+          seen.size,
+          "scenario",
+          options.name,
+          out.failed ? await fc.asyncDefaultReportMessage(out) : undefined
+        );
         return;
       }
       if ("cases" in options && options.cases !== undefined) {

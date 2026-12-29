@@ -29,6 +29,14 @@ property({
 });
 
 property({
+  arb: arb.integer({ max: 50, min: 1 }),
+  name: "medium finite arb passes all default runs after reaching minDistinct",
+  run: (n) => ({ doubled: n * 2, inRange: n >= 1 && n <= 50 }),
+  spec: ["evidence.prop.arb.medium-domain"],
+  want: (n) => ({ doubled: n + n, inRange: true }),
+});
+
+property({
   arb: arb.integer({ max: 1000, min: -1000 }),
   name: "accepts seed on arb property",
   run: (n) => ({ doubled: n * 2 }),
