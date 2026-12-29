@@ -1,4 +1,4 @@
-import { arb, createDialect, property } from "../src/index.ts";
+import { arb, createDialect, property } from "../src/index.js";
 
 type Ok<T> = { readonly ok: true; readonly value: T };
 type Err<E> = { readonly ok: false; readonly error: E };
@@ -105,4 +105,12 @@ property({
   run: (n) => ({ amount: cents(n) }),
   spec: ["evidence.prop.branded"],
   want: (n) => ({ amount: cents(n) }),
+});
+
+property({
+  cases: [{ row: { n: 1 } }, { row: { n: 3 } }],
+  name: "want sees the original nested input after run changes its copy",
+  run: (input) => ++input.row.n,
+  spec: ["evidence.prop.cases"],
+  want: (input) => input.row.n + 1,
 });

@@ -71,3 +71,12 @@ export const assertEvidenceEqual = (actual: unknown, expected: unknown, input?: 
   err.showDiff = true;
   throw err;
 };
+
+export const prepareCase = <X>(input: X, want: (value: X) => unknown) => {
+  const sample = structuredClone(input);
+  const expectedInput = structuredClone(sample);
+  return {
+    sample,
+    check: (actual: unknown): void => assertEvidenceEqual(actual, want(expectedInput), input),
+  };
+};

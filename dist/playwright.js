@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { assertEvidenceEqual } from "./compare.js";
+import { prepareCase } from "./compare.js";
 import { validateHeader } from "./types.js";
 const localRequire = createRequire(import.meta.url);
 const loadPlaywright = () => {
@@ -16,21 +16,49 @@ const loadPlaywright = () => {
     }
     return localRequire("@playwright/test");
 };
+function registerPlaywrightTest(pw, title, fn) {
+    const original = Error.captureStackTrace;
+    if (typeof original !== "function") {
+        pw.test(title, fn);
+        return;
+    }
+    Error.captureStackTrace = (target, opt) => {
+        original(target, opt ?? registerPlaywrightTest);
+    };
+    try {
+        pw.test(title, fn);
+    }
+    finally {
+        Error.captureStackTrace = original;
+    }
+}
 export function walk(options) {
     const title = validateHeader(options.spec, options.name, "walk");
     const pw = loadPlaywright();
-    const dom = (target, messageOrOptions) => pw.expect(target, messageOrOptions);
-    pw.test(title, async ({ page }, testInfo) => {
+    const dom = (target, messageOrOptions) => {
+        if (messageOrOptions === undefined)
+            return pw.expect(target);
+        if (typeof messageOrOptions === "string")
+            return pw.expect(target, messageOrOptions);
+        if (messageOrOptions.message === undefined)
+            return pw.expect(target);
+        return pw.expect(target, { message: messageOrOptions.message });
+    };
+    registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
         if (options.timeout !== undefined)
             testInfo.setTimeout(options.timeout);
         const ctx = { dom, page, testInfo };
+        const run = async (input) => {
+            const { sample, check } = prepareCase(input, options.want);
+            check(await options.run(ctx, sample));
+        };
         if ("cases" in options && options.cases !== undefined) {
             if (options.cases.length === 0)
                 throw new RangeError("walk() cases requires at least 1 item");
             for (const input of options.cases)
-                assertEvidenceEqual(await options.run(ctx, input), options.want(input), input);
+                await run(input);
             return;
         }
-        assertEvidenceEqual(await options.run(ctx, undefined), options.want(undefined));
+        await run(undefined);
     });
 }
