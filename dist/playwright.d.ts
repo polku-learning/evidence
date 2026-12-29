@@ -16,16 +16,19 @@ export interface WalkContext {
     readonly page: Page;
     readonly testInfo: TestInfo;
 }
-export type WalkOptions<R, E extends Immutable<R>, X = void> = ({
-    readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
-} | {
-    readonly cases?: never;
-}) & {
+type WalkBaseOptions = {
     readonly name: string;
-    readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
     readonly spec: readonly [SpecId, ...SpecId[]];
     readonly timeout?: number | undefined;
+};
+export type WalkOptions<R, E extends Immutable<R>, X = void> = ({
+    readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
+    readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
     readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
-} & RejectNever<R, E>;
+} | {
+    readonly cases?: never;
+    readonly run: (ctx: WalkContext) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
+    readonly want: () => E & Evidence<E> & SyncOnly<E>;
+}) & WalkBaseOptions & RejectNever<R, E>;
 export declare function walk<const R, const E extends Immutable<R>, X = void>(options: WalkOptions<R, E, X>): void;
 export type { Evidence, Immutable, SyncOnly };

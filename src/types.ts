@@ -74,18 +74,36 @@ export type PropertyOptions<Spec extends string, X, R, E extends Immutable<R>> =
   readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 } & RejectNever<R, E>;
 
-export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>> = (
-  | { readonly arb: Arbitrary<X>; readonly cases?: never; readonly seed?: number | undefined }
-  | { readonly arb?: never; readonly cases: readonly [unknown, ...unknown[]] & readonly X[]; readonly seed?: never }
-  | { readonly arb?: never; readonly cases?: never; readonly seed?: never }
-) & {
+type ScenarioBaseOptions<Spec extends string, W> = {
   readonly boundary: RuntimeBoundary<string, W>;
   readonly name: string;
-  readonly run: (world: W, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
   readonly spec: NonEmptySpec<Spec>;
   readonly timeout?: number | undefined;
-  readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
-} & RejectNever<R, E>;
+};
+
+export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>> = (
+  | {
+      readonly arb: Arbitrary<X>;
+      readonly cases?: never;
+      readonly run: (world: W, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
+      readonly seed?: number | undefined;
+      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
+    }
+  | {
+      readonly arb?: never;
+      readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
+      readonly run: (world: W, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
+      readonly seed?: never;
+      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
+    }
+  | {
+      readonly arb?: never;
+      readonly cases?: never;
+      readonly run: (world: W) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
+      readonly seed?: never;
+      readonly want: () => E & Evidence<E> & SyncOnly<E>;
+    }
+) & ScenarioBaseOptions<Spec, W> & RejectNever<R, E>;
 
 export const validateHeader = (spec: readonly string[], name: string, kind: string): string => {
   if (!Array.isArray(spec) || spec.length === 0) throw new TypeError(`${kind}() requires a non-empty spec array`);
