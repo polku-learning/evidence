@@ -72,7 +72,15 @@ function registerPlaywrightTest(pw, title, fn, timeout, caller, fallback = regis
 function runWalk(options, defaultCaller) {
     const title = validateHeader(options.spec, options.name, "walk");
     const pw = loadPlaywright();
-    const dom = (target, messageOrOptions) => pw.expect(target, messageOrOptions);
+    const dom = (target, messageOrOptions) => {
+        if (messageOrOptions === undefined)
+            return pw.expect(target);
+        if (typeof messageOrOptions === "string")
+            return pw.expect(target, messageOrOptions);
+        if (messageOrOptions.message === undefined)
+            return pw.expect(target);
+        return pw.expect(target, { message: messageOrOptions.message });
+    };
     registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
         const ctx = { dom, page, testInfo };
         const run = async (input) => {

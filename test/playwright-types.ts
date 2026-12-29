@@ -1,4 +1,4 @@
-import { createPlaywrightDialect, walk } from "../src/playwright.ts";
+import { createPlaywrightDialect, walk } from "../src/playwright.js";
 
 type DemoWalkSpec = "evidence.walk.dialect.single" | "evidence.walk.dialect.cases";
 
