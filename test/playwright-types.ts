@@ -6,7 +6,12 @@ export const registerWalkTypecheckExamples = (): void => {
     run: async ({ dom, page }) => {
       await page.goto("https://example.test/register");
       await dom(page).toHaveURL(/\/register/u);
+      await dom(page).not.toHaveTitle("Error");
+      await dom(page).toHaveScreenshot();
+      await dom(page).toHaveScreenshot("register.png");
       await dom(page.locator("#account-title")).toBeVisible();
+      await dom(page.locator("#x")).not.toBeVisible();
+      await dom(page.locator("#x")).not.not.toBeVisible();
       const url = new URL(page.url());
       return {
         path: url.pathname,

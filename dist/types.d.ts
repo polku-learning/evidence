@@ -2,8 +2,13 @@ import type { Arbitrary } from "fast-check";
 import type { SpecId } from "./index.js";
 export type NonEmptySpec<Spec extends string = SpecId> = readonly [Spec, ...Spec[]];
 type Bad = undefined | void | null | boolean | symbol | Function;
-type IsEmpty<T> = T extends readonly [] ? true : T extends object ? {} extends T ? true : false : false;
-export type Evidence<T> = [unknown] extends [T] ? never : [Extract<T, Bad>] extends [never] ? true extends IsEmpty<T> ? never : unknown : never;
+type IsEmpty<T> = T extends readonly unknown[] ? T extends readonly [unknown, ...unknown[]] | readonly [...unknown[], unknown] ? false : true : T extends object ? {} extends Omit<T, symbol> ? true : false : false;
+export type Evidence<T> = [T] extends [never] ? never : [unknown] extends [T] ? never : [Extract<T, Bad>] extends [never] ? true extends IsEmpty<T> ? never : unknown : never;
+export type RejectNever<R, E> = ([R] extends [never] ? {
+    readonly run: never;
+} : unknown) & ([E] extends [never] ? {
+    readonly want: never;
+} : unknown);
 type Leaf = string | number | boolean | bigint | symbol | null | undefined | Function | Date | RegExp | Uint8Array | ReadonlyMap<never, unknown> | ReadonlySet<never>;
 export type Immutable<T> = T extends string | number | boolean | bigint | symbol | null | undefined | Function | Date | RegExp | Uint8Array | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown> ? T : T extends object ? {
     readonly [K in keyof T]: Immutable<T[K]>;
@@ -35,7 +40,8 @@ type CheckAgainstUnionR<R, E> = [HasValidMatch<R, E>] extends [never] ? [R exten
 type NoExtraKeysCheck<R, E> = [E] extends [never] ? never : [E] extends [Leaf] ? CheckAgainstUnionR<R, E> : E extends unknown ? CheckAgainstUnionR<R, E> : never;
 type HasNeverFailure<C> = C extends readonly [infer F] ? ([F] extends [never] ? true : never) : never;
 export type NoExtraKeys<R, E> = [unknown] extends [R] ? unknown : [NoExtraKeysCheck<R, E>] extends [never] ? unknown : [HasNeverFailure<NoExtraKeysCheck<R, E>>] extends [never] ? UnionToIntersection<NoExtraKeysCheck<R, E> extends readonly [infer F] ? F : never> : never;
-export type SyncOnly<R> = [unknown] extends [R] ? never : [Extract<R, PromiseLike<unknown>>] extends [never] ? unknown : never;
+type HasCallableThen<R> = R extends object ? "then" extends keyof R ? [unknown] extends [R["then"]] ? true : [Extract<R["then"], Function>] extends [never] ? false : true : false : false;
+export type SyncOnly<R> = [unknown] extends [R] ? never : true extends HasCallableThen<R> ? never : unknown;
 declare const BOUNDARY_BRAND: unique symbol;
 declare const BOUNDARY_WORLD: unique symbol;
 export interface RuntimeBoundary<K extends string = string, W = unknown> {
@@ -56,7 +62,7 @@ export type PropertyOptions<Spec extends string, X, R, E extends WantBase<R>> = 
     readonly spec: NonEmptySpec<Spec>;
     readonly timeout?: number | undefined;
     readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
-};
+} & RejectNever<R, E>;
 export type ScenarioOptions<Spec extends string, W, X, R, E extends WantBase<R>> = ({
     readonly arb: Arbitrary<X>;
     readonly cases?: never;
@@ -74,6 +80,6 @@ export type ScenarioOptions<Spec extends string, W, X, R, E extends WantBase<R>>
     readonly spec: NonEmptySpec<Spec>;
     readonly timeout?: number | undefined;
     readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
-};
+} & RejectNever<R, E>;
 export declare const validateHeader: (spec: readonly string[], name: string, kind: string) => string;
 export {};
