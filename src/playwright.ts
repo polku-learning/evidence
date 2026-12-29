@@ -2,10 +2,10 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import type * as PlaywrightModule from "@playwright/test";
 import type { Locator, Page, TestInfo } from "@playwright/test";
-import { prepareCase } from "./compare.js";
+import { assertEvidenceEqual, prepareCase } from "./compare.js";
 import type { SpecId } from "./index.js";
 import { validateHeader } from "./types.js";
-import type { Evidence, Immutable, RejectNever, SyncOnly } from "./types.js";
+import type { Evidence, Immutable, NoExtraKeys, RejectNever, SyncOnly, WantBase } from "./types.js";
 
 const localRequire = createRequire(import.meta.url);
 const playwrightByCwd = new Map<string, typeof PlaywrightModule>();
@@ -69,25 +69,37 @@ export interface WalkContext {
   readonly testInfo: TestInfo;
 }
 
-type WalkOptionsBase<E, X> = (
-  | { readonly cases: readonly [X, ...X[]] }
-  | { readonly cases?: never }
-) & {
+type WalkBaseOptions = {
   readonly name: string;
   readonly spec: readonly [SpecId, ...SpecId[]];
   readonly timeout?: number | undefined;
-  readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 };
 
-export type WalkOptions<R, E extends Immutable<R>, X = void> =
-  WalkOptionsBase<E, X> & {
-    readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
-  } & RejectNever<R, E>;
+export type WalkOptions<R, E extends WantBase<R>, X = void> = (
+  | {
+      readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
+      readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
+      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
+    }
+  | {
+      readonly cases?: never;
+      readonly run: (ctx: WalkContext) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
+      readonly want: () => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
+    }
+) & WalkBaseOptions & RejectNever<R, E>;
 
-export type AsyncUnionWalkOptions<R, E extends Immutable<Awaited<R>>, X = void> =
-  WalkOptionsBase<E, X> & {
-    readonly run: (ctx: WalkContext, x: X) => R & Evidence<Awaited<R>>;
-  } & RejectNever<Awaited<R>, E>;
+export type AsyncUnionWalkOptions<R, E extends Immutable<Awaited<R>>, X = void> = (
+  | {
+      readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
+      readonly run: (ctx: WalkContext, x: X) => R & Evidence<Awaited<R>>;
+      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
+    }
+  | {
+      readonly cases?: never;
+      readonly run: (ctx: WalkContext) => R & Evidence<Awaited<R>>;
+      readonly want: () => E & Evidence<E> & SyncOnly<E>;
+    }
+) & WalkBaseOptions & RejectNever<Awaited<R>, E>;
 
 function registerPlaywrightTest(
   pw: typeof PlaywrightModule,
@@ -109,13 +121,13 @@ function registerPlaywrightTest(
   }
 }
 
-export function walk<const R, const E extends Immutable<R>, X = void>(
+export function walk<const R, const E extends WantBase<R>, X = void>(
   options: WalkOptions<R, E, X>
 ): void;
 export function walk<const R, const E extends Immutable<Awaited<R>>, X = void>(
   options: AsyncUnionWalkOptions<R, E, X>
 ): void;
-export function walk<R, E extends Immutable<Awaited<R>>, X = void>(
+export function walk<R, E extends WantBase<Awaited<R>> & Immutable<Awaited<R>>, X = void>(
   options: WalkOptions<Awaited<R>, E, X> | AsyncUnionWalkOptions<R, E, X>
 ): void {
   const title = validateHeader(options.spec, options.name, "walk");
@@ -129,17 +141,16 @@ export function walk<R, E extends Immutable<Awaited<R>>, X = void>(
   registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
     if (options.timeout !== undefined) testInfo.setTimeout(options.timeout);
     const ctx: WalkContext = { dom, page, testInfo };
-    const run = async (input: X): Promise<void> => {
-      const { sample, check } = prepareCase(input, options.want);
-      check(await options.run(ctx, sample));
-    };
     if ("cases" in options && options.cases !== undefined) {
       if (options.cases.length === 0) throw new RangeError("walk() cases requires at least 1 item");
-      for (const input of options.cases) await run(input);
+      for (const input of options.cases) {
+        const { sample, check } = prepareCase(input, options.want);
+        check(await options.run(ctx, sample));
+      }
       return;
     }
-    await run(undefined as X);
+    assertEvidenceEqual(await options.run(ctx), options.want());
   });
 }
 
-export type { Evidence, Immutable, SyncOnly };
+export type { Evidence, Immutable, NoExtraKeys, SyncOnly, WantBase };
