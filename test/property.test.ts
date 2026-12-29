@@ -1,5 +1,9 @@
+import * as fc from "fast-check";
 import { arb, createDialect, property } from "../src/index.js";
 import type { Immutable } from "../src/types.js";
+
+type AssertEqual<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : never;
 
 type Ok<T> = { readonly ok: true; readonly value: T };
 type Err<E> = { readonly ok: false; readonly error: E };
@@ -22,6 +26,15 @@ property({
   run: (n) => ({ left: n + 7, right: 7 + n }),
   spec: ["evidence.prop.arb"],
   want: (n) => ({ left: n + 7, right: n + 7 }),
+});
+
+property({
+  arb: arb.integer({ max: 1000, min: -1000 }),
+  name: "accepts seed on arb property",
+  run: (n) => ({ doubled: n * 2 }),
+  seed: 42,
+  spec: ["evidence.prop.arb.seed"],
+  want: (n) => ({ doubled: n + n }),
 });
 
 property({
@@ -114,6 +127,103 @@ property({
   run: (input) => ++input.row.n,
   spec: ["evidence.prop.cases"],
   want: (input) => input.row.n + 1,
+});
+
+const roleCases = [{ role: "admin" }, { role: "user" }] as const;
+type RoleCase = { readonly role: "admin" } | { readonly role: "user" };
+
+property({
+  cases: roleCases,
+  name: "accepts as const case table and infers readonly literal union",
+  run: (x) => {
+    const _check: AssertEqual<typeof x, RoleCase> = true;
+    void _check;
+    return { role: x.role };
+  },
+  spec: ["evidence.prop.const-cases"],
+  want: (x) => {
+    const _check: AssertEqual<typeof x, RoleCase> = true;
+    void _check;
+    return { role: x.role };
+  },
+});
+
+custom.property({
+  cases: roleCases,
+  name: "accepts as const case table in createDialect().property",
+  run: (x) => {
+    const _check: AssertEqual<typeof x, RoleCase> = true;
+    void _check;
+    return { role: x.role };
+  },
+  spec: ["custom.spec.2"],
+  want: (x) => ({ role: x.role }),
+});
+
+property({
+  cases: [1, "a"],
+  name: "accepts inline mixed literal tuple cases",
+  run: (x) => {
+    const _check: AssertEqual<typeof x, string | number> = true;
+    void _check;
+    return { tag: typeof x, text: String(x) };
+  },
+  spec: ["evidence.prop.mixed-cases"],
+  want: (x) => ({
+    tag: typeof x === "number" ? "number" : "string",
+    text: String(x),
+  }),
+});
+
+custom.property({
+  cases: [1, "a"],
+  name: "accepts inline mixed literal tuple cases in createDialect().property",
+  run: (x) => {
+    const _check: AssertEqual<typeof x, string | number> = true;
+    void _check;
+    return { text: String(x) };
+  },
+  spec: ["custom.spec.2"],
+  want: (x) => ({ text: String(x) }),
+});
+
+property({
+  cases: [{ kind: "a", a: 1 }, { kind: "b", b: "x" }],
+  name: "accepts inline disjoint object cases",
+  run: (x) => ({ value: "a" in x ? String(x.a) : x.b }),
+  spec: ["evidence.prop.disjoint-cases"],
+  want: (x) => ({ value: "a" in x ? String(x.a) : x.b }),
+});
+
+custom.property({
+  cases: [{ kind: "a", a: 1 }, { kind: "b", b: "x" }],
+  name: "accepts inline disjoint object cases in createDialect().property",
+  run: (x) => ({ value: "a" in x ? String(x.a) : x.b }),
+  spec: ["custom.spec.2"],
+  want: (x) => ({ value: "a" in x ? String(x.a) : x.b }),
+});
+
+const mixedConstantArb = arb.constantFrom("a", 1);
+const _mixedConstantArbCheck: AssertEqual<typeof mixedConstantArb, fc.Arbitrary<"a" | 1>> = true;
+void _mixedConstantArbCheck;
+
+property({
+  cases: [42, 99],
+  name: "samples heterogeneous values from arb.constantFrom",
+  run: (seed) => {
+    const samples = fc.sample(mixedConstantArb, { numRuns: 20, seed });
+    return {
+      allValid: samples.every((v) => v === "a" || v === 1),
+      hasNumber: samples.includes(1),
+      hasString: samples.includes("a"),
+    };
+  },
+  spec: ["evidence.prop.constant-from"],
+  want: () => ({
+    allValid: true,
+    hasNumber: true,
+    hasString: true,
+  }),
 });
 
 property({
@@ -308,4 +418,128 @@ property({
   run: (n) => makeTree(n),
   spec: ["evidence.prop.recursive-optional"],
   want: (n) => (n > 0 ? { children: [{ children: [] }], label: `node-${n}` } : { children: [] }),
+});
+
+
+interface MutableEntry {
+  tags: string[];
+}
+
+interface ReadonlyEntry {
+  readonly tags: readonly string[];
+}
+
+property({
+  cases: ["alpha", "beta"],
+  name: "accepts ReadonlyMap with nested readonly values when run returns mutable Map",
+  run: (key): Map<string, MutableEntry> => new Map([[key, { tags: [key, key.toUpperCase()] }]]),
+  spec: ["evidence.prop.map-readonly"],
+  want: (key): ReadonlyMap<string, ReadonlyEntry> =>
+    new Map([[key, { tags: [key, key.toUpperCase()] } as const]]),
+});
+
+property({
+  cases: ["alpha", "beta"],
+  name: "accepts ReadonlySet with nested readonly values when run returns mutable Set",
+  run: (tag): Set<MutableEntry> => new Set([{ tags: [tag, tag.toUpperCase()] }]),
+  spec: ["evidence.prop.set-readonly"],
+  want: (tag): ReadonlySet<ReadonlyEntry> =>
+    new Set([{ tags: [tag, tag.toUpperCase()] } as const]),
+});
+
+property({
+  cases: ["alpha", "beta"],
+  name: "accepts nested ReadonlyMap of ReadonlySet and preserves mutable Map/Set compatibility",
+  run: (key): {
+    nested: Map<string, Set<MutableEntry>>;
+    plain: Map<string, number>;
+  } => ({
+    nested: new Map([[key, new Set([{ tags: [key] }])]]),
+    plain: new Map([[key, key.length]]),
+  }),
+  spec: ["evidence.prop.collections-nested"],
+  want: (key): {
+    readonly nested: ReadonlyMap<string, ReadonlySet<ReadonlyEntry>>;
+    readonly plain: Map<string, number>;
+  } => ({
+    nested: new Map([[key, new Set([{ tags: [key] } as const])]]),
+    plain: new Map([[key, key.length]]),
+  }),
+});
+
+property({
+  cases: [true, false],
+  name: "distributes Immutable over Map | Set unions",
+  run: (useMap): Map<string, MutableEntry> | Set<MutableEntry> =>
+    useMap
+      ? new Map([["k", { tags: ["a"] }]])
+      : new Set([{ tags: ["b"] }]),
+  spec: ["evidence.prop.collections-union"],
+  want: (useMap): ReadonlyMap<string, ReadonlyEntry> | ReadonlySet<ReadonlyEntry> =>
+    useMap
+      ? new Map([["k", { tags: ["a"] } as const]])
+      : new Set([{ tags: ["b"] } as const]),
+});
+
+custom.property({
+  cases: ["alpha", "beta"],
+  name: "accepts ReadonlyMap and ReadonlySet in createDialect property",
+  run: (word): {
+    entries: Map<string, MutableEntry>;
+    seen: Set<string>;
+  } => ({
+    entries: new Map([[word, { tags: [word.toUpperCase()] }]]),
+    seen: new Set([word]),
+  }),
+  spec: ["custom.spec.2"],
+  want: (word): {
+    readonly entries: ReadonlyMap<string, ReadonlyEntry>;
+    readonly seen: ReadonlySet<string>;
+  } => ({
+    entries: new Map([[word, { tags: [word.toUpperCase()] } as const]]),
+    seen: new Set([word]),
+  }),
+});
+
+
+const widerUnionHelper = (n: number): { readonly n: number; readonly status: "ok" | "err" } => ({
+  n,
+  status: "ok",
+});
+
+const widerStringHelper = (n: number): { readonly n: number; readonly status: string } => ({
+  n,
+  status: "ok",
+});
+
+property({
+  cases: [1, 2],
+  name: "accepts wider union helper return type in property want",
+  run: (n) => ({ n, status: "ok" }),
+  spec: ["evidence.prop.wider-union"],
+  want: (n) => widerUnionHelper(n),
+});
+
+property({
+  cases: [1, 2],
+  name: "accepts wider string helper return type in property want",
+  run: (n) => ({ n, status: "ok" }),
+  spec: ["evidence.prop.wider-string"],
+  want: (n) => widerStringHelper(n),
+});
+
+custom.property({
+  cases: [1, 2],
+  name: "accepts wider union helper return type in createDialect property want",
+  run: (n) => ({ n, status: "ok" }),
+  spec: ["custom.spec.2"],
+  want: (n) => widerUnionHelper(n),
+});
+
+custom.property({
+  cases: [1, 2],
+  name: "accepts wider string helper return type in createDialect property want",
+  run: (n) => ({ n, status: "ok" }),
+  spec: ["custom.spec.2"],
+  want: (n) => widerStringHelper(n),
 });
