@@ -116,6 +116,43 @@ property({
 });
 
 property({
+  arb: arb.set(arb.integer()),
+  name: "arb.set yields Set instances with clone isolation between run and want",
+  run: (values: Set<number>) => {
+    const isSet = values instanceof Set;
+    const before = values.size;
+    values.clear();
+    return {
+      afterClear: values.size,
+      before,
+      isSet,
+    };
+  },
+  spec: ["evidence.prop.arb.set"],
+  want: (values: Set<number>) => ({
+    afterClear: 0,
+    before: values.size,
+    isSet: true,
+  }),
+});
+
+property({
+  arb: arb.uniqueArray(arb.integer()),
+  name: "arb.uniqueArray still yields Array instances",
+  run: (values: number[]) => ({
+    isArray: Array.isArray(values),
+    length: values.length,
+    uniqueCount: new Set(values).size,
+  }),
+  spec: ["evidence.prop.arb.unique-array"],
+  want: (values: number[]) => ({
+    isArray: true,
+    length: values.length,
+    uniqueCount: values.length,
+  }),
+});
+
+property({
   cases: [1, 2],
   name: "accepts objects with a non-callable then string property",
   run: (n) => ({ then: `step-${n}`, value: n }),
