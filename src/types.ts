@@ -5,17 +5,24 @@ export type NonEmptySpec<Spec extends string = SpecId> = readonly [Spec, ...Spec
 
 type Bad = undefined | void | null | boolean | symbol | Function;
 
-type IsEmpty<T> = T extends readonly []
-  ? true
+type IsEmpty<T> = T extends readonly unknown[]
+  ? T extends readonly [unknown, ...unknown[]] | readonly [...unknown[], unknown]
+    ? false
+    : true
   : T extends object
-    ? {} extends T ? true : false
+    ? {} extends Omit<T, symbol> ? true : false
     : false;
 
-export type Evidence<T> = [unknown] extends [T]
+export type Evidence<T> = [T] extends [never]
   ? never
-  : [Extract<T, Bad>] extends [never]
-    ? true extends IsEmpty<T> ? never : unknown
-    : never;
+  : [unknown] extends [T]
+    ? never
+    : [Extract<T, Bad>] extends [never]
+      ? true extends IsEmpty<T> ? never : unknown
+      : never;
+
+export type RejectNever<R, E> = ([R] extends [never] ? { readonly run: never } : unknown) &
+  ([E] extends [never] ? { readonly want: never } : unknown);
 
 export type Immutable<T> = T extends
   | string | number | boolean | bigint | symbol | null | undefined | Function
@@ -23,9 +30,19 @@ export type Immutable<T> = T extends
   ? T
   : T extends object ? { readonly [K in keyof T]: Immutable<T[K]> } : T;
 
+type HasCallableThen<R> = R extends object
+  ? "then" extends keyof R
+    ? [unknown] extends [R["then"]]
+      ? true
+      : [Extract<R["then"], Function>] extends [never]
+        ? false
+        : true
+    : false
+  : false;
+
 export type SyncOnly<R> = [unknown] extends [R]
   ? never
-  : [Extract<R, PromiseLike<unknown>>] extends [never] ? unknown : never;
+  : true extends HasCallableThen<R> ? never : unknown;
 
 declare const BOUNDARY_BRAND: unique symbol;
 declare const BOUNDARY_WORLD: unique symbol;
@@ -46,7 +63,7 @@ export type PropertyOptions<Spec extends string, X, R, E extends Immutable<R>> =
   readonly spec: NonEmptySpec<Spec>;
   readonly timeout?: number | undefined;
   readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
-};
+} & RejectNever<R, E>;
 
 type ScenarioOptionsBase<Spec extends string, W, X, E> = (
   | { readonly arb: Arbitrary<X>; readonly cases?: never }
@@ -64,12 +81,12 @@ type ScenarioOptionsBase<Spec extends string, W, X, E> = (
 export type ScenarioOptions<Spec extends string, W, X, R, E extends Immutable<R>> =
   ScenarioOptionsBase<Spec, W, X, E> & {
     readonly run: (world: W, x: X) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
-  };
+  } & RejectNever<R, E>;
 
 export type AsyncUnionScenarioOptions<Spec extends string, W, X, R, E extends Immutable<Awaited<R>>> =
   ScenarioOptionsBase<Spec, W, X, E> & {
     readonly run: (world: W, x: X) => R & Evidence<Awaited<R>>;
-  };
+  } & RejectNever<Awaited<R>, E>;
 
 export const validateHeader = (spec: readonly string[], name: string, kind: string): string => {
   if (!Array.isArray(spec) || spec.length === 0) throw new TypeError(`${kind}() requires a non-empty spec array`);
