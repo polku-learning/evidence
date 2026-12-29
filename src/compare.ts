@@ -31,7 +31,7 @@ const inline = (v: unknown): string => inspect(v, { compact: true, depth: 3, sor
 export const stableKey = (v: unknown): string => inspect(v, { compact: true, depth: null, sorted: true });
 
 const collectDiffs = (actual: unknown, expected: unknown, path: string, out: string[]): void => {
-  if (isDeepStrictEqual(actual, expected)) return;
+  if (Object.is(actual, expected)) return;
   if (Array.isArray(actual) && Array.isArray(expected)) {
     const n = Math.max(actual.length, expected.length);
     for (let i = 0; i < n; i += 1) {
@@ -50,6 +50,7 @@ const collectDiffs = (actual: unknown, expected: unknown, path: string, out: str
     }
     return;
   }
+  if (isDeepStrictEqual(actual, expected)) return;
   out.push(`  ${path}: expected ${inline(expected)}, received ${inline(actual)}`);
 };
 
