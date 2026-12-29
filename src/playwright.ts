@@ -8,35 +8,44 @@ import { validateHeader } from "./types.js";
 import type { Evidence, Immutable, SyncOnly } from "./types.js";
 
 const localRequire = createRequire(import.meta.url);
+const playwrightByCwd = new Map<string, typeof PlaywrightModule>();
 
 const isModuleNotFound = (err: unknown): boolean =>
   typeof err === "object" && err !== null && "code" in err && err.code === "MODULE_NOT_FOUND";
 
 const loadPlaywright = (): typeof PlaywrightModule => {
-  const cwdRequire = createRequire(path.join(process.cwd(), "package.json"));
-  let resolved: string | undefined;
+  const cwd = process.cwd();
+  const cached = playwrightByCwd.get(cwd);
+  if (cached !== undefined) return cached;
+
+  const cwdRequire = createRequire(path.join(cwd, "package.json"));
+  let resolvedPath: string | undefined;
   try {
-    resolved = cwdRequire.resolve("@playwright/test");
+    resolvedPath = cwdRequire.resolve("@playwright/test");
   } catch (err) {
     if (!isModuleNotFound(err)) throw err;
   }
-  if (resolved !== undefined) {
-    return cwdRequire(resolved) as typeof PlaywrightModule;
+  let resolved: typeof PlaywrightModule;
+  if (resolvedPath !== undefined) {
+    resolved = cwdRequire(resolvedPath) as typeof PlaywrightModule;
+  } else {
+    let localResolved: string;
+    try {
+      localResolved = localRequire.resolve("@playwright/test");
+    } catch (err) {
+      if (isModuleNotFound(err)) {
+        throw new Error(
+          'Failed to resolve "@playwright/test" from the current working directory or @polku/evidence install path. Install "@playwright/test" to use walk().',
+          { cause: err }
+        );
+      }
+      throw err;
+    }
+    resolved = localRequire(localResolved) as typeof PlaywrightModule;
   }
 
-  let localResolved: string;
-  try {
-    localResolved = localRequire.resolve("@playwright/test");
-  } catch (err) {
-    if (isModuleNotFound(err)) {
-      throw new Error(
-        'Failed to resolve "@playwright/test" from the current working directory or @polku/evidence install path. Install "@playwright/test" to use walk().',
-        { cause: err }
-      );
-    }
-    throw err;
-  }
-  return localRequire(localResolved) as typeof PlaywrightModule;
+  playwrightByCwd.set(cwd, resolved);
+  return resolved;
 };
 
 export type DomExpect = <T extends Locator | Page>(

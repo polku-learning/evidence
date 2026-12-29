@@ -3,31 +3,41 @@ import path from "node:path";
 import { prepareCase } from "./compare.js";
 import { validateHeader } from "./types.js";
 const localRequire = createRequire(import.meta.url);
+const playwrightByCwd = new Map();
 const isModuleNotFound = (err) => typeof err === "object" && err !== null && "code" in err && err.code === "MODULE_NOT_FOUND";
 const loadPlaywright = () => {
-    const cwdRequire = createRequire(path.join(process.cwd(), "package.json"));
-    let resolved;
+    const cwd = process.cwd();
+    const cached = playwrightByCwd.get(cwd);
+    if (cached !== undefined)
+        return cached;
+    const cwdRequire = createRequire(path.join(cwd, "package.json"));
+    let resolvedPath;
     try {
-        resolved = cwdRequire.resolve("@playwright/test");
+        resolvedPath = cwdRequire.resolve("@playwright/test");
     }
     catch (err) {
         if (!isModuleNotFound(err))
             throw err;
     }
-    if (resolved !== undefined) {
-        return cwdRequire(resolved);
+    let resolved;
+    if (resolvedPath !== undefined) {
+        resolved = cwdRequire(resolvedPath);
     }
-    let localResolved;
-    try {
-        localResolved = localRequire.resolve("@playwright/test");
-    }
-    catch (err) {
-        if (isModuleNotFound(err)) {
-            throw new Error('Failed to resolve "@playwright/test" from the current working directory or @polku/evidence install path. Install "@playwright/test" to use walk().', { cause: err });
+    else {
+        let localResolved;
+        try {
+            localResolved = localRequire.resolve("@playwright/test");
         }
-        throw err;
+        catch (err) {
+            if (isModuleNotFound(err)) {
+                throw new Error('Failed to resolve "@playwright/test" from the current working directory or @polku/evidence install path. Install "@playwright/test" to use walk().', { cause: err });
+            }
+            throw err;
+        }
+        resolved = localRequire(localResolved);
     }
-    return localRequire(localResolved);
+    playwrightByCwd.set(cwd, resolved);
+    return resolved;
 };
 function registerPlaywrightTest(pw, title, fn) {
     const original = Error.captureStackTrace;

@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -31,6 +32,8 @@ const createIsolatedEvidenceDist = (parentDir: string): string => {
   mkdirSync(pkgDir, { recursive: true });
   writeFileSync(path.join(pkgDir, "package.json"), '{"name":"@polku/evidence","type":"module"}\n');
   cpSync(DIST_DIR, path.join(pkgDir, "dist"), { recursive: true });
+  mkdirSync(path.join(pkgDir, "node_modules"), { recursive: true });
+  symlinkSync(path.join(ROOT, "node_modules", "fast-check"), path.join(pkgDir, "node_modules", "fast-check"), "dir");
   return path.join(pkgDir, "dist", "playwright.js");
 };
 
@@ -144,21 +147,13 @@ describe("walk() Playwright subdirectory resolution", () => {
 
       // Copy @playwright/test and playwright so the consumer has a distinct module instance
       // from ROOT/node_modules while sharing playwright-core via symlink.
-      cpSync(
-        path.join(ROOT, "node_modules", "@playwright", "test"),
-        path.join(projectNodeModules, "@playwright", "test"),
-        { recursive: true }
-      );
-      cpSync(
-        path.join(ROOT, "node_modules", "playwright"),
-        path.join(projectNodeModules, "playwright"),
-        { recursive: true }
-      );
-      symlinkSync(
-        path.join(ROOT, "node_modules", "playwright-core"),
-        path.join(projectNodeModules, "playwright-core"),
-        "dir"
-      );
+      const pwTestDir = path.join(ROOT, "node_modules", "@playwright", "test");
+      const pwTestReq = createRequire(path.join(pwTestDir, "package.json"));
+      const pwDir = path.dirname(pwTestReq.resolve("playwright/package.json"));
+      const pwCoreDir = path.dirname(createRequire(path.join(pwDir, "package.json")).resolve("playwright-core/package.json"));
+      cpSync(pwTestDir, path.join(projectNodeModules, "@playwright", "test"), { recursive: true, dereference: true });
+      cpSync(pwDir, path.join(projectNodeModules, "playwright"), { recursive: true, dereference: true });
+      symlinkSync(pwCoreDir, path.join(projectNodeModules, "playwright-core"), "dir");
 
       const specFile = path.join(subDir, "sample.walk.spec.ts");
       const configFile = path.join(projectDir, "playwright.config.mjs");
