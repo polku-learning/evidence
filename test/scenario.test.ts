@@ -1,5 +1,5 @@
-import { mintRuntimeBoundary } from "../src/harness.ts";
-import { arb, scenario } from "../src/index.ts";
+import { mintRuntimeBoundary } from "../src/harness.js";
+import { arb, scenario } from "../src/index.js";
 
 let openCalls = 0;
 let closeCalls = 0;
@@ -100,4 +100,13 @@ scenario({
     name: "TypeError",
     outcome: "threw",
   }),
+});
+
+scenario({
+  boundary: memoryBoundary,
+  cases: [{ rows: [1, 2] }],
+  name: "the asynchronous run and want receive separate arrays",
+  run: async (_world, input) => input.rows.reverse(),
+  spec: ["evidence.scenario.cases"],
+  want: (input) => [...input.rows].reverse(),
 });

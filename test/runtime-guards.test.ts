@@ -1,11 +1,11 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
-import { enterBoundary, getController, leaveBoundary } from "../src/boundary-store.ts";
-import { assertEvidenceEqual, assertValidEvidence } from "../src/compare.ts";
-import { mintRuntimeBoundary } from "../src/harness.ts";
-import { arb, property, scenario } from "../src/index.ts";
-import type { RuntimeBoundary } from "../src/index.ts";
+import { enterBoundary, getController, leaveBoundary } from "../src/boundary-store.js";
+import { assertEvidenceEqual, assertValidEvidence } from "../src/compare.js";
+import { mintRuntimeBoundary } from "../src/harness.js";
+import { arb, property, scenario } from "../src/index.js";
+import type { RuntimeBoundary } from "../src/index.js";
 
 const captureMessage = (fn: () => void): string => {
   try {
@@ -17,11 +17,12 @@ const captureMessage = (fn: () => void): string => {
 };
 
 property({
-  cases: [undefined, null, true, false, Symbol("s"), () => 1, {}, []],
+  cases: [undefined, null, true, false, "symbol", "function", {}, []],
   name: "rejects bad or empty runtime evidence with clear one-sentence guidance",
   run: (bad) => ({
     message: captureMessage(() => {
-      assertValidEvidence(bad, "run");
+      const value = bad === "symbol" ? Symbol("s") : bad === "function" ? () => 1 : bad;
+      assertValidEvidence(value, "run");
     }),
   }),
   spec: ["evidence.runtime.guard"],
