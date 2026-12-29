@@ -6,30 +6,46 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/polku-learning/evidence.git"
+    "url": "git+https://github.com/polku-learning/evidence.git"
+  },
+  "engines": {
+    "node": ">=20.0.0"
   },
   "files": [
-    "dist",
-    "src"
+    "dist"
   ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "harness": [
+        "./dist/harness.d.ts"
+      ],
+      "playwright": [
+        "./dist/playwright.d.ts"
+      ]
+    }
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+      "import": "./dist/index.js"
     },
     "./harness": {
       "types": "./dist/harness.d.ts",
-      "default": "./dist/harness.js"
+      "import": "./dist/harness.js"
     },
     "./playwright": {
       "types": "./dist/playwright.d.ts",
-      "default": "./dist/playwright.js"
+      "import": "./dist/playwright.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit --pretty false",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepack": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\" && npm run build",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test"
   },
   "dependencies": {
     "fast-check": "^4.10.3"
