@@ -1,14 +1,18 @@
 import * as fc from "fast-check";
-import { afterAll, beforeAll, test } from "vitest";
+import { afterAll, test } from "vitest";
 import { arb } from "./arb.js";
-import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
+import { enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
 import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.js";
 import { validateHeader } from "./types.js";
 const MIN_DISTINCT = 20;
 const SCENARIO_RUNS = 20;
+const DEFAULT_PROPERTY_RUNS = 100;
 const TOP_UP_BUDGET = 200;
 const fcParams = (numRuns, seed) => {
-    const params = {};
+    const effectiveRuns = numRuns ?? fc.readConfigureGlobal().numRuns ?? DEFAULT_PROPERTY_RUNS;
+    const params = {
+        maxSkipsPerRun: Math.max(1, Math.ceil(TOP_UP_BUDGET / effectiveRuns)),
+    };
     if (numRuns !== undefined)
         params.numRuns = numRuns;
     if (seed !== undefined)
@@ -19,6 +23,16 @@ const assertMinDistinct = (distinctCount, kind, name) => {
     if (distinctCount < MIN_DISTINCT) {
         throw new RangeError(`${kind} "${name}" observed only ${distinctCount} distinct arb inputs (minimum ${MIN_DISTINCT}); widen the arbitrary or use cases for small finite sets.`);
     }
+};
+const reportCheckResult = (out, distinctCount, kind, name, message) => {
+    if (!out.failed) {
+        assertMinDistinct(distinctCount, kind, name);
+        return;
+    }
+    if (out.counterexample === null && distinctCount < MIN_DISTINCT) {
+        assertMinDistinct(distinctCount, kind, name);
+    }
+    throw new Error(message ?? "Property failed", { cause: out.errorInstance });
 };
 const addTest = (title, fn, timeout) => {
     if (timeout !== undefined)
@@ -50,106 +64,110 @@ const runProperty = (options) => {
         throw new TypeError("property() requires arb or cases");
     addTest(title, () => {
         const seen = new Set();
+        let failed = false;
         let fatalError;
-        fc.assert(fc.property(arbitrary, (input) => {
+        const out = fc.check(fc.property(arbitrary, (input) => {
             if (fatalError !== undefined)
                 return;
-            seen.add(stableKey(input));
-            try {
-                check(input);
-            }
-            catch (error) {
-                if (error instanceof SyncOnlyError) {
-                    fatalError = error;
-                    return;
-                }
-                throw error;
-            }
-        }), fcParams(undefined, options.seed));
-        if (fatalError !== undefined)
-            throw fatalError;
-        if (seen.size < MIN_DISTINCT) {
-            const extra = fc.sample(arbitrary, { numRuns: TOP_UP_BUDGET, ...(options.seed !== undefined ? { seed: options.seed + 1 } : {}) });
-            for (const input of extra) {
-                const key = stableKey(input);
-                if (seen.has(key))
-                    continue;
-                seen.add(key);
-                check(input);
-                if (seen.size >= MIN_DISTINCT)
-                    break;
-            }
-        }
-        assertMinDistinct(seen.size, "property", options.name);
-    }, options.timeout);
-};
-const runScenario = (options) => {
-    const title = validateHeader(options.spec, options.name, "scenario");
-    const ctrl = getController(options.boundary, options.name);
-    let entered = false;
-    const openHook = async () => {
-        entered = true;
-        try {
-            await enterBoundary(ctrl);
-        }
-        catch (error) {
-            entered = false;
-            throw error;
-        }
-    };
-    const closeHook = async () => {
-        if (!entered)
-            return;
-        entered = false;
-        await leaveBoundary(ctrl);
-    };
-    if (options.timeout !== undefined) {
-        beforeAll(openHook, options.timeout);
-        afterAll(closeHook, options.timeout);
-    }
-    else {
-        beforeAll(openHook);
-        afterAll(closeHook);
-    }
-    addTest(title, async () => {
-        const world = await acquireBoundary(ctrl);
-        if ("arb" in options && options.arb !== undefined) {
-            const check = async (input) => {
-                const { sample, check: compare } = prepareCase(input, options.want);
-                compare(await options.run(world, sample));
-            };
-            const seen = new Set();
-            let fatalError;
-            await fc.assert(fc.asyncProperty(options.arb, async (input) => {
-                if (fatalError !== undefined)
-                    return;
-                seen.add(stableKey(input));
+            const runCheck = () => {
                 try {
-                    await check(input);
+                    check(input);
                 }
                 catch (error) {
                     if (error instanceof SyncOnlyError) {
                         fatalError = error;
                         return;
                     }
+                    failed = true;
                     throw error;
                 }
+            };
+            if (!failed && seen.size < MIN_DISTINCT) {
+                const key = stableKey(input);
+                fc.pre(!seen.has(key));
+                runCheck();
+                if (fatalError === undefined)
+                    seen.add(key);
+                return;
+            }
+            runCheck();
+        }), fcParams(undefined, options.seed));
+        if (fatalError !== undefined)
+            throw fatalError;
+        reportCheckResult(out, seen.size, "property", options.name, out.failed ? fc.defaultReportMessage(out) : undefined);
+    }, options.timeout);
+};
+const runScenario = (options) => {
+    const title = validateHeader(options.spec, options.name, "scenario");
+    const ctrl = getController(options.boundary, options.name);
+    let lease;
+    const closeHook = async () => {
+        const activeLease = lease;
+        if (!activeLease)
+            return;
+        lease = undefined;
+        await leaveBoundary(ctrl, activeLease);
+    };
+    if (options.timeout !== undefined) {
+        afterAll(closeHook, options.timeout);
+    }
+    else {
+        afterAll(closeHook);
+    }
+    addTest(title, async () => {
+        let world;
+        if (lease) {
+            world = await lease.span.opening;
+        }
+        else {
+            const activeLease = enterBoundary(ctrl);
+            lease = activeLease;
+            try {
+                world = await activeLease.ready;
+            }
+            catch (error) {
+                if (lease === activeLease)
+                    lease = undefined;
+                throw error;
+            }
+        }
+        if ("arb" in options && options.arb !== undefined) {
+            const check = async (input) => {
+                const { sample, check: compare } = prepareCase(input, options.want);
+                compare(await options.run(world, sample));
+            };
+            const seen = new Set();
+            let failed = false;
+            let fatalError;
+            const out = await fc.check(fc.asyncProperty(options.arb, async (input) => {
+                if (fatalError !== undefined)
+                    return;
+                const runCheck = async () => {
+                    try {
+                        await check(input);
+                    }
+                    catch (error) {
+                        if (error instanceof SyncOnlyError) {
+                            fatalError = error;
+                            return;
+                        }
+                        failed = true;
+                        throw error;
+                    }
+                };
+                if (!failed && seen.size < MIN_DISTINCT) {
+                    const key = stableKey(input);
+                    fc.pre(!seen.has(key));
+                    await runCheck();
+                    if (fatalError === undefined)
+                        seen.add(key);
+                    return;
+                }
+                await runCheck();
             }), fcParams(SCENARIO_RUNS, options.seed));
             if (fatalError !== undefined)
                 throw fatalError;
-            if (seen.size < MIN_DISTINCT) {
-                const extra = fc.sample(options.arb, { numRuns: TOP_UP_BUDGET, ...(options.seed !== undefined ? { seed: options.seed + 1 } : {}) });
-                for (const input of extra) {
-                    const key = stableKey(input);
-                    if (seen.has(key))
-                        continue;
-                    seen.add(key);
-                    await check(input);
-                    if (seen.size >= MIN_DISTINCT)
-                        break;
-                }
-            }
-            assertMinDistinct(seen.size, "scenario", options.name);
+            reportCheckResult(out, seen.size, "scenario", options.name, out.failed ? await fc.asyncDefaultReportMessage(out) : undefined);
             return;
         }
         if ("cases" in options && options.cases !== undefined) {
