@@ -250,7 +250,7 @@ const runScenario = (options) => {
         assertEvidenceEqual(await options.run(world), options.want());
     }, options.timeout);
 };
-export function createDialect() {
+export function createDialect(..._guard) {
     function dialectScenario(options) {
         runScenario(options);
     }

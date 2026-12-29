@@ -5,7 +5,7 @@ import type { Locator, Page, TestInfo } from "@playwright/test";
 import { assertEvidenceEqual, prepareCase } from "./compare.js";
 import type { SpecId } from "./index.js";
 import { validateHeader } from "./types.js";
-import type { Evidence, Immutable, NoExtraKeys, RejectNever, SyncOnly, WantBase } from "./types.js";
+import type { Evidence, Immutable, NoExtraKeys, NonEmptySpec, RejectNever, SyncOnly, ValidSpecArgs, WantBase } from "./types.js";
 
 const localRequire = createRequire(import.meta.url);
 const playwrightByCwd = new Map<string, typeof PlaywrightModule>();
@@ -69,13 +69,13 @@ export interface WalkContext {
   readonly testInfo: TestInfo;
 }
 
-type WalkBaseOptions = {
+type WalkBaseOptions<Spec extends string = SpecId> = {
   readonly name: string;
-  readonly spec: readonly [SpecId, ...SpecId[]];
+  readonly spec: NonEmptySpec<Spec>;
   readonly timeout?: number | undefined;
 };
 
-export type WalkOptions<R, E extends WantBase<R>, X = void> = (
+export type WalkOptions<R, E extends WantBase<R>, X = void, Spec extends string = SpecId> = (
   | {
       readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
       readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
@@ -86,9 +86,9 @@ export type WalkOptions<R, E extends WantBase<R>, X = void> = (
       readonly run: (ctx: WalkContext) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
       readonly want: () => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
     }
-) & WalkBaseOptions & RejectNever<R, E>;
+) & WalkBaseOptions<Spec> & RejectNever<R, E>;
 
-export type AsyncUnionWalkOptions<R, E extends Immutable<Awaited<R>>, X = void> = (
+export type AsyncUnionWalkOptions<R, E extends Immutable<Awaited<R>>, X = void, Spec extends string = SpecId> = (
   | {
       readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
       readonly run: (ctx: WalkContext, x: X) => R & Evidence<Awaited<R>>;
@@ -99,7 +99,12 @@ export type AsyncUnionWalkOptions<R, E extends Immutable<Awaited<R>>, X = void> 
       readonly run: (ctx: WalkContext) => R & Evidence<Awaited<R>>;
       readonly want: () => E & Evidence<E> & SyncOnly<E>;
     }
-) & WalkBaseOptions & RejectNever<Awaited<R>, E>;
+) & WalkBaseOptions<Spec> & RejectNever<Awaited<R>, E>;
+
+export interface PlaywrightDialect<Spec extends string = SpecId> {
+  walk<const R, const E extends WantBase<R>, X = void>(options: WalkOptions<R, E, X, Spec>): void;
+  walk<const R, const E extends Immutable<Awaited<R>>, X = void>(options: AsyncUnionWalkOptions<R, E, X, Spec>): void;
+}
 
 function registerPlaywrightTest(
   pw: typeof PlaywrightModule,
@@ -112,7 +117,7 @@ function registerPlaywrightTest(
     return;
   }
   Error.captureStackTrace = (target, opt) => {
-    original(target, opt ?? registerPlaywrightTest);
+    original(target, opt ?? runWalk);
   };
   try {
     pw.test(title, fn);
@@ -121,14 +126,8 @@ function registerPlaywrightTest(
   }
 }
 
-export function walk<const R, const E extends WantBase<R>, X = void>(
-  options: WalkOptions<R, E, X>
-): void;
-export function walk<const R, const E extends Immutable<Awaited<R>>, X = void>(
-  options: AsyncUnionWalkOptions<R, E, X>
-): void;
-export function walk<R, E extends WantBase<Awaited<R>> & Immutable<Awaited<R>>, X = void>(
-  options: WalkOptions<Awaited<R>, E, X> | AsyncUnionWalkOptions<R, E, X>
+function runWalk<Spec extends string, R, E extends WantBase<Awaited<R>> & Immutable<Awaited<R>>, X = void>(
+  options: WalkOptions<Awaited<R>, E, X, Spec> | AsyncUnionWalkOptions<R, E, X, Spec>
 ): void {
   const title = validateHeader(options.spec, options.name, "walk");
   const pw = loadPlaywright();
@@ -151,6 +150,37 @@ export function walk<R, E extends WantBase<Awaited<R>> & Immutable<Awaited<R>>, 
     }
     assertEvidenceEqual(await options.run(ctx), options.want());
   });
+}
+
+export function createPlaywrightDialect<Spec extends string = SpecId>(
+  ..._guard: ValidSpecArgs<Spec>
+): PlaywrightDialect<Spec> {
+  function dialectWalk<const R, const E extends WantBase<R>, X = void>(
+    options: WalkOptions<R, E, X, Spec>
+  ): void;
+  function dialectWalk<const R, const E extends Immutable<Awaited<R>>, X = void>(
+    options: AsyncUnionWalkOptions<R, E, X, Spec>
+  ): void;
+  function dialectWalk<R, E extends WantBase<Awaited<R>> & Immutable<Awaited<R>>, X = void>(
+    options: WalkOptions<Awaited<R>, E, X, Spec> | AsyncUnionWalkOptions<R, E, X, Spec>
+  ): void {
+    runWalk<Spec, R, E, X>(options);
+  }
+  return {
+    walk: dialectWalk,
+  };
+}
+
+export function walk<const R, const E extends WantBase<R>, X = void>(
+  options: WalkOptions<R, E, X, SpecId>
+): void;
+export function walk<const R, const E extends Immutable<Awaited<R>>, X = void>(
+  options: AsyncUnionWalkOptions<R, E, X, SpecId>
+): void;
+export function walk<R, E extends WantBase<Awaited<R>> & Immutable<Awaited<R>>, X = void>(
+  options: WalkOptions<Awaited<R>, E, X, SpecId> | AsyncUnionWalkOptions<R, E, X, SpecId>
+): void {
+  runWalk<SpecId, R, E, X>(options);
 }
 
 export type { Evidence, Immutable, NoExtraKeys, SyncOnly, WantBase };

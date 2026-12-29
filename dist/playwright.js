@@ -46,7 +46,7 @@ function registerPlaywrightTest(pw, title, fn) {
         return;
     }
     Error.captureStackTrace = (target, opt) => {
-        original(target, opt ?? registerPlaywrightTest);
+        original(target, opt ?? runWalk);
     };
     try {
         pw.test(title, fn);
@@ -55,7 +55,7 @@ function registerPlaywrightTest(pw, title, fn) {
         Error.captureStackTrace = original;
     }
 }
-export function walk(options) {
+function runWalk(options) {
     const title = validateHeader(options.spec, options.name, "walk");
     const pw = loadPlaywright();
     const dom = (target, messageOrOptions) => {
@@ -82,4 +82,15 @@ export function walk(options) {
         }
         assertEvidenceEqual(await options.run(ctx), options.want());
     });
+}
+export function createPlaywrightDialect(..._guard) {
+    function dialectWalk(options) {
+        runWalk(options);
+    }
+    return {
+        walk: dialectWalk,
+    };
+}
+export function walk(options) {
+    runWalk(options);
 }

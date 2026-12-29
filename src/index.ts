@@ -6,14 +6,14 @@ import { type BoundaryLease, enterBoundary, getBoundarySignal, getController, le
 import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.js";
 import { validateHeader } from "./types.js";
 import type {
-  AsyncUnionScenarioOptions, Evidence, Immutable, NoExtraKeys, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, WantBase,
+  AsyncUnionScenarioOptions, Evidence, Immutable, NoExtraKeys, NonBlankSpec, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, ValidSpec, ValidSpecArgs, WantBase,
 } from "./types.js";
 
 export interface SpecRegistry {}
 
-export type SpecId = keyof SpecRegistry extends never
+export type SpecId = [NonBlankSpec<Extract<keyof SpecRegistry, string>>] extends [never]
   ? string
-  : Extract<keyof SpecRegistry, string>;
+  : NonBlankSpec<Extract<keyof SpecRegistry, string>>;
 
 const MIN_DISTINCT = 20;
 const SCENARIO_RUNS = 20;
@@ -303,7 +303,9 @@ export interface Dialect<Spec extends string = SpecId> {
   ): void;
 }
 
-export function createDialect<Spec extends string = SpecId>(): Dialect<Spec> {
+export function createDialect<Spec extends string = SpecId>(
+  ..._guard: ValidSpecArgs<Spec>
+): Dialect<Spec> {
   function dialectScenario<W, const R, const E extends WantBase<R>, X = void>(
     options: ScenarioOptions<Spec, W, X, R, E>
   ): void;
@@ -342,5 +344,5 @@ export function scenario<W, R, E extends WantBase<Awaited<R>> & Immutable<Awaite
 
 export { arb };
 export type {
-  AsyncUnionScenarioOptions, Evidence, Immutable, NoExtraKeys, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, WantBase,
+  AsyncUnionScenarioOptions, Evidence, Immutable, NoExtraKeys, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, ValidSpec, ValidSpecArgs, WantBase,
 };
