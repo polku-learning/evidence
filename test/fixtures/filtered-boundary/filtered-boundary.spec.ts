@@ -1,5 +1,5 @@
-import { mintRuntimeBoundary } from "../../../src/harness.ts";
-import { property, scenario } from "../../../src/index.ts";
+import { mintRuntimeBoundary } from "../../../src/harness.js";
+import { property, scenario } from "../../../src/index.js";
 
 let openA = 0;
 let closeA = 0;
