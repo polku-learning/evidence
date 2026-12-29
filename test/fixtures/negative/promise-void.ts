@@ -1,5 +1,5 @@
-import { mintRuntimeBoundary } from "../../../src/harness.ts";
-import { scenario } from "../../../src/index.ts";
+import { mintRuntimeBoundary } from "../../../src/harness.js";
+import { scenario } from "../../../src/index.js";
 
 const b = mintRuntimeBoundary({ kind: "mem", open: () => ({}) });
 
