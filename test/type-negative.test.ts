@@ -98,6 +98,14 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2741", fixture: "nominal-scenario.ts" },
   { expectedCode: "TS2741", fixture: "nominal-walk.ts" },
   { expectedCode: "TS2741", fixture: "nominal-dialect.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-map-set.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-map-delete.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-map-clear.ts" },
+  { expectedCode: "TS2540", fixture: "immutable-map-nested-write.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-set-add.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-set-delete.ts" },
+  { expectedCode: "TS2339", fixture: "immutable-set-clear.ts" },
+  { expectedCode: "TS2540", fixture: "immutable-set-nested-write.ts" },
 ];
 
 let batchedResult: TscResult | undefined;

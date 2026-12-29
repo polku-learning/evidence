@@ -11,7 +11,7 @@ export type RejectNever<R, E> = ([R] extends [never] ? {
 } : unknown) & ([E] extends [never] ? {
     readonly want: never;
 } : unknown);
-export type Immutable<T> = T extends string | number | boolean | bigint | symbol | null | undefined | Function | Date | RegExp | Uint8Array | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown> ? T : T extends object ? [{
+export type Immutable<T> = T extends string | number | boolean | bigint | symbol | null | undefined | Function | Date | RegExp | Uint8Array ? T : T extends ReadonlyMap<infer K, infer V> ? ReadonlyMap<Immutable<K>, Immutable<V>> : T extends ReadonlySet<infer V> ? ReadonlySet<Immutable<V>> : T extends object ? [{
     [K in keyof T]: T[K];
 }] extends [T] ? {
     readonly [K in keyof T]: Immutable<T[K]>;
