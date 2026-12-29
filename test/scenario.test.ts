@@ -106,7 +106,7 @@ scenario({
   boundary: memoryBoundary,
   cases: [{ rows: [1, 2] }],
   name: "the asynchronous run and want receive separate arrays",
-  run: async (_world, input) => input.rows.reverse(),
+  run: async (_world, input) => ({ rows: input.rows.reverse() }),
   spec: ["evidence.scenario.cases"],
-  want: (input) => [...input.rows].reverse(),
+  want: (input) => ({ rows: [...input.rows].reverse() }),
 });
