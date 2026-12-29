@@ -1,6 +1,6 @@
 import { describe } from "vitest";
-import { mintRuntimeBoundary } from "../../../src/harness.ts";
-import { arb, property, scenario } from "../../../src/index.ts";
+import { mintRuntimeBoundary } from "../../../src/harness.js";
+import { arb, property, scenario } from "../../../src/index.js";
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
