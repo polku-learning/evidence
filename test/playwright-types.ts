@@ -69,4 +69,145 @@ export const registerWalkTypecheckExamples = (): void => {
     spec: ["evidence.walk.dialect.cases"],
     want: (value) => ({ doubled: value * 2 }),
   });
+
+  walk({
+    cases: ["/a", "/b"],
+    name: "accepts ReadonlyMap and ReadonlySet with nested readonly values in walk",
+    run: async ({ dom, page }, route): Promise<{
+      headers: Map<string, { values: string[] }>;
+      sections: Set<{ id: string; classes: string[] }>;
+    }> => {
+      await page.goto(`https://example.test${route}`);
+      await dom(page.locator("main")).toBeVisible();
+      return {
+        headers: new Map([["route", { values: [route] }]]),
+        sections: new Set([{ classes: ["main"], id: route }]),
+      };
+    },
+    spec: ["evidence.walk.collections"],
+    want: (route): {
+      readonly headers: ReadonlyMap<string, { readonly values: readonly string[] }>;
+      readonly sections: ReadonlySet<{ readonly id: string; readonly classes: readonly string[] }>;
+    } => ({
+      headers: new Map([["route", { values: [route] } as const]]),
+      sections: new Set([{ classes: ["main"], id: route } as const]),
+    }),
+  });
 };
+
+type AssertEqual<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : never;
+
+
+
+  const roleCases = [{ role: "admin" }, { role: "user" }] as const;
+  type RoleCase = { readonly role: "admin" } | { readonly role: "user" };
+
+  walk({
+    cases: roleCases,
+    name: "supports as const case table in walk",
+    run: async ({ page }, x) => {
+      const _check: AssertEqual<typeof x, RoleCase> = true;
+      void _check;
+      await page.goto(`https://example.test/${x.role}`);
+      return { role: x.role };
+    },
+    spec: ["evidence.walk.const-cases"],
+    want: (x) => {
+      const _check: AssertEqual<typeof x, RoleCase> = true;
+      void _check;
+      return { role: x.role };
+    },
+  });
+
+  walk({
+    cases: [1, "a"],
+    name: "supports inline mixed literal tuple cases in walk",
+    run: async ({ page }, x) => {
+      const _check: AssertEqual<typeof x, string | number> = true;
+      void _check;
+      await page.goto(`https://example.test/${String(x)}`);
+      return { text: String(x) };
+    },
+    spec: ["evidence.walk.mixed-cases"],
+    want: (x) => ({ text: String(x) }),
+  });
+
+  walk({
+    cases: [{ kind: "a", a: 1 }, { kind: "b", b: "x" }],
+    name: "supports inline disjoint object cases in walk",
+    run: async ({ page }, x) => {
+      const segment = "a" in x ? String(x.a) : x.b;
+      await page.goto(`https://example.test/${segment}`);
+      return { value: segment };
+    },
+    spec: ["evidence.walk.disjoint-cases"],
+    want: (x) => ({ value: "a" in x ? String(x.a) : x.b }),
+  });
+
+
+  const walkUnionHelper = (n: number): { readonly n: number; readonly status: "ok" | "err" } => ({
+    n,
+    status: "ok",
+  });
+
+  const walkStringHelper = (n: number): { readonly n: number; readonly status: string } => ({
+    n,
+    status: "ok",
+  });
+
+  walk({
+    cases: [1, 2],
+    name: "accepts wider union helper return type in walk want",
+    run: async (_ctx, n) => ({ n, status: "ok" }),
+    spec: ["evidence.walk.wider-union"],
+    want: (n) => walkUnionHelper(n),
+  });
+
+  walk({
+    cases: [1, 2],
+    name: "accepts wider string helper return type in walk want",
+    run: async (_ctx, n) => ({ n, status: "ok" }),
+    spec: ["evidence.walk.wider-string"],
+    want: (n) => walkStringHelper(n),
+  });
+
+
+  const thenable = <T>(value: T): PromiseLike<T> => ({
+    then: (onfulfilled) => Promise.resolve(value).then(onfulfilled),
+  });
+
+  walk({
+    cases: [true, false],
+    name: "accepts branching Promise<A> | Promise<B> unions in walk",
+    run: ({ page }, ok) =>
+      ok
+        ? page.title().then((title) => ({ outcome: "ok" as const, title }))
+        : Promise.resolve({ code: "NO_TITLE" as const, outcome: "err" as const }),
+    spec: ["evidence.walk.promise-union"],
+    want: (ok) =>
+      ok
+        ? { outcome: "ok", title: "Home" }
+        : { code: "NO_TITLE", outcome: "err" },
+  });
+
+  walk({
+    cases: [true, false],
+    name: "accepts mixed sync and async A | Promise<B> returns in walk",
+    run: ({ page }, immediate) =>
+      immediate
+        ? { cached: true as const, url: page.url() }
+        : page.title().then((title) => ({ cached: false as const, title })),
+    spec: ["evidence.walk.mixed-sync-async"],
+    want: (immediate) =>
+      immediate
+        ? { cached: true, url: "https://example.test" }
+        : { cached: false, title: "Home" },
+  });
+
+  walk({
+    name: "accepts PromiseLike<T> thenables in walk",
+    run: ({ page }) => thenable({ url: page.url() }),
+    spec: ["evidence.walk.thenable"],
+    want: () => ({ url: "https://example.test" }),
+  });

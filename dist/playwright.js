@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import path from "node:path";
-import { prepareCase } from "./compare.js";
+import { assertEvidenceEqual, prepareCase } from "./compare.js";
 import { validateHeader } from "./types.js";
 const localRequire = createRequire(import.meta.url);
 const playwrightByCwd = new Map();
@@ -106,24 +106,22 @@ function runWalk(options, defaultCaller) {
     };
     registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
         const ctx = { dom, page, testInfo };
-        const run = async (input) => {
-            const { sample, check } = prepareCase(input, options.want);
-            check(await options.run(ctx, sample));
-        };
         if ("cases" in options && options.cases !== undefined) {
             if (options.cases.length === 0)
                 throw new RangeError("walk() cases requires at least 1 item");
-            for (const input of options.cases)
-                await run(input);
+            for (const input of options.cases) {
+                const { sample, check } = prepareCase(input, options.want);
+                check(await options.run(ctx, sample));
+            }
             return;
         }
-        await run(undefined);
+        assertEvidenceEqual(await options.run(ctx), options.want());
     }, options.timeout, options.caller ?? defaultCaller, runWalk);
 }
 export function createPlaywrightDialect() {
-    const dialectWalk = (options) => {
+    function dialectWalk(options) {
         runWalk(options, dialectWalk);
-    };
+    }
     return { walk: dialectWalk };
 }
 export function walk(options) {
