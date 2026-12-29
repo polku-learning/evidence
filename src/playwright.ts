@@ -1,25 +1,51 @@
-import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type * as PlaywrightModule from "@playwright/test";
 import type { Locator, Page, TestInfo } from "@playwright/test";
-import { prepareCase } from "./compare.ts";
-import type { SpecId } from "./index.ts";
-import { validateHeader } from "./types.ts";
-import type { Evidence, Immutable, SyncOnly } from "./types.ts";
+import { prepareCase } from "./compare.js";
+import type { SpecId } from "./index.js";
+import { validateHeader } from "./types.js";
+import type { Evidence, Immutable, SyncOnly } from "./types.js";
 
 const localRequire = createRequire(import.meta.url);
+const playwrightByCwd = new Map<string, typeof PlaywrightModule>();
+
+const isModuleNotFound = (err: unknown): boolean =>
+  typeof err === "object" && err !== null && "code" in err && err.code === "MODULE_NOT_FOUND";
 
 const loadPlaywright = (): typeof PlaywrightModule => {
-  const cwdManifest = path.join(process.cwd(), "package.json");
-  if (existsSync(cwdManifest)) {
-    try {
-      return createRequire(cwdManifest)("@playwright/test") as typeof PlaywrightModule;
-    } catch {
-      return localRequire("@playwright/test") as typeof PlaywrightModule;
-    }
+  const cwd = process.cwd();
+  const cached = playwrightByCwd.get(cwd);
+  if (cached !== undefined) return cached;
+
+  const cwdRequire = createRequire(path.join(cwd, "package.json"));
+  let resolvedPath: string | undefined;
+  try {
+    resolvedPath = cwdRequire.resolve("@playwright/test");
+  } catch (err) {
+    if (!isModuleNotFound(err)) throw err;
   }
-  return localRequire("@playwright/test") as typeof PlaywrightModule;
+  let resolved: typeof PlaywrightModule;
+  if (resolvedPath !== undefined) {
+    resolved = cwdRequire(resolvedPath) as typeof PlaywrightModule;
+  } else {
+    let localResolved: string;
+    try {
+      localResolved = localRequire.resolve("@playwright/test");
+    } catch (err) {
+      if (isModuleNotFound(err)) {
+        throw new Error(
+          'Failed to resolve "@playwright/test" from the current working directory or @polku/evidence install path. Install "@playwright/test" to use walk().',
+          { cause: err }
+        );
+      }
+      throw err;
+    }
+    resolved = localRequire(localResolved) as typeof PlaywrightModule;
+  }
+
+  playwrightByCwd.set(cwd, resolved);
+  return resolved;
 };
 
 type RawDomMatchers<T extends Locator | Page> = ReturnType<typeof PlaywrightModule.expect<T>>;
@@ -34,7 +60,7 @@ export type DomMatchers<T extends Locator | Page> = {
 
 export type DomExpect = <T extends Locator | Page>(
   target: T,
-  messageOrOptions?: string | { readonly message?: string }
+  messageOrOptions?: string | { readonly message?: string | undefined } | undefined
 ) => DomMatchers<T>;
 
 export interface WalkContext {
@@ -50,7 +76,7 @@ export type WalkOptions<R, E extends Immutable<R>, X = void> = (
   readonly name: string;
   readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
   readonly spec: readonly [SpecId, ...SpecId[]];
-  readonly timeout?: number;
+  readonly timeout?: number | undefined;
   readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
 };
 
@@ -79,7 +105,12 @@ export function walk<const R, const E extends Immutable<R>, X = void>(
 ): void {
   const title = validateHeader(options.spec, options.name, "walk");
   const pw = loadPlaywright();
-  const dom: DomExpect = (target, messageOrOptions) => pw.expect(target, messageOrOptions);
+  const dom: DomExpect = (target, messageOrOptions) => {
+    if (messageOrOptions === undefined) return pw.expect(target);
+    if (typeof messageOrOptions === "string") return pw.expect(target, messageOrOptions);
+    if (messageOrOptions.message === undefined) return pw.expect(target);
+    return pw.expect(target, { message: messageOrOptions.message });
+  };
   registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
     if (options.timeout !== undefined) testInfo.setTimeout(options.timeout);
     const ctx: WalkContext = { dom, page, testInfo };
@@ -95,3 +126,5 @@ export function walk<const R, const E extends Immutable<R>, X = void>(
     await run(undefined as X);
   });
 }
+
+export type { Evidence, Immutable, SyncOnly };

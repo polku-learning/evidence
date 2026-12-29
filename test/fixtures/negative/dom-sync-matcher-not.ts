@@ -1,4 +1,4 @@
-import { walk } from "../../../src/playwright.ts";
+import { walk } from "../../../src/playwright.js";
 
 walk({
   name: "dom rejects synchronous value matcher on negated locator",
