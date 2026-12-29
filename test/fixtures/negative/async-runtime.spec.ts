@@ -1,6 +1,6 @@
 import { afterAll } from "vitest";
-import { mintRuntimeBoundary } from "../../../src/harness.ts";
-import { arb, property, scenario } from "../../../src/index.ts";
+import { mintRuntimeBoundary } from "../../../src/harness.js";
+import { arb, property, scenario } from "../../../src/index.js";
 
 const b = mintRuntimeBoundary({ kind: "mem", open: () => ({ ok: 1 }) });
 

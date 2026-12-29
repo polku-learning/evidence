@@ -1,5 +1,5 @@
-import { arb } from "./arb.ts";
-import type { Evidence, Immutable, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions } from "./types.ts";
+import { arb } from "./arb.js";
+import type { Evidence, Immutable, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly } from "./types.js";
 export interface SpecRegistry {
 }
 export type SpecId = keyof SpecRegistry extends never ? string : Extract<keyof SpecRegistry, string>;
@@ -12,4 +12,4 @@ export declare function createDialect<Spec extends string = SpecId>(): Dialect<S
 export declare function property<X, const R, const E extends Immutable<R>>(options: PropertyOptions<SpecId, X, R, E>): void;
 export declare function scenario<W, const R, const E extends Immutable<R>, X = void>(options: ScenarioOptions<SpecId, W, X, R, E>): void;
 export { arb };
-export type { Evidence, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions };
+export type { Evidence, Immutable, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly };
