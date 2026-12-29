@@ -48,10 +48,20 @@ const loadPlaywright = (): typeof PlaywrightModule => {
   return resolved;
 };
 
+type RawDomMatchers<T extends Locator | Page> = ReturnType<typeof PlaywrightModule.expect<T>>;
+
+export type DomMatchers<T extends Locator | Page> = {
+  [K in keyof RawDomMatchers<T> as RawDomMatchers<T>[K] extends (...args: never[]) => Promise<void>
+    ? K
+    : never]: RawDomMatchers<T>[K];
+} & {
+  readonly not: DomMatchers<T>;
+};
+
 export type DomExpect = <T extends Locator | Page>(
   target: T,
   messageOrOptions?: string | { readonly message?: string | undefined } | undefined
-) => ReturnType<typeof PlaywrightModule.expect<T>>;
+) => DomMatchers<T>;
 
 export interface WalkContext {
   readonly dom: DomExpect;

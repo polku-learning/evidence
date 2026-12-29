@@ -196,9 +196,10 @@ describe("walk() Playwright subdirectory resolution", () => {
         `export default { testDir: ${JSON.stringify(subDir)}, testMatch: "**/*.walk.spec.ts" };\n`
       );
 
+      const rootPlaywrightCli = path.join(ROOT, "node_modules", "@playwright", "test", "cli.js");
       const cliResult = spawnSync(
-        PLAYWRIGHT_BIN,
-        ["test", `--config=${configFile}`, "sample.walk.spec.ts", "--list"],
+        process.execPath,
+        [rootPlaywrightCli, "test", `--config=${configFile}`, "sample.walk.spec.ts", "--list"],
         { cwd: subDir, encoding: "utf8" }
       );
       expect(cliResult.status).not.toBe(0);
