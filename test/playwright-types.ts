@@ -1,5 +1,8 @@
+import { createDialect } from "../src/index.js";
 import { createPlaywrightDialect, walk } from "../src/playwright.js";
+import type { WalkOptions } from "../src/playwright.js";
 
+type CanonId = "evidence.walk.single" | "evidence.walk.cases";
 type DemoWalkSpec = "evidence.walk.dialect.single" | "evidence.walk.dialect.cases";
 
 const { walk: domainWalk } = createPlaywrightDialect<DemoWalkSpec>();
@@ -17,6 +20,51 @@ function customWalkHelper(name: string): void {
 
 export const registerWalkTypecheckExamples = (): void => {
   customWalkHelper("supports caller boundary and pre-fixture timeout");
+
+  const defaultDialect = createDialect();
+  const stringDialect = createDialect<string>();
+  const defaultPlaywrightDialect = createPlaywrightDialect();
+  const scopedPlaywrightDialect = createPlaywrightDialect<CanonId>();
+
+  defaultDialect.property({
+    cases: [1, 2],
+    name: "default createDialect compiles",
+    run: (n) => ({ value: n }),
+    spec: ["evidence.dialect.default"],
+    want: (n) => ({ value: n }),
+  });
+
+  stringDialect.property({
+    cases: [1, 2],
+    name: "explicit string createDialect compiles",
+    run: (n) => ({ value: n }),
+    spec: ["evidence.dialect.string"],
+    want: (n) => ({ value: n }),
+  });
+
+  const legacyOptions: WalkOptions<{ readonly path: string }, { readonly path: string }, string> = {
+    cases: ["/a", "/b"],
+    name: "preserves existing WalkOptions<R, E, X> type parameter order",
+    run: async ({ page }, route) => {
+      await page.goto(`https://example.test${route}`);
+      return { path: new URL(page.url()).pathname };
+    },
+    spec: ["evidence.walk.cases"],
+    want: (route) => ({ path: route }),
+  };
+
+  defaultPlaywrightDialect.walk(legacyOptions);
+
+  scopedPlaywrightDialect.walk({
+    name: "scoped createPlaywrightDialect enforces CanonId union",
+    run: async ({ dom, page }) => {
+      await page.goto("https://example.test/register");
+      await dom(page).toHaveURL(/\/register/u);
+      return { path: new URL(page.url()).pathname };
+    },
+    spec: ["evidence.walk.single"],
+    want: () => ({ path: "/register" }),
+  });
 
   walk({
     name: "uses dom for web-first sync and run/want for final evidence",

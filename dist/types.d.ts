@@ -1,6 +1,15 @@
 import type { Arbitrary } from "fast-check";
 import type { SpecId } from "./index.js";
 export type NonEmptySpec<Spec extends string = SpecId> = readonly [Spec, ...Spec[]];
+type Whitespace = " " | "\n" | "\r" | "\t" | "\f" | "\v";
+type TrimWhitespace<S extends string> = S extends `${Whitespace}${infer Rest}` ? TrimWhitespace<Rest> : S extends `${infer Rest}${Whitespace}` ? TrimWhitespace<Rest> : S;
+export type NonBlankSpec<S extends string> = S extends string ? TrimWhitespace<S> extends "" ? never : S : never;
+export type ValidSpec<Spec extends string> = [
+    Spec
+] extends [never] ? never : [Exclude<Spec, NonBlankSpec<Spec>>] extends [never] ? Spec : never;
+export type ValidSpecArgs<Spec extends string> = [
+    ValidSpec<Spec>
+] extends [never] ? [invalidSpec: never] : [];
 type Bad = undefined | void | null | boolean | symbol | Function;
 type IsEmpty<T> = T extends readonly unknown[] ? T extends readonly [unknown, ...unknown[]] | readonly [...unknown[], unknown] ? false : true : T extends object ? [{
     [K in keyof T]: T[K];

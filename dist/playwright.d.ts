@@ -1,7 +1,7 @@
 import type * as PlaywrightModule from "@playwright/test";
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import type { SpecId } from "./index.js";
-import type { Evidence, Immutable, NoExtraKeys, NonEmptySpec, RejectNever, SyncOnly, WantBase } from "./types.js";
+import type { Evidence, Immutable, NoExtraKeys, NonEmptySpec, RejectNever, SyncOnly, ValidSpecArgs, WantBase } from "./types.js";
 type RawDomMatchers<T extends Locator | Page> = ReturnType<typeof PlaywrightModule.expect<T>>;
 export type DomMatchers<T extends Locator | Page> = {
     [K in keyof RawDomMatchers<T> as RawDomMatchers<T>[K] extends (...args: never[]) => Promise<void> ? K : never]: RawDomMatchers<T>[K];
@@ -44,7 +44,7 @@ export interface PlaywrightDialect<Spec extends string = SpecId> {
     walk<const R, const E extends WantBase<R>, X = void>(options: WalkOptions<R, E, X, Spec>): void;
     walk<const R, const E extends Immutable<Awaited<R>>, X = void>(options: AsyncUnionWalkOptions<R, E, X, Spec>): void;
 }
-export declare function createPlaywrightDialect<Spec extends string = SpecId>(): PlaywrightDialect<Spec>;
+export declare function createPlaywrightDialect<Spec extends string = SpecId>(..._guard: ValidSpecArgs<Spec>): PlaywrightDialect<Spec>;
 export declare function walk<const R, const E extends WantBase<R>, X = void>(options: WalkOptions<R, E, X, SpecId>): void;
 export declare function walk<const R, const E extends Immutable<Awaited<R>>, X = void>(options: AsyncUnionWalkOptions<R, E, X, SpecId>): void;
 export type { Evidence, Immutable, NoExtraKeys, NonEmptySpec, SyncOnly, WantBase };

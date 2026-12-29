@@ -5,7 +5,7 @@ import type { Locator, Page, TestInfo } from "@playwright/test";
 import { assertEvidenceEqual, prepareCase } from "./compare.js";
 import type { SpecId } from "./index.js";
 import { validateHeader } from "./types.js";
-import type { Evidence, Immutable, NoExtraKeys, NonEmptySpec, RejectNever, SyncOnly, WantBase } from "./types.js";
+import type { Evidence, Immutable, NoExtraKeys, NonEmptySpec, RejectNever, SyncOnly, ValidSpecArgs, WantBase } from "./types.js";
 
 const localRequire = createRequire(import.meta.url);
 const playwrightByCwd = new Map<string, typeof PlaywrightModule>();
@@ -103,12 +103,8 @@ export type AsyncUnionWalkOptions<R, E extends Immutable<Awaited<R>>, X = void, 
 ) & WalkBaseOptions<Spec> & RejectNever<Awaited<R>, E>;
 
 export interface PlaywrightDialect<Spec extends string = SpecId> {
-  walk<const R, const E extends WantBase<R>, X = void>(
-    options: WalkOptions<R, E, X, Spec>
-  ): void;
-  walk<const R, const E extends Immutable<Awaited<R>>, X = void>(
-    options: AsyncUnionWalkOptions<R, E, X, Spec>
-  ): void;
+  walk<const R, const E extends WantBase<R>, X = void>(options: WalkOptions<R, E, X, Spec>): void;
+  walk<const R, const E extends Immutable<Awaited<R>>, X = void>(options: AsyncUnionWalkOptions<R, E, X, Spec>): void;
 }
 
 function registerPlaywrightTest(
@@ -206,7 +202,9 @@ function runWalk<Spec extends string, R, E extends WantBase<Awaited<R>> & Immuta
   );
 }
 
-export function createPlaywrightDialect<Spec extends string = SpecId>(): PlaywrightDialect<Spec> {
+export function createPlaywrightDialect<Spec extends string = SpecId>(
+  ..._guard: ValidSpecArgs<Spec>
+): PlaywrightDialect<Spec> {
   function dialectWalk<const R, const E extends WantBase<R>, X = void>(
     options: WalkOptions<R, E, X, Spec>
   ): void;
@@ -218,7 +216,9 @@ export function createPlaywrightDialect<Spec extends string = SpecId>(): Playwri
   ): void {
     runWalk<Spec, R, E, X>(options, dialectWalk);
   }
-  return { walk: dialectWalk };
+  return {
+    walk: dialectWalk,
+  };
 }
 
 export function walk<const R, const E extends WantBase<R>, X = void>(

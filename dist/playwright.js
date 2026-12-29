@@ -118,11 +118,13 @@ function runWalk(options, defaultCaller) {
         assertEvidenceEqual(await options.run(ctx), options.want());
     }, options.timeout, options.caller ?? defaultCaller, runWalk);
 }
-export function createPlaywrightDialect() {
+export function createPlaywrightDialect(..._guard) {
     function dialectWalk(options) {
         runWalk(options, dialectWalk);
     }
-    return { walk: dialectWalk };
+    return {
+        walk: dialectWalk,
+    };
 }
 export function walk(options) {
     runWalk(options);
