@@ -42,7 +42,7 @@ export const stableKey = (v) => {
     return inspect(v, { compact: true, depth: null, sorted: true });
 };
 const collectDiffs = (actual, expected, path, out) => {
-    if (isDeepStrictEqual(actual, expected))
+    if (Object.is(actual, expected))
         return;
     if (Array.isArray(actual) && Array.isArray(expected)) {
         const n = Math.max(actual.length, expected.length);
@@ -68,6 +68,8 @@ const collectDiffs = (actual, expected, path, out) => {
         }
         return;
     }
+    if (isDeepStrictEqual(actual, expected))
+        return;
     out.push(`  ${path}: expected ${inline(expected)}, received ${inline(actual)}`);
 };
 export const assertEvidenceEqual = (actual, expected, input) => {
