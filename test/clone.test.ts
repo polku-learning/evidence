@@ -1,7 +1,7 @@
 import * as fc from "fast-check";
-import { deepClone, prepareCase } from "../src/compare.ts";
-import { mintRuntimeBoundary } from "../src/harness.ts";
-import { arb, property, scenario } from "../src/index.ts";
+import { deepClone, prepareCase } from "../src/compare.js";
+import { mintRuntimeBoundary } from "../src/harness.js";
+import { arb, property, scenario } from "../src/index.js";
 
 const cloneBoundary = mintRuntimeBoundary({
   kind: "clone-test",
