@@ -3,7 +3,7 @@ import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { beforeAll, describe } from "vitest";
 
-import { enterBoundary, getController, leaveBoundary } from "../src/boundary-store.js";
+import { enterBoundary, getBoundarySignal, getController, leaveBoundary } from "../src/boundary-store.js";
 import { assertEvidenceEqual, assertValidEvidence, stableKey } from "../src/compare.js";
 import { mintRuntimeBoundary } from "../src/harness.js";
 import { arb, property, scenario } from "../src/index.js";
@@ -576,6 +576,172 @@ property({
   want: () => ({
     exitZero: false,
     hasMinDistinctError: true,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "aborts boundary signal before close and allocates a fresh signal on reopen",
+  run: async () => {
+    const state = { abortedInsideClose: false };
+    let firstSignal: AbortSignal | undefined;
+    const target = mintRuntimeBoundary({
+      close: async () => {
+        state.abortedInsideClose = firstSignal?.aborted ?? false;
+      },
+      kind: "signal-lifecycle",
+      open: async () => ({ id: 1 }),
+    });
+    const ctrl = getController(target, "signal-lifecycle");
+    const lease1 = enterBoundary(ctrl);
+    await lease1.ready;
+    firstSignal = getBoundarySignal(ctrl, lease1);
+    const abortedBeforeLeave = firstSignal.aborted;
+    await leaveBoundary(ctrl, lease1);
+    const abortedAfterLeave = firstSignal.aborted;
+    const lease2 = enterBoundary(ctrl);
+    await lease2.ready;
+    const secondSignal = getBoundarySignal(ctrl, lease2);
+    const secondAborted = secondSignal.aborted;
+    const distinctSignals = firstSignal !== secondSignal;
+    await leaveBoundary(ctrl, lease2);
+    return {
+      abortedAfterLeave,
+      abortedBeforeLeave,
+      abortedInsideClose: state.abortedInsideClose,
+      distinctSignals,
+      secondAborted,
+    };
+  },
+  spec: ["evidence.runtime.boundary-signal"],
+  want: () => ({
+    abortedAfterLeave: true,
+    abortedBeforeLeave: false,
+    abortedInsideClose: true,
+    distinctSignals: true,
+    secondAborted: false,
+  }),
+});
+
+interface TimeoutProbeCase {
+  readonly extraArgs: readonly string[];
+  readonly label: string;
+  readonly testName: string;
+}
+
+const SCENARIO_TIMEOUT_CASES: readonly [TimeoutProbeCase, TimeoutProbeCase, ...TimeoutProbeCase[]] = [
+  {
+    extraArgs: [],
+    label: "arb-timeout",
+    testName: "arb scenario timeout cancels before close",
+  },
+  {
+    extraArgs: [],
+    label: "arb-shrink",
+    testName: "arb scenario shrink cancels before close",
+  },
+  {
+    extraArgs: [],
+    label: "cases-timeout",
+    testName: "cases scenario timeout cancels before close",
+  },
+  {
+    extraArgs: ["--testTimeout=60"],
+    label: "global-timeout",
+    testName: "arb scenario without explicit timeout cancels on vitest global testTimeout",
+  },
+  {
+    extraArgs: [],
+    label: "top-up-timeout",
+    testName: "arb scenario top-up loop cancels before close",
+  },
+];
+
+property({
+  cases: SCENARIO_TIMEOUT_CASES,
+  name: "cancels scenario arb, shrink, cases, global timeout, and top-up loops before boundary close",
+  run: (entry) => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const res = spawnSync(
+      vitestBin,
+      [
+        "run",
+        "--config",
+        "test/fixtures/negative/vitest.fixture.config.ts",
+        "test/fixtures/negative/timeout-cancellation.spec.ts",
+        "-t",
+        entry.testName,
+        ...entry.extraArgs,
+      ],
+      { cwd: root, encoding: "utf8" }
+    );
+    const output = `${res.stdout ?? ""}${res.stderr ?? ""}`;
+    const marker = `PROBE_RESULT:${entry.label}:`;
+    const markerLine = output.split("\n").find((line) => line.includes(marker));
+    const parsed = markerLine
+      ? (JSON.parse(markerLine.slice(markerLine.indexOf(marker) + marker.length)) as {
+          postCloseCalls: number;
+          totalCalls: number;
+        })
+      : { postCloseCalls: -1, totalCalls: -1 };
+    return {
+      exitZero: res.status === 0,
+      hasMinDistinctError: output.includes("distinct arb inputs (minimum 20)"),
+      postCloseCalls: parsed.postCloseCalls,
+      ranAtLeastOnce: parsed.totalCalls > 0,
+    };
+  },
+  spec: ["evidence.runtime.timeout-cancel-scenario"],
+  timeout: 30_000,
+  want: () => ({
+    exitZero: false,
+    hasMinDistinctError: false,
+    postCloseCalls: 0,
+    ranAtLeastOnce: true,
+  }),
+});
+
+property({
+  cases: [
+    {
+      finishedMarker: "SYNC_ARB_FINISHED_ALL:100",
+      testName: "slow synchronous arb property stops at timeout",
+    },
+    {
+      finishedMarker: "SYNC_CASES_FINISHED_ALL:20",
+      testName: "slow synchronous cases property stops at timeout",
+    },
+  ],
+  name: "interrupts slow synchronous property arb and cases loops at options.timeout",
+  run: (entry) => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const res = spawnSync(
+      vitestBin,
+      [
+        "run",
+        "--config",
+        "test/fixtures/negative/vitest.fixture.config.ts",
+        "test/fixtures/negative/timeout-cancellation.spec.ts",
+        "-t",
+        entry.testName,
+      ],
+      { cwd: root, encoding: "utf8" }
+    );
+    const output = `${res.stdout ?? ""}${res.stderr ?? ""}`;
+    return {
+      exitZero: res.status === 0,
+      finishedAllIterations: output.includes(entry.finishedMarker),
+      hasMinDistinctError: output.includes("distinct arb inputs (minimum 20)"),
+    };
+  },
+  spec: ["evidence.runtime.timeout-cancel-property"],
+  timeout: 30_000,
+  want: () => ({
+    exitZero: false,
+    finishedAllIterations: false,
+    hasMinDistinctError: false,
   }),
 });
 

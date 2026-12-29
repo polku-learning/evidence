@@ -1,7 +1,8 @@
 import * as fc from "fast-check";
 import { afterAll, test } from "vitest";
+import type { TestContext } from "vitest";
 import { arb } from "./arb.js";
-import { type BoundaryLease, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
+import { type BoundaryLease, enterBoundary, getBoundarySignal, getController, leaveBoundary } from "./boundary-store.js";
 import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.js";
 import { validateHeader } from "./types.js";
 import type {
@@ -19,14 +20,63 @@ const SCENARIO_RUNS = 20;
 const DEFAULT_PROPERTY_RUNS = 100;
 const TOP_UP_BUDGET = 200;
 
-const fcParams = (numRuns: number | undefined, seed: number | undefined): fc.Parameters<unknown[]> => {
+const interruptOnSignal = (signal: AbortSignal): fc.UniversalPlugin => () => {
+  let abortPromise: Promise<fc.PreconditionFailure> | undefined;
+  let onAbort: (() => void) | undefined;
+  const getAbortPromise = (): Promise<fc.PreconditionFailure> => {
+    if (!abortPromise) {
+      abortPromise = new Promise<fc.PreconditionFailure>((resolve) => {
+        if (signal.aborted) {
+          resolve(new fc.PreconditionFailure(true));
+          return;
+        }
+        onAbort = () => resolve(new fc.PreconditionFailure(true));
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+    }
+    return abortPromise;
+  };
+  return {
+    afterAll: () => {
+      if (onAbort) {
+        signal.removeEventListener("abort", onAbort);
+        onAbort = undefined;
+      }
+    },
+    decorateRun: (nestedRun) => (value) => {
+      if (signal.aborted) return new fc.PreconditionFailure(true);
+      const runOut = nestedRun(value);
+      if (!isPromiseLike(runOut)) return runOut;
+      suppressRejection(runOut);
+      return Promise.race([runOut, getAbortPromise()]);
+    },
+  };
+};
+
+const fcParams = (
+  numRuns: number | undefined,
+  seed: number | undefined,
+  timeout: number | undefined,
+  signal: AbortSignal | undefined
+): fc.Parameters<unknown[]> => {
   const effectiveRuns = numRuns ?? fc.readConfigureGlobal().numRuns ?? DEFAULT_PROPERTY_RUNS;
   const params: fc.Parameters<unknown[]> = {
     maxSkipsPerRun: Math.max(1, Math.ceil(TOP_UP_BUDGET / effectiveRuns)),
   };
   if (numRuns !== undefined) params.numRuns = numRuns;
   if (seed !== undefined) params.seed = seed;
+  const plugins: fc.UniversalPlugin[] = [];
+  if (timeout !== undefined) plugins.push(fc.interruptAfterTimeLimit(timeout, { failOnInterrupt: true }));
+  if (signal !== undefined) plugins.push(interruptOnSignal(signal));
+  if (plugins.length > 0) params.plugins = plugins;
   return params;
+};
+
+const throwIfCancelled = (signal: AbortSignal, deadline: number | undefined, timeoutMs: number | undefined): void => {
+  signal.throwIfAborted();
+  if (deadline !== undefined && performance.now() >= deadline) {
+    throw new Error(`Test timed out after ${timeoutMs}ms`);
+  }
 };
 
 const assertMinDistinct = (distinctCount: number, kind: string, name: string): void => {
@@ -51,15 +101,17 @@ const reportCheckResult = <Ts>(
   if (out.counterexample === null && distinctCount < MIN_DISTINCT) {
     assertMinDistinct(distinctCount, kind, name);
   }
-  throw new Error(message ?? "Property failed", { cause: out.errorInstance });
+  const cause = out.errorInstance;
+  const err = new Error(message ?? `${kind} "${name}" failed`, cause !== undefined ? { cause } : undefined);
+  throw err;
 };
 
-const addTest = (title: string, fn: () => void | Promise<void>, timeout: number | undefined): void => {
+const addTest = (title: string, fn: (ctx: TestContext) => void | Promise<void>, timeout: number | undefined): void => {
   if (timeout !== undefined) test(title, fn, timeout);
   else test(title, fn);
 };
 
-const runProperty = <Spec extends string, X, const R, const E extends WantBase<R>>(
+const runProperty = <Spec extends string, X, R, E extends WantBase<R>>(
   options: PropertyOptions<Spec, X, R, E>
 ): void => {
   const title = validateHeader(options.spec, options.name, "property");
@@ -75,20 +127,34 @@ const runProperty = <Spec extends string, X, const R, const E extends WantBase<R
   if ("cases" in options && options.cases !== undefined) {
     if (options.cases.length < 2) throw new RangeError("property() cases requires at least 2 items");
     const cases = options.cases;
-    addTest(title, () => { for (const input of cases) check(input); }, options.timeout);
+    addTest(
+      title,
+      (ctx) => {
+        const deadline = options.timeout !== undefined ? performance.now() + options.timeout : undefined;
+        for (const input of cases) {
+          throwIfCancelled(ctx.signal, deadline, options.timeout);
+          check(input);
+        }
+      },
+      options.timeout
+    );
     return;
   }
   const arbitrary = options.arb;
   if (!arbitrary) throw new TypeError("property() requires arb or cases");
   addTest(
     title,
-    () => {
+    (ctx) => {
+      const deadline = options.timeout !== undefined ? performance.now() + options.timeout : undefined;
       const seen = new Set<string>();
       let failed = false;
       let fatalError: SyncOnlyError | undefined;
       const out = fc.check(
         fc.property(arbitrary, (input) => {
           if (fatalError !== undefined) return;
+          if (ctx.signal.aborted || (deadline !== undefined && performance.now() >= deadline)) {
+            throw new fc.PreconditionFailure(true);
+          }
           const runCheck = (): void => {
             try {
               check(input);
@@ -110,9 +176,10 @@ const runProperty = <Spec extends string, X, const R, const E extends WantBase<R
           }
           runCheck();
         }),
-        fcParams(undefined, options.seed)
+        fcParams(undefined, options.seed, options.timeout, ctx.signal)
       );
       if (fatalError !== undefined) throw fatalError;
+      throwIfCancelled(ctx.signal, deadline, options.timeout);
       reportCheckResult(
         out,
         seen.size,
@@ -144,7 +211,8 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
   }
   addTest(
     title,
-    async () => {
+    async (ctx) => {
+      const deadline = options.timeout !== undefined ? performance.now() + options.timeout : undefined;
       let world: W;
       if (lease) {
         world = await lease.span.opening;
@@ -158,6 +226,9 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
           throw error;
         }
       }
+      const boundarySignal = getBoundarySignal(ctrl, lease);
+      const signal = AbortSignal.any([ctx.signal, boundarySignal]);
+      throwIfCancelled(signal, deadline, options.timeout);
       if ("arb" in options && options.arb !== undefined) {
         const check = async (input: X): Promise<void> => {
           const { sample, check: compare } = prepareCase(input, options.want);
@@ -169,6 +240,9 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
         const out = await fc.check(
           fc.asyncProperty(options.arb, async (input) => {
             if (fatalError !== undefined) return;
+            if (signal.aborted || (deadline !== undefined && performance.now() >= deadline)) {
+              throw new fc.PreconditionFailure(true);
+            }
             const runCheck = async (): Promise<void> => {
               try {
                 await check(input);
@@ -190,9 +264,10 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
             }
             await runCheck();
           }),
-          fcParams(SCENARIO_RUNS, options.seed)
+          fcParams(SCENARIO_RUNS, options.seed, options.timeout, signal)
         );
         if (fatalError !== undefined) throw fatalError;
+        throwIfCancelled(signal, deadline, options.timeout);
         reportCheckResult(
           out,
           seen.size,
@@ -205,6 +280,7 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
       if ("cases" in options && options.cases !== undefined) {
         if (options.cases.length === 0) throw new RangeError("scenario() cases requires at least 1 item");
         for (const input of options.cases) {
+          throwIfCancelled(signal, deadline, options.timeout);
           const { sample, check: compare } = prepareCase(input, options.want);
           compare(await options.run(world, sample));
         }

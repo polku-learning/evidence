@@ -28,6 +28,7 @@ const ensureSpan = (ctrl) => {
             throw err;
         });
         spanRef = {
+            abortController: new AbortController(),
             activeCount: 0,
             opening,
             state: closing ? "queued" : "opening",
@@ -43,11 +44,17 @@ const releaseSpanLease = (ctrl, lease) => {
     const { span } = lease;
     if (span.activeCount > 0)
         span.activeCount -= 1;
-    if (span.activeCount === 0 && ctrl.span === span) {
-        ctrl.span = undefined;
+    if (span.activeCount === 0) {
+        if (ctrl.span === span) {
+            ctrl.span = undefined;
+        }
+        if (!span.abortController.signal.aborted) {
+            span.abortController.abort(new Error("RuntimeBoundary closed"));
+        }
     }
     return span.activeCount === 0;
 };
+export const getBoundarySignal = (ctrl, lease) => (lease?.span ?? ensureSpan(ctrl)).abortController.signal;
 export const acquireBoundary = (ctrl) => ensureSpan(ctrl).opening;
 export const enterBoundary = (ctrl) => {
     const span = ensureSpan(ctrl);

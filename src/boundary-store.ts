@@ -1,6 +1,7 @@
 import type { RuntimeBoundary } from "./types.js";
 
 export interface BoundarySpan<W = unknown> {
+  readonly abortController: AbortController;
   activeCount: number;
   readonly opening: Promise<W>;
   state: "opening" | "queued" | "rejected" | "resolved";
@@ -51,6 +52,7 @@ const ensureSpan = <W>(ctrl: BoundaryController<W>): BoundarySpan<W> => {
         }
       );
     spanRef = {
+      abortController: new AbortController(),
       activeCount: 0,
       opening,
       state: closing ? "queued" : "opening",
@@ -65,11 +67,19 @@ const releaseSpanLease = <W>(ctrl: BoundaryController<W>, lease: BoundaryLease<W
   lease.released = true;
   const { span } = lease;
   if (span.activeCount > 0) span.activeCount -= 1;
-  if (span.activeCount === 0 && ctrl.span === span) {
-    ctrl.span = undefined;
+  if (span.activeCount === 0) {
+    if (ctrl.span === span) {
+      ctrl.span = undefined;
+    }
+    if (!span.abortController.signal.aborted) {
+      span.abortController.abort(new Error("RuntimeBoundary closed"));
+    }
   }
   return span.activeCount === 0;
 };
+
+export const getBoundarySignal = <W>(ctrl: BoundaryController<W>, lease?: BoundaryLease<W>): AbortSignal =>
+  (lease?.span ?? ensureSpan(ctrl)).abortController.signal;
 
 export const acquireBoundary = <W>(ctrl: BoundaryController<W>): Promise<W> => ensureSpan(ctrl).opening;
 
