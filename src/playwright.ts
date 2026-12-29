@@ -2,10 +2,10 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import type * as PlaywrightModule from "@playwright/test";
 import type { Locator, Page, TestInfo } from "@playwright/test";
-import { prepareCase } from "./compare.js";
+import { assertEvidenceEqual, prepareCase } from "./compare.js";
 import type { SpecId } from "./index.js";
 import { validateHeader } from "./types.js";
-import type { Evidence, Immutable, RejectNever, SyncOnly } from "./types.js";
+import type { Evidence, Immutable, NoExtraKeys, RejectNever, SyncOnly, WantBase } from "./types.js";
 
 const localRequire = createRequire(import.meta.url);
 const playwrightByCwd = new Map<string, typeof PlaywrightModule>();
@@ -69,16 +69,37 @@ export interface WalkContext {
   readonly testInfo: TestInfo;
 }
 
-export type WalkOptions<R, E extends Immutable<R>, X = void> = (
-  | { readonly cases: readonly [X, ...X[]] }
-  | { readonly cases?: never }
-) & {
+type WalkBaseOptions = {
   readonly name: string;
-  readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | Promise<R & Evidence<R>>;
   readonly spec: readonly [SpecId, ...SpecId[]];
   readonly timeout?: number | undefined;
-  readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
-} & RejectNever<R, E>;
+};
+
+export type WalkOptions<R, E extends WantBase<R>, X = void> = (
+  | {
+      readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
+      readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
+      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
+    }
+  | {
+      readonly cases?: never;
+      readonly run: (ctx: WalkContext) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
+      readonly want: () => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
+    }
+) & WalkBaseOptions & RejectNever<R, E>;
+
+export type AsyncUnionWalkOptions<R, E extends Immutable<Awaited<R>>, X = void> = (
+  | {
+      readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
+      readonly run: (ctx: WalkContext, x: X) => R & Evidence<Awaited<R>>;
+      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
+    }
+  | {
+      readonly cases?: never;
+      readonly run: (ctx: WalkContext) => R & Evidence<Awaited<R>>;
+      readonly want: () => E & Evidence<E> & SyncOnly<E>;
+    }
+) & WalkBaseOptions & RejectNever<Awaited<R>, E>;
 
 function registerPlaywrightTest(
   pw: typeof PlaywrightModule,
@@ -100,12 +121,17 @@ function registerPlaywrightTest(
   }
 }
 
-export function walk<const R, const E extends Immutable<R>, X = void>(
+export function walk<const R, const E extends WantBase<R>, X = void>(
   options: WalkOptions<R, E, X>
+): void;
+export function walk<const R, const E extends Immutable<Awaited<R>>, X = void>(
+  options: AsyncUnionWalkOptions<R, E, X>
+): void;
+export function walk<R, E extends WantBase<Awaited<R>> & Immutable<Awaited<R>>, X = void>(
+  options: WalkOptions<Awaited<R>, E, X> | AsyncUnionWalkOptions<R, E, X>
 ): void {
   const title = validateHeader(options.spec, options.name, "walk");
-  const cases = "cases" in options && options.cases !== undefined ? options.cases : undefined;
-  if (cases !== undefined && cases.length === 0) {
+  if ("cases" in options && options.cases !== undefined && options.cases.length === 0) {
     throw new RangeError("walk() cases requires at least 1 item");
   }
   const pw = loadPlaywright();
@@ -115,19 +141,34 @@ export function walk<const R, const E extends Immutable<R>, X = void>(
     if (messageOrOptions.message === undefined) return pw.expect(target);
     return pw.expect(target, { message: messageOrOptions.message });
   };
-  const createRunner = (input: X) => async ({ page }: { readonly page: Page }, testInfo: TestInfo): Promise<void> => {
-    if (options.timeout !== undefined) testInfo.setTimeout(options.timeout);
-    const ctx: WalkContext = { dom, page, testInfo };
-    const { sample, check } = prepareCase(input, options.want);
-    check(await options.run(ctx, sample));
-  };
-  if (cases !== undefined) {
-    for (const [index, input] of cases.entries()) {
-      registerPlaywrightTest(pw, `${title} [case ${index + 1}]`, createRunner(input));
+  if ("cases" in options && options.cases !== undefined) {
+    const run = options.run;
+    const want = options.want;
+    let index = 0;
+    for (const input of options.cases) {
+      index += 1;
+      registerPlaywrightTest(
+        pw,
+        `${title} [case ${index}]`,
+        async ({ page }: { readonly page: Page }, testInfo: TestInfo): Promise<void> => {
+          if (options.timeout !== undefined) testInfo.setTimeout(options.timeout);
+          const ctx: WalkContext = { dom, page, testInfo };
+          const { sample, check } = prepareCase(input, want);
+          check(await run(ctx, sample));
+        }
+      );
     }
     return;
   }
-  registerPlaywrightTest(pw, title, createRunner(undefined as X));
+  registerPlaywrightTest(
+    pw,
+    title,
+    async ({ page }: { readonly page: Page }, testInfo: TestInfo): Promise<void> => {
+      if (options.timeout !== undefined) testInfo.setTimeout(options.timeout);
+      const ctx: WalkContext = { dom, page, testInfo };
+      assertEvidenceEqual(await options.run(ctx), options.want());
+    }
+  );
 }
 
-export type { Evidence, Immutable, SyncOnly };
+export type { Evidence, Immutable, NoExtraKeys, SyncOnly, WantBase };

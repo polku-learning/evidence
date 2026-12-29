@@ -4,11 +4,13 @@ import {
   scenario,
   type Evidence,
   type Immutable,
+  type NoExtraKeys,
   type PropertyOptions,
   type RuntimeBoundary,
   type ScenarioOptions,
   type SpecId,
   type SyncOnly,
+  type WantBase,
 } from "@polku/evidence";
 import {
   mintRuntimeBoundary,
@@ -20,17 +22,23 @@ import {
   type DomExpect,
   type Evidence as PlaywrightEvidence,
   type Immutable as PlaywrightImmutable,
+  type NoExtraKeys as PlaywrightNoExtraKeys,
   type SyncOnly as PlaywrightSyncOnly,
   type WalkOptions,
+  type WantBase as PlaywrightWantBase,
 } from "@polku/evidence/playwright";
 
 export type CheckHelperExports = {
   readonly ev: Evidence<{ readonly a: 1 }>;
   readonly imm: Immutable<{ a: number }>;
+  readonly noExtra: NoExtraKeys<{ readonly a: 1 }, { readonly a: 1 }>;
   readonly pwEv: PlaywrightEvidence<{ readonly a: 1 }>;
   readonly pwImm: PlaywrightImmutable<{ a: number }>;
+  readonly pwNoExtra: PlaywrightNoExtraKeys<{ readonly a: 1 }, { readonly a: 1 }>;
   readonly pwSync: PlaywrightSyncOnly<{ readonly a: 1 }>;
+  readonly pwWant: PlaywrightWantBase<{ readonly a: 1 }>;
   readonly sync: SyncOnly<{ readonly a: 1 }>;
+  readonly want: WantBase<{ readonly a: 1 }>;
 };
 
 export const createOptionalBoundary = <K extends string, W>(
@@ -43,7 +51,7 @@ export const createOptionalBoundary = <K extends string, W>(
   return token;
 };
 
-export const wrappedProperty = <X, const R, const E extends Immutable<R>>(
+export const wrappedProperty = <X, const R, const E extends WantBase<R>>(
   options: PropertyOptions<SpecId, X, R, E>
 ): void => {
   property<X, R, E>({
@@ -53,7 +61,7 @@ export const wrappedProperty = <X, const R, const E extends Immutable<R>>(
   });
 };
 
-export const wrappedScenario = <W, const R, const E extends Immutable<R>, X = void>(
+export const wrappedScenario = <W, const R, const E extends WantBase<R>, X = void>(
   options: ScenarioOptions<SpecId, W, X, R, E>
 ): void => {
   scenario<W, R, E, X>({
@@ -63,7 +71,7 @@ export const wrappedScenario = <W, const R, const E extends Immutable<R>, X = vo
   });
 };
 
-export const wrappedWalk = <const R, const E extends PlaywrightImmutable<R>, X = void>(
+export const wrappedWalk = <const R, const E extends PlaywrightWantBase<R>, X = void>(
   options: WalkOptions<R, E, X>
 ): void => {
   walk<R, E, X>({
@@ -96,13 +104,14 @@ export const exerciseUndefinedOptionals = (): void => {
   });
 
   scenario({
+    arb: arb.integer(),
     boundary,
     name: "scenario accepts explicit undefined seed and timeout",
-    run: async (world) => ({ ready: world.ready }),
+    run: async (world, n) => ({ n, ready: world.ready }),
     seed: undefined,
     spec: ["consumer.scenario"],
     timeout: undefined,
-    want: () => ({ ready: true }),
+    want: (n) => ({ n, ready: true }),
   });
 
   walk({

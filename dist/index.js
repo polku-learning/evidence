@@ -2,7 +2,7 @@ import * as fc from "fast-check";
 import { afterAll, beforeAll, test } from "vitest";
 import { arb } from "./arb.js";
 import { acquireBoundary, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
-import { prepareCase, stableKey } from "./compare.js";
+import { assertEvidenceEqual, prepareCase, stableKey } from "./compare.js";
 import { validateHeader } from "./types.js";
 const MIN_DISTINCT = 20;
 const SCENARIO_RUNS = 20;
@@ -70,8 +70,7 @@ const runProperty = (options) => {
 };
 const runScenario = (options) => {
     const title = validateHeader(options.spec, options.name, "scenario");
-    const cases = "cases" in options && options.cases !== undefined ? options.cases : undefined;
-    if (cases !== undefined && cases.length === 0) {
+    if ("cases" in options && options.cases !== undefined && options.cases.length === 0) {
         throw new RangeError("scenario() cases requires at least 1 item");
     }
     const ctrl = getController(options.boundary, options.name);
@@ -102,11 +101,11 @@ const runScenario = (options) => {
     }
     addTest(title, async () => {
         const world = await acquireBoundary(ctrl);
-        const check = async (input) => {
-            const { sample, check: compare } = prepareCase(input, options.want);
-            compare(await options.run(world, sample));
-        };
         if ("arb" in options && options.arb !== undefined) {
+            const check = async (input) => {
+                const { sample, check: compare } = prepareCase(input, options.want);
+                compare(await options.run(world, sample));
+            };
             const seen = new Set();
             await fc.assert(fc.asyncProperty(options.arb, async (input) => {
                 seen.add(stableKey(input));
@@ -127,19 +126,24 @@ const runScenario = (options) => {
             assertMinDistinct(seen.size, "scenario", options.name);
             return;
         }
-        if (cases !== undefined) {
-            for (const input of cases)
-                await check(input);
+        if ("cases" in options && options.cases !== undefined) {
+            for (const input of options.cases) {
+                const { sample, check: compare } = prepareCase(input, options.want);
+                compare(await options.run(world, sample));
+            }
             return;
         }
-        await check(undefined);
+        assertEvidenceEqual(await options.run(world), options.want());
     }, options.timeout);
 };
 export function createDialect() {
+    function dialectScenario(options) {
+        runScenario(options);
+    }
     return {
         arb,
         property: (options) => { runProperty(options); },
-        scenario: (options) => { runScenario(options); },
+        scenario: dialectScenario,
     };
 }
 export function property(options) {
