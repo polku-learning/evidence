@@ -111,3 +111,70 @@ type AssertEqual<A, B> =
     spec: ["evidence.walk.disjoint-cases"],
     want: (x) => ({ value: "a" in x ? String(x.a) : x.b }),
   });
+
+
+  const walkUnionHelper = (n: number): { readonly n: number; readonly status: "ok" | "err" } => ({
+    n,
+    status: "ok",
+  });
+
+  const walkStringHelper = (n: number): { readonly n: number; readonly status: string } => ({
+    n,
+    status: "ok",
+  });
+
+  walk({
+    cases: [1, 2],
+    name: "accepts wider union helper return type in walk want",
+    run: async (_ctx, n) => ({ n, status: "ok" }),
+    spec: ["evidence.walk.wider-union"],
+    want: (n) => walkUnionHelper(n),
+  });
+
+  walk({
+    cases: [1, 2],
+    name: "accepts wider string helper return type in walk want",
+    run: async (_ctx, n) => ({ n, status: "ok" }),
+    spec: ["evidence.walk.wider-string"],
+    want: (n) => walkStringHelper(n),
+  });
+
+
+  const thenable = <T>(value: T): PromiseLike<T> => ({
+    then: (onfulfilled) => Promise.resolve(value).then(onfulfilled),
+  });
+
+  walk({
+    cases: [true, false],
+    name: "accepts branching Promise<A> | Promise<B> unions in walk",
+    run: ({ page }, ok) =>
+      ok
+        ? page.title().then((title) => ({ outcome: "ok" as const, title }))
+        : Promise.resolve({ code: "NO_TITLE" as const, outcome: "err" as const }),
+    spec: ["evidence.walk.promise-union"],
+    want: (ok) =>
+      ok
+        ? { outcome: "ok", title: "Home" }
+        : { code: "NO_TITLE", outcome: "err" },
+  });
+
+  walk({
+    cases: [true, false],
+    name: "accepts mixed sync and async A | Promise<B> returns in walk",
+    run: ({ page }, immediate) =>
+      immediate
+        ? { cached: true as const, url: page.url() }
+        : page.title().then((title) => ({ cached: false as const, title })),
+    spec: ["evidence.walk.mixed-sync-async"],
+    want: (immediate) =>
+      immediate
+        ? { cached: true, url: "https://example.test" }
+        : { cached: false, title: "Home" },
+  });
+
+  walk({
+    name: "accepts PromiseLike<T> thenables in walk",
+    run: ({ page }) => thenable({ url: page.url() }),
+    spec: ["evidence.walk.thenable"],
+    want: () => ({ url: "https://example.test" }),
+  });
