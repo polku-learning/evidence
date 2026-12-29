@@ -10,9 +10,10 @@ export const getController = (boundary, name) => {
 };
 const ensureSpan = (ctrl) => {
     if (!ctrl.span) {
+        const closing = ctrl.closing;
         ctrl.span = {
             activeCount: 0,
-            opening: Promise.resolve().then(() => ctrl.open()),
+            opening: (closing ?? Promise.resolve()).then(() => ctrl.open()),
         };
     }
     return ctrl.span;
@@ -45,9 +46,19 @@ export const enterBoundary = (ctrl) => {
 };
 export const leaveBoundary = async (ctrl, lease) => {
     const isLast = releaseSpanLease(ctrl, lease);
-    if (!isLast || !ctrl.close)
+    const close = ctrl.close;
+    if (!isLast || !close)
         return;
-    const resolved = await lease.span.opening.then((value) => ({ ok: true, value }), () => ({ ok: false }));
-    if (resolved.ok)
-        await ctrl.close(resolved.value);
+    const teardown = lease.span.opening
+        .then((value) => ({ ok: true, value }), () => ({ ok: false }))
+        .then((resolved) => (resolved.ok ? close(resolved.value) : undefined));
+    const barrier = teardown.then(() => undefined, () => undefined);
+    ctrl.closing = barrier;
+    try {
+        await teardown;
+    }
+    finally {
+        if (ctrl.closing === barrier)
+            ctrl.closing = undefined;
+    }
 };

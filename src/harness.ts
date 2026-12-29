@@ -31,6 +31,7 @@ export function mintRuntimeBoundary<K extends string, R>(
   const token = Object.freeze({ kind: options.kind }) as RuntimeBoundary<K, Awaited<R>>;
   registerBoundary(token, {
     close: options.close,
+    closing: undefined,
     open: options.open as () => Awaited<R> | PromiseLike<Awaited<R>>,
     span: undefined,
   });

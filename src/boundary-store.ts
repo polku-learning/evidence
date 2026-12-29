@@ -13,6 +13,7 @@ export interface BoundaryLease<W = unknown> {
 
 export interface BoundaryController<W = unknown> {
   readonly close: ((world: W) => void | PromiseLike<void>) | undefined;
+  closing: Promise<void> | undefined;
   readonly open: () => W | PromiseLike<W>;
   span: BoundarySpan<W> | undefined;
 }
@@ -31,9 +32,10 @@ export const getController = <W>(boundary: RuntimeBoundary<string, W>, name: str
 
 const ensureSpan = <W>(ctrl: BoundaryController<W>): BoundarySpan<W> => {
   if (!ctrl.span) {
+    const closing = ctrl.closing;
     ctrl.span = {
       activeCount: 0,
-      opening: Promise.resolve().then(() => ctrl.open()),
+      opening: (closing ?? Promise.resolve()).then(() => ctrl.open()),
     };
   }
   return ctrl.span;
@@ -68,10 +70,22 @@ export const enterBoundary = <W>(ctrl: BoundaryController<W>): BoundaryLease<W> 
 
 export const leaveBoundary = async <W>(ctrl: BoundaryController<W>, lease: BoundaryLease<W>): Promise<void> => {
   const isLast = releaseSpanLease(ctrl, lease);
-  if (!isLast || !ctrl.close) return;
-  const resolved = await lease.span.opening.then(
-    (value) => ({ ok: true as const, value }),
-    () => ({ ok: false as const })
+  const close = ctrl.close;
+  if (!isLast || !close) return;
+  const teardown = lease.span.opening
+    .then(
+      (value) => ({ ok: true as const, value }),
+      () => ({ ok: false as const })
+    )
+    .then((resolved) => (resolved.ok ? close(resolved.value) : undefined));
+  const barrier = teardown.then(
+    () => undefined,
+    () => undefined
   );
-  if (resolved.ok) await ctrl.close(resolved.value);
+  ctrl.closing = barrier;
+  try {
+    await teardown;
+  } finally {
+    if (ctrl.closing === barrier) ctrl.closing = undefined;
+  }
 };
