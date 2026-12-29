@@ -109,6 +109,9 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2322", fixture: "empty-cases-scenario.ts" },
   { expectedCode: "TS2322", fixture: "empty-cases-walk.ts" },
   { expectedCode: "TS2555", fixture: "single-value-constant-from.ts" },
+  { expectedCode: "TS2322", fixture: "seed-cases-property.ts" },
+  { expectedCode: "TS2322", fixture: "seed-cases-scenario.ts" },
+  { expectedCode: "TS2345", fixture: "seed-single-scenario.ts" },
 ];
 
 let batchedResult: TscResult | undefined;
