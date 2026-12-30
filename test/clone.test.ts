@@ -489,7 +489,7 @@ property({
     class LogicalArray extends Uint8Array {
       public displayedBuffer = new ArrayBuffer(1);
     }
-    class LogicalDataView extends DataView {
+    class LogicalDataView extends DataView<ArrayBuffer> {
       public displayedBuffer = new ArrayBuffer(1);
     }
     Object.defineProperties(LogicalArray.prototype, {
