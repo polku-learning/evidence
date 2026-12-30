@@ -875,8 +875,7 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
     expectedMessage: "Source has 0 element(s) but target requires 1.",
     extraDiagnostics: [
       { code: "TS2769", line: 10, message: "Type 'Promise<{ x: never; }>' is not assignable to type 'never'." },
-      { code: "TS7006", line: 12, message: "Parameter 'x' implicitly has an 'any' type." },
-      { code: "TS2769", line: 12, message: "Type '{ x: any; }' is not assignable to type 'never'." },
+      { code: "TS2769", line: 12, message: "Type '{ x: never; }' is not assignable to type 'never'." },
     ],
     fixture: "empty-cases-scenario.ts",
   },
@@ -886,8 +885,7 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
     expectedMessage: "Source has 0 element(s) but target requires 1.",
     extraDiagnostics: [
       { code: "TS2769", line: 6, message: "Type 'Promise<{ x: never; }>' is not assignable to type 'never'." },
-      { code: "TS7006", line: 8, message: "Parameter 'x' implicitly has an 'any' type." },
-      { code: "TS2769", line: 8, message: "Type '{ x: any; }' is not assignable to type 'never'." },
+      { code: "TS2769", line: 8, message: "Type '{ x: never; }' is not assignable to type 'never'." },
     ],
     fixture: "empty-cases-walk.ts",
   },
@@ -918,7 +916,7 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   {
     expectedCode: "TS2769",
     expectedLine: 9,
-    expectedMessage: "Type 'void' is not assignable to type '{ readonly id: string; }'.",
+    expectedMessage: "Type 'typeof NO_INPUT' is not assignable to type '{ readonly id: string; }'.",
     extraDiagnostics: [
       { code: "TS7006", line: 9, message: "Parameter '_w' implicitly has an 'any' type." },
       { code: "TS2769", line: 11, message: "Target signature provides too few arguments. Expected 1 or more, but got 0." },
@@ -928,7 +926,7 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   {
     expectedCode: "TS2769",
     expectedLine: 10,
-    expectedMessage: "Type 'void' is not assignable to type '{ readonly id: string; }'.",
+    expectedMessage: "Type 'typeof NO_INPUT' is not assignable to type '{ readonly id: string; }'.",
     extraDiagnostics: [
       { code: "TS7006", line: 10, message: "Parameter '_w' implicitly has an 'any' type." },
       { code: "TS2769", line: 12, message: "Target signature provides too few arguments. Expected 1 or more, but got 0." },
@@ -938,12 +936,36 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   {
     expectedCode: "TS2769",
     expectedLine: 5,
-    expectedMessage: "Type 'void' is not assignable to type '{ readonly route: string; }'.",
+    expectedMessage: "Type 'typeof NO_INPUT' is not assignable to type '{ readonly route: string; }'.",
     extraDiagnostics: [
       { code: "TS7031", line: 5, message: "Binding element 'page' implicitly has an 'any' type." },
       { code: "TS2769", line: 9, message: "Target signature provides too few arguments. Expected 1 or more, but got 0." },
     ],
     fixture: "single-run-walk-input.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 6,
+    expectedMessage: "Property '[SINGLE_RUN_REQUIRES_NO_INPUT]' is missing",
+    fixture: "single-run-explicit-generic-scenario.ts",
+  },
+  {
+    expectedCode: "TS2345",
+    expectedLine: 11,
+    expectedMessage: "Property '[SINGLE_RUN_REQUIRES_NO_INPUT]' is missing",
+    fixture: "single-run-explicit-generic-async-union-scenario.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 3,
+    expectedMessage: "Property '[SINGLE_RUN_REQUIRES_NO_INPUT]' is missing",
+    fixture: "single-run-explicit-generic-walk.ts",
+  },
+  {
+    expectedCode: "TS2345",
+    expectedLine: 7,
+    expectedMessage: "Property '[SINGLE_RUN_REQUIRES_NO_INPUT]' is missing",
+    fixture: "single-run-explicit-generic-async-union-walk.ts",
   },
   {
     expectedCode: "TS2322",

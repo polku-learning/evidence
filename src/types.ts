@@ -509,6 +509,13 @@ export type WantResult<Expected, E> =
 declare const BOUNDARY_BRAND: unique symbol;
 declare const BOUNDARY_WORLD: unique symbol;
 declare const SEED_REQUIRES_ARB: unique symbol;
+declare const NO_INPUT: unique symbol;
+declare const SINGLE_RUN_REQUIRES_NO_INPUT: unique symbol;
+
+export type NoInput = typeof NO_INPUT;
+type IsNoInput<X> = IsExactEqual<NoInfer<X>, NoInput>;
+export type RequireNoInput<X> = true extends IsNoInput<X> ? unknown : { readonly [SINGLE_RUN_REQUIRES_NO_INPUT]: never };
+export type WantArgs<X> = true extends IsNoInput<X> ? [] : [x: NoInfer<X>];
 
 type SeedRequiresArb = { readonly [SEED_REQUIRES_ARB]: never };
 type DisallowSeed<R> = [unknown] extends [R] ? number | undefined : SeedRequiresArb;
@@ -550,14 +557,14 @@ export type ScenarioOptions<Spec extends string, W, X, R, E extends WantBase<R>>
       readonly run: (world: W, x: X) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
       readonly seed?: DisallowSeed<NoInfer<R>>;
     }
-  | {
+  | ({
       readonly arb?: never;
       readonly cases?: never;
       readonly run: (world: W) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
       readonly seed?: DisallowSeed<NoInfer<R>>;
-    }
+    } & RequireNoInput<X>)
 ) & {
-  readonly want: (...args: [NoInfer<X>] extends [void] ? [] : [x: NoInfer<X>]) => WantResult<R, E>;
+  readonly want: (...args: WantArgs<X>) => WantResult<R, E>;
 } & ScenarioBaseOptions<Spec, W> & RejectNever<R, E> & RejectAnyRun<R>;
 
 export type AsyncUnionScenarioOptions<Spec extends string, W, X, R, E extends WantBase<Awaited<R>>> = (
@@ -573,14 +580,14 @@ export type AsyncUnionScenarioOptions<Spec extends string, W, X, R, E extends Wa
       readonly run: (world: W, x: X) => R & Evidence<Awaited<R>>;
       readonly seed?: DisallowSeed<NoInfer<R>>;
     }
-  | {
+  | ({
       readonly arb?: never;
       readonly cases?: never;
       readonly run: (world: W) => R & Evidence<Awaited<R>>;
       readonly seed?: DisallowSeed<NoInfer<R>>;
-    }
+    } & RequireNoInput<X>)
 ) & {
-  readonly want: (...args: [NoInfer<X>] extends [void] ? [] : [x: NoInfer<X>]) => WantResult<Awaited<R>, E>;
+  readonly want: (...args: WantArgs<X>) => WantResult<Awaited<R>, E>;
 } & ScenarioBaseOptions<Spec, W> & RejectNever<Awaited<R>, E>;
 
 export const validateHeader = (spec: readonly string[], name: string, kind: string): string => {
