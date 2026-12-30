@@ -89,16 +89,18 @@ export type WalkOptions<R, E extends WantBase<R>, X = void, Spec extends string 
     }
 ) & WalkBaseOptions<Spec> & RejectNever<R, E>;
 
+type NoInferAwaited<R> = [Awaited<R>][Awaited<R> extends unknown ? 0 : never];
+
 export type AsyncUnionWalkOptions<R, E extends Immutable<Awaited<R>>, X = void, Spec extends string = SpecId> = (
   | {
       readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
       readonly run: (ctx: WalkContext, x: X) => R & Evidence<Awaited<R>>;
-      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
+      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInferAwaited<R>, E>;
     }
   | {
       readonly cases?: never;
       readonly run: (ctx: WalkContext) => R & Evidence<Awaited<R>>;
-      readonly want: () => E & Evidence<E> & SyncOnly<E>;
+      readonly want: () => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInferAwaited<R>, E>;
     }
 ) & WalkBaseOptions<Spec> & RejectNever<Awaited<R>, E>;
 
