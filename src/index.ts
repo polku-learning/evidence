@@ -3,7 +3,7 @@ import { afterAll, test } from "vitest";
 import type { TestContext } from "vitest";
 import { arb, type Arb } from "./arb.js";
 import { type BoundaryLease, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
-import { SyncOnlyError, assertEvidenceEqual, isOpaqueInstance, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.js";
+import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, mayHaveOpaqueInputState, prepareCase, stableKey, suppressRejection } from "./compare.js";
 import { isDeepStrictEqual } from "node:util";
 import { validateHeader } from "./types.js";
 import type {
@@ -175,7 +175,7 @@ const runProperty = <Spec extends string, X, R, E extends WantBase<R>>(
       for (let j = i + 1; j < cases.length; j += 1) {
         const a = cases[i];
         const b = cases[j];
-        const opaquePair = a !== b && isOpaqueInstance(a) && isOpaqueInstance(b);
+        const opaquePair = a !== b && mayHaveOpaqueInputState(a) && mayHaveOpaqueInputState(b);
         if (!opaquePair && isDeepStrictEqual(a, b)) throw new RangeError("property() cases requires at least 2 distinct inputs");
       }
     }

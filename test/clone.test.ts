@@ -281,6 +281,25 @@ property({
   want: (secret) => ({ value: secret.read() + 3 }),
 });
 
+class PrivateNativeMap extends Map<string, number> {
+  #secret: number;
+  constructor(secret: number) {
+    super([["same", 0]]);
+    this.#secret = secret;
+  }
+  bump(): number { return ++this.#secret; }
+  read(): number { return this.#secret; }
+  [fc.cloneMethod](): PrivateNativeMap { return new PrivateNativeMap(this.#secret); }
+}
+
+property({
+  cases: [new PrivateNativeMap(1), new PrivateNativeMap(2)],
+  name: "allows explicit clone-protocol native subclasses with distinct hidden finite inputs",
+  run: (input) => ({ value: input.bump() }),
+  spec: ["evidence.clone.private-fields"],
+  want: (input) => ({ value: input.read() + 1 }),
+});
+
 // 11. Built-in mutable containers: Map, Set, Date, RegExp, ArrayBuffer, TypedArray, DataView, Error, URL
 property({
   cases: [

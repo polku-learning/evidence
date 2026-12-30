@@ -2487,6 +2487,10 @@ property({
       constructor(v: number) { this.#value = v; }
       read() { return this.#value; }
     }
+    const hiddenKey = Symbol("opaque");
+    const nestedArray = (v: number) => Object.assign(new Map([["x", n]]), {
+      metadata: Object.defineProperty([0], hiddenKey, { value: new Hidden(v), enumerable: false }),
+    });
     return {
       top: captureMessage(() => assertEvidenceEqual(new Hidden(n), new Hidden(n))) !== "",
       nested: captureMessage(() => assertEvidenceEqual({ h: new Hidden(n) }, { h: new Hidden(n) })) !== "",
@@ -2498,6 +2502,7 @@ property({
         Object.assign(new Set([n]), { metadata: new Hidden(n + 1) }),
         Object.assign(new Set([n]), { metadata: new Hidden(n) })
       )).includes("did not return evidence"),
+      nestedArrayField: captureMessage(() => assertEvidenceEqual(nestedArray(n + 1), nestedArray(n))).includes("did not return evidence"),
       mapEntry: captureMessage(() => assertEvidenceEqual(new Map([["h", new Hidden(n)]]), new Map([["h", new Hidden(n)]]))).includes("did not return evidence"),
       setItem: captureMessage(() => assertEvidenceEqual(new Set([new Hidden(n)]), new Set([new Hidden(n)]))).includes("did not return evidence"),
       publicControl: captureMessage(() => assertEvidenceEqual({ v: n }, { v: n })) === "",
@@ -2508,7 +2513,7 @@ property({
     };
   },
   spec: ["evidence.runtime.opaque-private"],
-  want: () => ({ top: true, nested: true, mapField: true, setField: true, mapEntry: true, setItem: true, publicControl: true, collectionControl: true }),
+  want: () => ({ top: true, nested: true, mapField: true, setField: true, nestedArrayField: true, mapEntry: true, setItem: true, publicControl: true, collectionControl: true }),
 });
 
 property({
