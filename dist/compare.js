@@ -48,16 +48,247 @@ const isScheduler = (v) => typeof v === "object" &&
     typeof v.schedule === "function" &&
     typeof v.waitAll === "function" &&
     typeof v.report === "function";
+const ARRAY_SKIP_KEYS = new Set(["length"]);
+const REGEXP_SKIP_KEYS = new Set(["lastIndex"]);
+const restorePrototype = (source, target, baseProto) => {
+    const proto = Object.getPrototypeOf(source);
+    if (proto !== baseProto) {
+        Object.setPrototypeOf(target, proto);
+    }
+};
+const copyOwnProperties = (source, target, transform, skip) => {
+    for (const key of Reflect.ownKeys(source)) {
+        if (skip?.has(key))
+            continue;
+        const existing = Object.getOwnPropertyDescriptor(target, key);
+        if (existing && !existing.configurable)
+            continue;
+        const desc = Object.getOwnPropertyDescriptor(source, key);
+        if (!desc)
+            continue;
+        if ("value" in desc) {
+            Object.defineProperty(target, key, {
+                ...desc,
+                value: transform(desc.value),
+            });
+        }
+        else {
+            Object.defineProperty(target, key, desc);
+        }
+    }
+};
+const getSchedulerId = (scheduler) => {
+    let id = schedulerIds.get(scheduler);
+    if (id === undefined) {
+        id = nextSchedulerId += 1;
+        schedulerIds.set(scheduler, id);
+    }
+    return id;
+};
+const createSchedulerSentinel = (scheduler) => {
+    const label = `Scheduler#${getSchedulerId(scheduler)}`;
+    return {
+        [inspect.custom]: () => label,
+    };
+};
+const forEachObjectChild = (obj, visit) => {
+    if (obj instanceof Map) {
+        for (const [k, val] of obj.entries()) {
+            if (typeof k === "object" && k !== null)
+                visit(k);
+            if (typeof val === "object" && val !== null)
+                visit(val);
+        }
+    }
+    else if (obj instanceof Set) {
+        for (const item of obj.values()) {
+            if (typeof item === "object" && item !== null)
+                visit(item);
+        }
+    }
+    for (const key of Reflect.ownKeys(obj)) {
+        const desc = Object.getOwnPropertyDescriptor(obj, key);
+        if (desc && "value" in desc && typeof desc.value === "object" && desc.value !== null) {
+            visit(desc.value);
+        }
+    }
+};
+const hasNestedScheduler = (root) => {
+    const seen = new Set([root]);
+    const stack = [root];
+    while (stack.length > 0) {
+        const current = stack.pop();
+        if (!current)
+            continue;
+        let found = false;
+        forEachObjectChild(current, (child) => {
+            if (found)
+                return;
+            if (isScheduler(child)) {
+                found = true;
+                return;
+            }
+            if (!seen.has(child)) {
+                seen.add(child);
+                stack.push(child);
+            }
+        });
+        if (found)
+            return true;
+    }
+    return false;
+};
+const collectSchedulerAncestors = (root) => {
+    const parents = new Map();
+    const seen = new Set([root]);
+    const stack = [root];
+    const schedulers = [];
+    while (stack.length > 0) {
+        const current = stack.pop();
+        if (!current)
+            continue;
+        forEachObjectChild(current, (child) => {
+            let list = parents.get(child);
+            if (!list) {
+                list = [];
+                parents.set(child, list);
+            }
+            list.push(current);
+            if (isScheduler(child)) {
+                if (!seen.has(child)) {
+                    seen.add(child);
+                    schedulers.push(child);
+                }
+                return;
+            }
+            if (!seen.has(child)) {
+                seen.add(child);
+                stack.push(child);
+            }
+        });
+    }
+    const ancestors = new Set();
+    const queue = [...schedulers];
+    while (queue.length > 0) {
+        const node = queue.pop();
+        if (!node)
+            continue;
+        const nodeParents = parents.get(node);
+        if (!nodeParents)
+            continue;
+        for (const parent of nodeParents) {
+            if (!ancestors.has(parent)) {
+                ancestors.add(parent);
+                queue.push(parent);
+            }
+        }
+    }
+    return ancestors;
+};
+const shadowValue = (value, ancestors, seen) => {
+    if (value === null || typeof value !== "object")
+        return value;
+    const cached = seen.get(value);
+    if (cached !== undefined)
+        return cached;
+    if (isScheduler(value)) {
+        const sentinel = createSchedulerSentinel(value);
+        seen.set(value, sentinel);
+        return sentinel;
+    }
+    if (!ancestors.has(value))
+        return value;
+    const transform = (v) => shadowValue(v, ancestors, seen);
+    if (Array.isArray(value)) {
+        const shadow = new Array(value.length);
+        restorePrototype(value, shadow, Array.prototype);
+        seen.set(value, shadow);
+        copyOwnProperties(value, shadow, transform, ARRAY_SKIP_KEYS);
+        return shadow;
+    }
+    if (value instanceof Map) {
+        const shadow = new Map();
+        restorePrototype(value, shadow, Map.prototype);
+        seen.set(value, shadow);
+        for (const [k, v] of value.entries()) {
+            shadow.set(transform(k), transform(v));
+        }
+        copyOwnProperties(value, shadow, transform);
+        return shadow;
+    }
+    if (value instanceof Set) {
+        const shadow = new Set();
+        restorePrototype(value, shadow, Set.prototype);
+        seen.set(value, shadow);
+        for (const item of value.values()) {
+            shadow.add(transform(item));
+        }
+        copyOwnProperties(value, shadow, transform);
+        return shadow;
+    }
+    if (value instanceof Date) {
+        const shadow = new Date(value.getTime());
+        restorePrototype(value, shadow, Date.prototype);
+        seen.set(value, shadow);
+        copyOwnProperties(value, shadow, transform);
+        return shadow;
+    }
+    if (value instanceof RegExp) {
+        const shadow = new RegExp(value.source, value.flags);
+        shadow.lastIndex = value.lastIndex;
+        restorePrototype(value, shadow, RegExp.prototype);
+        seen.set(value, shadow);
+        copyOwnProperties(value, shadow, transform, REGEXP_SKIP_KEYS);
+        return shadow;
+    }
+    if (value instanceof Error) {
+        const shadow = new Error(value.message);
+        Object.setPrototypeOf(shadow, Object.getPrototypeOf(value));
+        seen.set(value, shadow);
+        copyOwnProperties(value, shadow, transform);
+        return shadow;
+    }
+    if (value instanceof URL) {
+        const shadow = new URL(value.href);
+        restorePrototype(value, shadow, URL.prototype);
+        seen.set(value, shadow);
+        copyOwnProperties(value, shadow, transform);
+        return shadow;
+    }
+    if (value instanceof URLSearchParams) {
+        const shadow = new URLSearchParams(value);
+        restorePrototype(value, shadow, URLSearchParams.prototype);
+        seen.set(value, shadow);
+        copyOwnProperties(value, shadow, transform);
+        return shadow;
+    }
+    if (value instanceof WeakMap) {
+        const shadow = new WeakMap();
+        restorePrototype(value, shadow, WeakMap.prototype);
+        seen.set(value, shadow);
+        copyOwnProperties(value, shadow, transform);
+        return shadow;
+    }
+    if (value instanceof WeakSet) {
+        const shadow = new WeakSet();
+        restorePrototype(value, shadow, WeakSet.prototype);
+        seen.set(value, shadow);
+        copyOwnProperties(value, shadow, transform);
+        return shadow;
+    }
+    const shadow = Object.create(Object.getPrototypeOf(value));
+    seen.set(value, shadow);
+    copyOwnProperties(value, shadow, transform);
+    return shadow;
+};
 export const stableKey = (v) => {
     if (isScheduler(v)) {
-        let id = schedulerIds.get(v);
-        if (id === undefined) {
-            id = nextSchedulerId += 1;
-            schedulerIds.set(v, id);
-        }
-        return `Scheduler#${id}`;
+        return `Scheduler#${getSchedulerId(v)}`;
     }
-    return inspect(v, { compact: true, depth: null, maxArrayLength: Infinity, maxStringLength: Infinity, sorted: true });
+    const target = typeof v === "object" && v !== null && hasNestedScheduler(v)
+        ? shadowValue(v, collectSchedulerAncestors(v), new WeakMap())
+        : v;
+    return inspect(target, { compact: true, depth: null, maxArrayLength: Infinity, maxStringLength: Infinity, sorted: true });
 };
 const enterPair = (seen, actual, expected) => {
     let expectedSet = seen.get(actual);
@@ -145,35 +376,6 @@ export const assertEvidenceEqual = (actual, expected, input) => {
     err.showDiff = true;
     throw err;
 };
-const ARRAY_SKIP_KEYS = new Set(["length"]);
-const REGEXP_SKIP_KEYS = new Set(["lastIndex"]);
-const restorePrototype = (source, target, baseProto) => {
-    const proto = Object.getPrototypeOf(source);
-    if (proto !== baseProto) {
-        Object.setPrototypeOf(target, proto);
-    }
-};
-const copyOwnProperties = (source, target, seen, skip) => {
-    for (const key of Reflect.ownKeys(source)) {
-        if (skip?.has(key))
-            continue;
-        const existing = Object.getOwnPropertyDescriptor(target, key);
-        if (existing && !existing.configurable)
-            continue;
-        const desc = Object.getOwnPropertyDescriptor(source, key);
-        if (!desc)
-            continue;
-        if ("value" in desc) {
-            Object.defineProperty(target, key, {
-                ...desc,
-                value: cloneValue(desc.value, seen),
-            });
-        }
-        else {
-            Object.defineProperty(target, key, desc);
-        }
-    }
-};
 const cloneValue = (value, seen) => {
     if (value === null || typeof value !== "object")
         return value;
@@ -187,18 +389,19 @@ const cloneValue = (value, seen) => {
     if (value instanceof WeakMap || value instanceof WeakSet) {
         return value;
     }
+    const cloneChild = (v) => cloneValue(v, seen);
     if (Array.isArray(value)) {
         const copy = new Array(value.length);
         restorePrototype(value, copy, Array.prototype);
         seen.set(value, copy);
-        copyOwnProperties(value, copy, seen, ARRAY_SKIP_KEYS);
+        copyOwnProperties(value, copy, cloneChild, ARRAY_SKIP_KEYS);
         return copy;
     }
     if (value instanceof Date) {
         const copy = new Date(value.getTime());
         restorePrototype(value, copy, Date.prototype);
         seen.set(value, copy);
-        copyOwnProperties(value, copy, seen);
+        copyOwnProperties(value, copy, cloneChild);
         return copy;
     }
     if (value instanceof RegExp) {
@@ -206,7 +409,7 @@ const cloneValue = (value, seen) => {
         copy.lastIndex = value.lastIndex;
         restorePrototype(value, copy, RegExp.prototype);
         seen.set(value, copy);
-        copyOwnProperties(value, copy, seen, REGEXP_SKIP_KEYS);
+        copyOwnProperties(value, copy, cloneChild, REGEXP_SKIP_KEYS);
         return copy;
     }
     if (value instanceof Map) {
@@ -216,7 +419,7 @@ const cloneValue = (value, seen) => {
         for (const [k, v] of value.entries()) {
             copy.set(cloneValue(k, seen), cloneValue(v, seen));
         }
-        copyOwnProperties(value, copy, seen);
+        copyOwnProperties(value, copy, cloneChild);
         return copy;
     }
     if (value instanceof Set) {
@@ -226,21 +429,21 @@ const cloneValue = (value, seen) => {
         for (const v of value.values()) {
             copy.add(cloneValue(v, seen));
         }
-        copyOwnProperties(value, copy, seen);
+        copyOwnProperties(value, copy, cloneChild);
         return copy;
     }
     if (value instanceof ArrayBuffer) {
         const copy = value.slice(0);
         restorePrototype(value, copy, ArrayBuffer.prototype);
         seen.set(value, copy);
-        copyOwnProperties(value, copy, seen);
+        copyOwnProperties(value, copy, cloneChild);
         return copy;
     }
     if (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer) {
         const copy = value.slice(0);
         restorePrototype(value, copy, SharedArrayBuffer.prototype);
         seen.set(value, copy);
-        copyOwnProperties(value, copy, seen);
+        copyOwnProperties(value, copy, cloneChild);
         return copy;
     }
     if (ArrayBuffer.isView(value)) {
@@ -249,45 +452,45 @@ const cloneValue = (value, seen) => {
             const copy = new DataView(bufferCopy, value.byteOffset, value.byteLength);
             restorePrototype(value, copy, DataView.prototype);
             seen.set(value, copy);
-            copyOwnProperties(value, copy, seen);
+            copyOwnProperties(value, copy, cloneChild);
             return copy;
         }
         if (typeof Buffer !== "undefined" && Buffer.isBuffer(value)) {
             const copy = Buffer.from(bufferCopy, value.byteOffset, value.byteLength);
             seen.set(value, copy);
-            copyOwnProperties(value, copy, seen);
+            copyOwnProperties(value, copy, cloneChild);
             return copy;
         }
         const typed = value;
         const copy = new typed.constructor(bufferCopy, typed.byteOffset, typed.length);
         seen.set(value, copy);
-        copyOwnProperties(value, copy, seen);
+        copyOwnProperties(value, copy, cloneChild);
         return copy;
     }
     if (value instanceof Error) {
         const copy = new Error(value.message);
         Object.setPrototypeOf(copy, Object.getPrototypeOf(value));
         seen.set(value, copy);
-        copyOwnProperties(value, copy, seen);
+        copyOwnProperties(value, copy, cloneChild);
         return copy;
     }
     if (value instanceof URL) {
         const copy = new URL(value.href);
         restorePrototype(value, copy, URL.prototype);
         seen.set(value, copy);
-        copyOwnProperties(value, copy, seen);
+        copyOwnProperties(value, copy, cloneChild);
         return copy;
     }
     if (value instanceof URLSearchParams) {
         const copy = new URLSearchParams(value);
         restorePrototype(value, copy, URLSearchParams.prototype);
         seen.set(value, copy);
-        copyOwnProperties(value, copy, seen);
+        copyOwnProperties(value, copy, cloneChild);
         return copy;
     }
     const copy = Object.create(Object.getPrototypeOf(value));
     seen.set(value, copy);
-    copyOwnProperties(value, copy, seen);
+    copyOwnProperties(value, copy, cloneChild);
     return copy;
 };
 export const deepClone = (value) => cloneValue(value, new WeakMap());
