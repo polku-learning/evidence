@@ -4,10 +4,22 @@ const MISSING_RUN_EVIDENCE = "run did not return evidence. Return a concrete val
 const MISSING_WANT_EVIDENCE = "want did not return evidence. Return a concrete expected value on every path.";
 export class SyncOnlyError extends TypeError {
 }
-export const isPromiseLike = (v) => (typeof v === "object" || typeof v === "function") &&
-    v !== null &&
-    "then" in v &&
-    typeof v.then === "function";
+const getThenMethod = (v) => {
+    if ((typeof v !== "object" && typeof v !== "function") || v === null || !("then" in v)) {
+        return undefined;
+    }
+    const then = v.then;
+    return typeof then === "function" ? then : undefined;
+};
+export const isPromiseLike = (v) => getThenMethod(v) !== undefined;
+const suppressRejectionWithThen = (value, then) => {
+    try {
+        Reflect.apply(then, value, [undefined, () => { }]);
+    }
+    catch {
+        // Ignore custom thenables whose `then` method throws.
+    }
+};
 export const suppressRejection = (value) => {
     try {
         value.then(undefined, () => { });
@@ -22,11 +34,7 @@ const isPlainObject = (v) => {
     const p = Object.getPrototypeOf(v);
     return p === Object.prototype || p === null;
 };
-export const assertValidEvidence = (v, phase) => {
-    if (isPromiseLike(v)) {
-        suppressRejection(v);
-        throw new SyncOnlyError(phase === "want" ? "want() must be synchronous" : "run() must be synchronous");
-    }
+const assertValidEvidenceShape = (v, phase) => {
     const msg = phase === "run" ? MISSING_RUN_EVIDENCE : MISSING_WANT_EVIDENCE;
     if (v === undefined ||
         v === null ||
@@ -37,6 +45,14 @@ export const assertValidEvidence = (v, phase) => {
         (isPlainObject(v) && Object.keys(v).length === 0)) {
         throw new Error(msg);
     }
+};
+export const assertValidEvidence = (v, phase) => {
+    const then = getThenMethod(v);
+    if (then !== undefined) {
+        suppressRejectionWithThen(v, then);
+        throw new SyncOnlyError(phase === "want" ? "want() must be synchronous" : "run() must be synchronous");
+    }
+    assertValidEvidenceShape(v, phase);
 };
 const show = (v) => inspect(v, { compact: false, depth: null, sorted: true });
 const inline = (v) => inspect(v, { compact: true, depth: 3, sorted: true });
@@ -124,10 +140,14 @@ const collectDiffs = (actual, expected, path, out, seen = new WeakMap()) => {
     out.push(`  ${path}: expected ${inline(expected)}, received ${inline(actual)}`);
 };
 export const assertEvidenceEqual = (actual, expected, input) => {
-    if (isPromiseLike(expected))
-        suppressRejection(expected);
+    const expectedThen = getThenMethod(expected);
+    if (expectedThen !== undefined)
+        suppressRejectionWithThen(expected, expectedThen);
     assertValidEvidence(actual, "run");
-    assertValidEvidence(expected, "want");
+    if (expectedThen !== undefined) {
+        throw new SyncOnlyError("want() must be synchronous");
+    }
+    assertValidEvidenceShape(expected, "want");
     if (isDeepStrictEqual(actual, expected))
         return;
     const diffs = [];
