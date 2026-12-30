@@ -6,7 +6,7 @@ import type { Locator, Page, TestInfo } from "@playwright/test";
 import { assertEvidenceEqual, prepareCase } from "./compare.js";
 import type { SpecId } from "./index.js";
 import { validateHeader } from "./types.js";
-import type { Evidence, Immutable, NoExtraKeys, NonEmptySpec, RejectAnyRun, RejectNever, SyncOnly, ValidSpecArgs, WantBase } from "./types.js";
+import type { Evidence, Immutable, NoExtraKeys, NonEmptySpec, RejectAnyRun, RejectNever, SyncOnly, ValidSpecArgs, WantBase, WantResult } from "./types.js";
 
 const CURRENT_FILE = fileURLToPath(import.meta.url);
 const localRequire = createRequire(import.meta.url);
@@ -173,12 +173,12 @@ export type WalkOptions<R, E extends WantBase<R>, X = void, Spec extends string 
   | {
       readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
       readonly run: (ctx: WalkContext, x: X) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
-      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoInfer<NoExtraKeys<R, E>>;
+      readonly want: (x: X) => WantResult<R, E>;
     }
   | {
       readonly cases?: never;
       readonly run: (ctx: WalkContext) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
-      readonly want: () => E & Evidence<E> & SyncOnly<E> & NoInfer<NoExtraKeys<R, E>>;
+      readonly want: () => WantResult<R, E>;
     }
 ) & WalkBaseOptions<Spec> & RejectNever<R, E> & RejectAnyRun<R>;
 
@@ -186,12 +186,12 @@ export type AsyncUnionWalkOptions<R, E extends Immutable<Awaited<R>>, X = void, 
   | {
       readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
       readonly run: (ctx: WalkContext, x: X) => R & Evidence<Awaited<R>>;
-      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoInfer<NoExtraKeys<Awaited<R>, E>>;
+      readonly want: (x: X) => WantResult<Awaited<R>, E>;
     }
   | {
       readonly cases?: never;
       readonly run: (ctx: WalkContext) => R & Evidence<Awaited<R>>;
-      readonly want: () => E & Evidence<E> & SyncOnly<E> & NoInfer<NoExtraKeys<Awaited<R>, E>>;
+      readonly want: () => WantResult<Awaited<R>, E>;
     }
 ) & WalkBaseOptions<Spec> & RejectNever<Awaited<R>, E>;
 

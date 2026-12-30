@@ -397,7 +397,7 @@ scenario({
       });
       try {
         if (item.kind === "single") {
-          walk({
+          walkFromEval({
             name: "single throwing thenable want",
             run: () => ({ value: 1 }),
             spec: ["evidence.playwright.sync-only"],
@@ -407,7 +407,7 @@ scenario({
             }) as unknown as () => { readonly value: number },
           });
         } else {
-          walk({
+          walkFromEval({
             cases: [1],
             name: "cases throwing thenable want",
             run: (_ctx, n) => ({ value: n }),
