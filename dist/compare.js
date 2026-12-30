@@ -594,8 +594,8 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
     return copy;
 };
 export const deepClone = (value) => cloneValue(value, new WeakMap());
-export const prepareCase = (input, want) => {
-    const sample = cloneValue(input, new WeakMap(), true);
+export const prepareCase = (input, want, source) => {
+    const sample = cloneValue(input, new WeakMap(), source === "arb");
     const expectedInput = deepClone(input);
     return {
         sample,

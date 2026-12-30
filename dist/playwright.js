@@ -235,7 +235,7 @@ function runWalk(options, defaultCaller) {
             index += 1;
             registerPlaywrightTest(pw, `${title} [case ${index}]`, async ({ page }, testInfo) => {
                 const ctx = { dom, page, testInfo: createWalkTestInfo(testInfo) };
-                const { sample, check } = prepareCase(input, want);
+                const { sample, check } = prepareCase(input, want, "cases");
                 check(await run(ctx, sample));
             }, options.timeout, options.caller ?? defaultCaller, runWalk);
         }

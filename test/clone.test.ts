@@ -177,6 +177,56 @@ class AddCommand implements fc.Command<{ total: number }, { total: number }> {
   }
 }
 
+const finiteReplayable = (seed: number) => {
+  const commands = fc.sample(
+    arb.commands([fc.constant(new AddCommand(1))], { maxCommands: 8 }),
+    { seed, numRuns: 20 }
+  ).find((value) => [...value].length > 0);
+  const scheduler = fc.sample(arb.scheduler(), { seed, numRuns: 1 })[0];
+  if (commands === undefined || scheduler === undefined) {
+    throw new Error("Expected nonempty finite replayable fixture");
+  }
+  return { seed, commands, scheduler, initialCommandText: commands.toString() };
+};
+const ownedReplayables = [finiteReplayable(124), finiteReplayable(125)] as const;
+const originalsUnchanged = () => ownedReplayables.every(
+  ({ commands, scheduler, initialCommandText }) =>
+    commands.toString() === initialCommandText && scheduler.report().length === 0
+);
+
+property({
+  cases: ownedReplayables,
+  name: "finite property keeps caller-owned CommandsIterable unmodified",
+  run: ({ commands }) => {
+    const model = { total: 0 };
+    const real = { total: 0 };
+    arb.modelRun(() => ({ model, real }), commands);
+    return { count: real.total, originalUnchanged: originalsUnchanged() };
+  },
+  spec: ["evidence.clone.finite-replayables"],
+  want: ({ commands }) => ({ count: [...commands].length, originalUnchanged: true }),
+});
+
+scenario({
+  boundary: cloneBoundary,
+  cases: ownedReplayables,
+  name: "finite scenario isolates caller-owned CommandsIterable and Scheduler",
+  run: async (_world, { commands, scheduler }) => {
+    const model = { total: 0 };
+    const real = { total: 0 };
+    arb.modelRun(() => ({ model, real }), commands);
+    const pending = scheduler.schedule(Promise.resolve("done"));
+    await scheduler.waitAll();
+    return {
+      count: real.total,
+      scheduled: await pending,
+      originalUnchanged: originalsUnchanged(),
+    };
+  },
+  spec: ["evidence.clone.finite-replayables"],
+  want: ({ commands }) => ({ count: [...commands].length, scheduled: "done", originalUnchanged: true }),
+});
+
 property({
   arb: arb.commands(
     [arb.integer({ max: 50, min: 1 }).map((n) => new AddCommand(n))],
@@ -348,7 +398,7 @@ property({
     const bufferView: unknown = Reflect.get(fromBuffer, "view");
     const viewFirst = deepClone({ view, buffer });
     const bufferFirst = deepClone({ buffer, view });
-    const sampleCase = prepareCase(view, () => ({ sameView: true }));
+    const sampleCase = prepareCase(view, () => ({ sameView: true }), "cases");
     sampleCase.check({ sameView: sampleCase.sample === Reflect.get(sampleCase.sample.buffer, "view") });
 
     new Uint8Array(viewFirst.view.buffer)[0] = 8;
@@ -636,7 +686,7 @@ property({
   name: "keeps original input unmutated for assertEvidenceEqual failure diffs",
   run: (n) => {
     const original = { nested: { count: n } };
-    const { check, sample } = prepareCase(original, (x) => ({ count: x.nested.count }));
+    const { check, sample } = prepareCase(original, (x) => ({ count: x.nested.count }), "cases");
     sample.nested.count = 999;
     let message = "";
     try {
@@ -979,7 +1029,7 @@ property({
             const r = { total: 0 };
             arb.modelRun(() => ({ model: m, real: r }), expectedCmds);
             return { diff: 0, total: m.total };
-          });
+          }, "arb");
           const m = { total: 0 };
           const r = { total: 0 };
           arb.modelRun(() => ({ model: m, real: r }), sample);
@@ -1018,7 +1068,7 @@ scenario({
           const initialTouched = input.meta.touched;
           const { sample, check } = prepareCase(input, (expected) => {
             return { diff: 0, touched: expected.meta.touched };
-          });
+          }, "arb");
           sample.meta.touched = !initialTouched;
           const m = { total: 0 };
           const r = { total: 0 };
@@ -1043,7 +1093,7 @@ scenario({
           const { sample, check } = prepareCase(input, (expected) => {
             wantInitialCount = expected.s.count();
             return { count: 999, tag: expected.tag };
-          });
+          }, "arb");
           const p = sample.s.schedule(Promise.resolve("done"));
           await sample.s.waitAll();
           await p;

@@ -45,10 +45,10 @@ export type CheckHelperExports = {
 export const createOptionalBoundary = <K extends string, W>(
   kind: K & ValidSpec<K>,
   open: () => W | Promise<W>,
-  close?: ((world: W) => void | Promise<void>) | undefined
-): RuntimeBoundary<K, W> => {
+  close?: ((world: Awaited<W>) => void | Promise<void>) | undefined
+): RuntimeBoundary<K, Awaited<W>> => {
   const opts: BoundaryOptions<K, W> = { close, kind, open };
-  const token: HarnessRuntimeBoundary<K, W> = mintRuntimeBoundary(opts);
+  const token: HarnessRuntimeBoundary<K, Awaited<W>> = mintRuntimeBoundary(opts);
   return token;
 };
 

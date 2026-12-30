@@ -6,6 +6,7 @@ import { beforeAll, describe } from "vitest";
 import { enterBoundary, getController, leaveBoundary } from "../src/boundary-store.js";
 import { assertEvidenceEqual, assertValidEvidence, stableKey } from "../src/compare.js";
 import { mintRuntimeBoundary } from "../src/harness.js";
+import type { ValidSpec } from "../src/harness.js";
 import { arb, property, scenario } from "../src/index.js";
 import { walk } from "../src/playwright.js";
 import type { RuntimeBoundary } from "../src/index.js";
@@ -2066,4 +2067,40 @@ scenario({
     hasThen: false,
     id: 7,
   }),
+});
+
+const wrapResolvedBoundary = <K extends string, W>(
+  kind: K & ValidSpec<K>,
+  open: () => W,
+  close: (world: Awaited<W>) => void
+): RuntimeBoundary<K, Awaited<W>> => mintRuntimeBoundary<K, W>({ kind, open, close });
+
+const genericAsyncBoundary = wrapResolvedBoundary(
+  "generic-async-world",
+  () => Promise.resolve({ id: 11 }),
+  (world) => {
+    if (world.id !== 11) throw new Error("close did not receive the resolved generic world");
+  }
+);
+
+scenario({
+  boundary: genericAsyncBoundary,
+  name: "generic boundary adapter receives only its resolved async world in run and close",
+  run: (world) => ({ id: world.id }),
+  spec: ["evidence.runtime.generic-resolved-world"],
+  want: () => ({ id: 11 }),
+});
+
+const mutableBoundaryOptions = {
+  kind: "captured-open",
+  open: () => ({ id: 1 }),
+};
+const capturedOpenBoundary = mintRuntimeBoundary(mutableBoundaryOptions);
+mutableBoundaryOptions.open = () => ({ id: 2 });
+scenario({
+  boundary: capturedOpenBoundary,
+  name: "minted boundary retains its captured open operation",
+  run: (world) => ({ id: world.id }),
+  spec: ["evidence.runtime.captured-open"],
+  want: () => ({ id: 1 }),
 });

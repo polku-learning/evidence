@@ -659,8 +659,8 @@ const cloneValue = <T>(
 
 export const deepClone = <T>(value: T): T => cloneValue(value, new WeakMap<object, unknown>());
 
-export const prepareCase = <X>(input: X, want: (value: X) => unknown) => {
-  const sample = cloneValue(input, new WeakMap<object, unknown>(), true);
+export const prepareCase = <X>(input: X, want: (value: X) => unknown, source: "cases" | "arb") => {
+  const sample = cloneValue(input, new WeakMap<object, unknown>(), source === "arb");
   const expectedInput = deepClone(input);
   return {
     sample,
