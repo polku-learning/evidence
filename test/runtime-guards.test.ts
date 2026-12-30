@@ -2490,11 +2490,25 @@ property({
     return {
       top: captureMessage(() => assertEvidenceEqual(new Hidden(n), new Hidden(n))) !== "",
       nested: captureMessage(() => assertEvidenceEqual({ h: new Hidden(n) }, { h: new Hidden(n) })) !== "",
+      mapField: captureMessage(() => assertEvidenceEqual(
+        Object.assign(new Map([["x", n]]), { metadata: new Hidden(n + 1) }),
+        Object.assign(new Map([["x", n]]), { metadata: new Hidden(n) })
+      )).includes("did not return evidence"),
+      setField: captureMessage(() => assertEvidenceEqual(
+        Object.assign(new Set([n]), { metadata: new Hidden(n + 1) }),
+        Object.assign(new Set([n]), { metadata: new Hidden(n) })
+      )).includes("did not return evidence"),
+      mapEntry: captureMessage(() => assertEvidenceEqual(new Map([["h", new Hidden(n)]]), new Map([["h", new Hidden(n)]]))).includes("did not return evidence"),
+      setItem: captureMessage(() => assertEvidenceEqual(new Set([new Hidden(n)]), new Set([new Hidden(n)]))).includes("did not return evidence"),
       publicControl: captureMessage(() => assertEvidenceEqual({ v: n }, { v: n })) === "",
+      collectionControl: captureMessage(() => assertEvidenceEqual(
+        Object.assign(new Map([["x", n]]), { metadata: { v: n } }),
+        Object.assign(new Map([["x", n]]), { metadata: { v: n } })
+      )) === "",
     };
   },
   spec: ["evidence.runtime.opaque-private"],
-  want: () => ({ top: true, nested: true, publicControl: true }),
+  want: () => ({ top: true, nested: true, mapField: true, setField: true, mapEntry: true, setItem: true, publicControl: true, collectionControl: true }),
 });
 
 property({
@@ -2538,6 +2552,33 @@ property({
   }),
   spec: ["evidence.runtime.duplicate-only"],
   want: () => ({ message: 'property() cases requires at least 2 distinct inputs' }),
+});
+
+property({
+  cases: ["date", "map", "set", "null-prototype", "array"] as const,
+  name: "rejects duplicate-only finite cases for ordinary observable native and record values",
+  run: (kind) => {
+    const make = () => {
+      switch (kind) {
+        case "date": return new Date(0);
+        case "map": return new Map([["x", 3]]);
+        case "set": return new Set([3]);
+        case "null-prototype": return Object.create(null) as Record<string, never>;
+        case "array": return [];
+      }
+    };
+    return {
+      message: captureMessage(() => property({
+        cases: [make(), make()],
+        name: "duplicate-native",
+        run: () => ({ ok: 1 }),
+        want: () => ({ ok: 1 }),
+        spec: ["evidence.runtime.duplicate-native"],
+      })),
+    };
+  },
+  spec: ["evidence.runtime.duplicate-only"],
+  want: () => ({ message: "property() cases requires at least 2 distinct inputs" }),
 });
 
 scenario({

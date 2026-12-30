@@ -375,6 +375,14 @@ type _AssertImmutableNestedMoney = Assert<
 >;
 
 property({
+  cases: [new Date(0), new Date(1)],
+  name: "accepts two distinct ordinary native finite inputs",
+  run: (input) => ({ milliseconds: input.getTime() }),
+  spec: ["evidence.prop.native"],
+  want: (input) => ({ milliseconds: input.getTime() }),
+});
+
+property({
   cases: [100, 250],
   name: "preserves nominal class instances at the top level",
   run: (n) => new Money("USD", n),

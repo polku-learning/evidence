@@ -2,7 +2,7 @@ import * as fc from "fast-check";
 import { afterAll, test } from "vitest";
 import { arb } from "./arb.js";
 import { enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
-import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.js";
+import { SyncOnlyError, assertEvidenceEqual, isOpaqueInstance, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.js";
 import { isDeepStrictEqual } from "node:util";
 import { validateHeader } from "./types.js";
 const MIN_DISTINCT = 20;
@@ -143,8 +143,8 @@ const runProperty = (options) => {
             for (let j = i + 1; j < cases.length; j += 1) {
                 const a = cases[i];
                 const b = cases[j];
-                const opaquePair = typeof a === "object" && typeof b === "object" && a !== null && b !== null && a !== b && Reflect.ownKeys(a).filter((k) => Object.getOwnPropertyDescriptor(a, k)?.enumerable).length === 0 && Reflect.ownKeys(b).filter((k) => Object.getOwnPropertyDescriptor(b, k)?.enumerable).length === 0 && Object.getPrototypeOf(a) !== Object.prototype && Object.getPrototypeOf(b) !== Object.prototype;
-                if (!opaquePair && isDeepStrictEqual(cases[i], cases[j]))
+                const opaquePair = a !== b && isOpaqueInstance(a) && isOpaqueInstance(b);
+                if (!opaquePair && isDeepStrictEqual(a, b))
                     throw new RangeError("property() cases requires at least 2 distinct inputs");
             }
         }

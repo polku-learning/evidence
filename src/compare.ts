@@ -55,6 +55,9 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => {
 const isBuiltinObservable = (v: object): boolean =>
   types.isDate(v) || types.isRegExp(v) || types.isMap(v) || types.isSet(v) || types.isWeakMap(v) || types.isWeakSet(v) || types.isNativeError(v) || types.isArrayBuffer(v) || types.isSharedArrayBuffer(v) || ArrayBuffer.isView(v) || (v instanceof URL) || (v instanceof URLSearchParams) || types.isNumberObject(v) || types.isStringObject(v) || types.isBooleanObject(v) || types.isSymbolObject(v) || types.isBigIntObject(v);
 const enumerableOwnKeys = (v: object): PropertyKey[] => Reflect.ownKeys(v).filter((k) => Object.getOwnPropertyDescriptor(v, k)?.enumerable);
+export const isOpaqueInstance = (v: unknown): boolean =>
+  typeof v === "object" && v !== null && !Array.isArray(v) &&
+  !isPlainObject(v) && !isBuiltinObservable(v) && enumerableOwnKeys(v).length === 0;
 const containsOpaqueInstance = (root: unknown): boolean => {
   const seen = new WeakSet<object>();
   const walk = (value: unknown): boolean => {
@@ -62,9 +65,12 @@ const containsOpaqueInstance = (root: unknown): boolean => {
     if (seen.has(value)) return false;
     seen.add(value);
     if (Array.isArray(value)) return enumerableOwnKeys(value).some((key) => walk(((value as unknown) as Record<PropertyKey, unknown>)[key]));
-    if (types.isMap(value)) { for (const [k, val] of Map.prototype.entries.call(value)) if (walk(k) || walk(val)) return true; return false; }
-    if (types.isSet(value)) { for (const item of Set.prototype.values.call(value)) if (walk(item)) return true; return false; }
-    if (!isPlainObject(value) && !isBuiltinObservable(value) && enumerableOwnKeys(value).length === 0) return true;
+    if (types.isMap(value)) {
+      for (const [k, val] of Map.prototype.entries.call(value)) if (walk(k) || walk(val)) return true;
+    } else if (types.isSet(value)) {
+      for (const item of Set.prototype.values.call(value)) if (walk(item)) return true;
+    }
+    if (isOpaqueInstance(value)) return true;
     for (const key of Reflect.ownKeys(value)) { const desc = Object.getOwnPropertyDescriptor(value, key); if (desc && "value" in desc && walk(desc.value)) return true; }
     return false;
   };

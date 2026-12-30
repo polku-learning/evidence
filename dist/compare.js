@@ -44,6 +44,8 @@ const isPlainObject = (v) => {
 };
 const isBuiltinObservable = (v) => types.isDate(v) || types.isRegExp(v) || types.isMap(v) || types.isSet(v) || types.isWeakMap(v) || types.isWeakSet(v) || types.isNativeError(v) || types.isArrayBuffer(v) || types.isSharedArrayBuffer(v) || ArrayBuffer.isView(v) || (v instanceof URL) || (v instanceof URLSearchParams) || types.isNumberObject(v) || types.isStringObject(v) || types.isBooleanObject(v) || types.isSymbolObject(v) || types.isBigIntObject(v);
 const enumerableOwnKeys = (v) => Reflect.ownKeys(v).filter((k) => Object.getOwnPropertyDescriptor(v, k)?.enumerable);
+export const isOpaqueInstance = (v) => typeof v === "object" && v !== null && !Array.isArray(v) &&
+    !isPlainObject(v) && !isBuiltinObservable(v) && enumerableOwnKeys(v).length === 0;
 const containsOpaqueInstance = (root) => {
     const seen = new WeakSet();
     const walk = (value) => {
@@ -58,15 +60,13 @@ const containsOpaqueInstance = (root) => {
             for (const [k, val] of Map.prototype.entries.call(value))
                 if (walk(k) || walk(val))
                     return true;
-            return false;
         }
-        if (types.isSet(value)) {
+        else if (types.isSet(value)) {
             for (const item of Set.prototype.values.call(value))
                 if (walk(item))
                     return true;
-            return false;
         }
-        if (!isPlainObject(value) && !isBuiltinObservable(value) && enumerableOwnKeys(value).length === 0)
+        if (isOpaqueInstance(value))
             return true;
         for (const key of Reflect.ownKeys(value)) {
             const desc = Object.getOwnPropertyDescriptor(value, key);
