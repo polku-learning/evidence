@@ -62,7 +62,32 @@ const hasObservedElement = (arr: readonly unknown[]): boolean => {
   return false;
 };
 
+
+const containsThenable = (value: unknown, seen: WeakSet<object> = new WeakSet()): boolean => {
+  if (value === null || typeof value !== "object") return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (getThenMethod(value) !== undefined) return true;
+  if (value instanceof Map) {
+    for (const [k, v] of Map.prototype.entries.call(value)) {
+      if (containsThenable(k, seen) || containsThenable(v, seen)) return true;
+    }
+  } else if (value instanceof Set) {
+    for (const item of Set.prototype.values.call(value)) {
+      if (containsThenable(item, seen)) return true;
+    }
+  }
+  for (const key of Reflect.ownKeys(value)) {
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    if (desc && "value" in desc && containsThenable(desc.value, seen)) return true;
+  }
+  return false;
+};
+
 const assertValidEvidenceShape = (v: unknown, phase: "run" | "want"): void => {
+  if (containsThenable(v)) {
+    throw new SyncOnlyError(phase === "want" ? "want() must be synchronous" : "run() must be synchronous");
+  }
   const msg = phase === "run" ? MISSING_RUN_EVIDENCE : MISSING_WANT_EVIDENCE;
   if (
     v === undefined ||
@@ -81,6 +106,11 @@ export const assertValidEvidence = (v: unknown, phase: "run" | "want"): void => 
   const then = getThenMethod(v);
   if (then !== undefined) {
     suppressRejectionWithThen(v, then);
+    throw new SyncOnlyError(
+      phase === "want" ? "want() must be synchronous" : "run() must be synchronous"
+    );
+  }
+  if (containsThenable(v)) {
     throw new SyncOnlyError(
       phase === "want" ? "want() must be synchronous" : "run() must be synchronous"
     );
@@ -204,6 +234,16 @@ const cloneBoxedPrimitive = (value: object): { readonly baseProto: object; reado
 
 const ARRAY_SKIP_KEYS = new Set<PropertyKey>(["length"]);
 const REGEXP_SKIP_KEYS = new Set<PropertyKey>(["lastIndex"]);
+
+const preserveIntegrity = (source: object, target: object): void => {
+  if (Object.isFrozen(source)) {
+    Object.freeze(target);
+  } else if (Object.isSealed(source)) {
+    Object.seal(target);
+  } else if (!Object.isExtensible(source)) {
+    Object.preventExtensions(target);
+  }
+};
 
 const restorePrototype = (source: object, target: object, baseProto: object): void => {
   const proto: unknown = Object.getPrototypeOf(source);
@@ -588,6 +628,7 @@ const cloneValue = <T>(
     restorePrototype(value, copy, Array.prototype);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild, ARRAY_SKIP_KEYS);
+    preserveIntegrity(value, copy);
     return copy as unknown as T;
   }
 
@@ -596,6 +637,7 @@ const cloneValue = <T>(
     restorePrototype(value, copy, Date.prototype);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
+    preserveIntegrity(value, copy);
     return copy as unknown as T;
   }
 
@@ -605,6 +647,7 @@ const cloneValue = <T>(
     restorePrototype(value, copy, RegExp.prototype);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild, REGEXP_SKIP_KEYS);
+    preserveIntegrity(value, copy);
     return copy as unknown as T;
   }
 
@@ -616,6 +659,7 @@ const cloneValue = <T>(
       Map.prototype.set.call(copy, cloneValue(k, seen, preserveReplayables), cloneValue(v, seen, preserveReplayables));
     }
     copyOwnProperties(value, copy, cloneChild);
+    preserveIntegrity(value, copy);
     return copy as unknown as T;
   }
 
@@ -627,6 +671,7 @@ const cloneValue = <T>(
       Set.prototype.add.call(copy, cloneValue(v, seen, preserveReplayables));
     }
     copyOwnProperties(value, copy, cloneChild);
+    preserveIntegrity(value, copy);
     return copy as unknown as T;
   }
 
@@ -662,6 +707,7 @@ const cloneValue = <T>(
     restorePrototype(value, copy, SharedArrayBuffer.prototype);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
+    preserveIntegrity(value, copy);
     return copy as unknown as T;
   }
 
@@ -692,6 +738,7 @@ const cloneValue = <T>(
       restorePrototype(value, copy, DataView.prototype);
       seen.set(value, copy);
       copyOwnProperties(value, copy, cloneChild);
+      preserveIntegrity(value, copy);
       return copy as unknown as T;
     }
     const tag = intrinsic<unknown>(Symbol.toStringTag);
@@ -708,6 +755,7 @@ const cloneValue = <T>(
     restorePrototype(value, copy, Object.getPrototypeOf(copy) as object);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
+    preserveIntegrity(value, copy);
     return copy as unknown as T;
   }
 
@@ -716,6 +764,7 @@ const cloneValue = <T>(
     Object.setPrototypeOf(copy, Object.getPrototypeOf(value) as object | null);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
+    preserveIntegrity(value, copy);
     return copy as unknown as T;
   }
 
@@ -724,6 +773,7 @@ const cloneValue = <T>(
     restorePrototype(value, copy, URL.prototype);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
+    preserveIntegrity(value, copy);
     return copy as unknown as T;
   }
 
@@ -732,6 +782,7 @@ const cloneValue = <T>(
     restorePrototype(value, copy, URLSearchParams.prototype);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
+    preserveIntegrity(value, copy);
     return copy as unknown as T;
   }
 
@@ -740,12 +791,14 @@ const cloneValue = <T>(
     restorePrototype(value, boxed.copy, boxed.baseProto);
     seen.set(value, boxed.copy);
     copyOwnProperties(value, boxed.copy, cloneChild);
+    preserveIntegrity(value, boxed.copy);
     return boxed.copy as T;
   }
 
   const copy = Object.create(Object.getPrototypeOf(value) as object | null) as object;
   seen.set(value, copy);
   copyOwnProperties(value, copy, cloneChild);
+  preserveIntegrity(value, copy);
   return copy as T;
 };
 

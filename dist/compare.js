@@ -51,7 +51,37 @@ const hasObservedElement = (arr) => {
     }
     return false;
 };
+const containsThenable = (value, seen = new WeakSet()) => {
+    if (value === null || typeof value !== "object")
+        return false;
+    if (seen.has(value))
+        return false;
+    seen.add(value);
+    if (getThenMethod(value) !== undefined)
+        return true;
+    if (value instanceof Map) {
+        for (const [k, v] of Map.prototype.entries.call(value)) {
+            if (containsThenable(k, seen) || containsThenable(v, seen))
+                return true;
+        }
+    }
+    else if (value instanceof Set) {
+        for (const item of Set.prototype.values.call(value)) {
+            if (containsThenable(item, seen))
+                return true;
+        }
+    }
+    for (const key of Reflect.ownKeys(value)) {
+        const desc = Object.getOwnPropertyDescriptor(value, key);
+        if (desc && "value" in desc && containsThenable(desc.value, seen))
+            return true;
+    }
+    return false;
+};
 const assertValidEvidenceShape = (v, phase) => {
+    if (containsThenable(v)) {
+        throw new SyncOnlyError(phase === "want" ? "want() must be synchronous" : "run() must be synchronous");
+    }
     const msg = phase === "run" ? MISSING_RUN_EVIDENCE : MISSING_WANT_EVIDENCE;
     if (v === undefined ||
         v === null ||
@@ -67,6 +97,9 @@ export const assertValidEvidence = (v, phase) => {
     const then = getThenMethod(v);
     if (then !== undefined) {
         suppressRejectionWithThen(v, then);
+        throw new SyncOnlyError(phase === "want" ? "want() must be synchronous" : "run() must be synchronous");
+    }
+    if (containsThenable(v)) {
         throw new SyncOnlyError(phase === "want" ? "want() must be synchronous" : "run() must be synchronous");
     }
     assertValidEvidenceShape(v, phase);
@@ -167,6 +200,17 @@ const cloneBoxedPrimitive = (value) => {
 };
 const ARRAY_SKIP_KEYS = new Set(["length"]);
 const REGEXP_SKIP_KEYS = new Set(["lastIndex"]);
+const preserveIntegrity = (source, target) => {
+    if (Object.isFrozen(source)) {
+        Object.freeze(target);
+    }
+    else if (Object.isSealed(source)) {
+        Object.seal(target);
+    }
+    else if (!Object.isExtensible(source)) {
+        Object.preventExtensions(target);
+    }
+};
 const restorePrototype = (source, target, baseProto) => {
     const proto = Object.getPrototypeOf(source);
     if (proto !== baseProto) {
@@ -527,6 +571,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
         restorePrototype(value, copy, Array.prototype);
         seen.set(value, copy);
         copyOwnProperties(value, copy, cloneChild, ARRAY_SKIP_KEYS);
+        preserveIntegrity(value, copy);
         return copy;
     }
     if (types.isDate(value)) {
@@ -534,6 +579,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
         restorePrototype(value, copy, Date.prototype);
         seen.set(value, copy);
         copyOwnProperties(value, copy, cloneChild);
+        preserveIntegrity(value, copy);
         return copy;
     }
     if (types.isRegExp(value)) {
@@ -542,6 +588,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
         restorePrototype(value, copy, RegExp.prototype);
         seen.set(value, copy);
         copyOwnProperties(value, copy, cloneChild, REGEXP_SKIP_KEYS);
+        preserveIntegrity(value, copy);
         return copy;
     }
     if (types.isMap(value)) {
@@ -552,6 +599,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
             Map.prototype.set.call(copy, cloneValue(k, seen, preserveReplayables), cloneValue(v, seen, preserveReplayables));
         }
         copyOwnProperties(value, copy, cloneChild);
+        preserveIntegrity(value, copy);
         return copy;
     }
     if (types.isSet(value)) {
@@ -562,6 +610,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
             Set.prototype.add.call(copy, cloneValue(v, seen, preserveReplayables));
         }
         copyOwnProperties(value, copy, cloneChild);
+        preserveIntegrity(value, copy);
         return copy;
     }
     if (types.isArrayBuffer(value)) {
@@ -589,6 +638,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
         restorePrototype(value, copy, SharedArrayBuffer.prototype);
         seen.set(value, copy);
         copyOwnProperties(value, copy, cloneChild);
+        preserveIntegrity(value, copy);
         return copy;
     }
     if (ArrayBuffer.isView(value)) {
@@ -617,6 +667,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
             restorePrototype(value, copy, DataView.prototype);
             seen.set(value, copy);
             copyOwnProperties(value, copy, cloneChild);
+            preserveIntegrity(value, copy);
             return copy;
         }
         const tag = intrinsic(Symbol.toStringTag);
@@ -630,6 +681,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
         restorePrototype(value, copy, Object.getPrototypeOf(copy));
         seen.set(value, copy);
         copyOwnProperties(value, copy, cloneChild);
+        preserveIntegrity(value, copy);
         return copy;
     }
     if (types.isNativeError(value)) {
@@ -637,6 +689,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
         Object.setPrototypeOf(copy, Object.getPrototypeOf(value));
         seen.set(value, copy);
         copyOwnProperties(value, copy, cloneChild);
+        preserveIntegrity(value, copy);
         return copy;
     }
     if (value instanceof URL) {
@@ -644,6 +697,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
         restorePrototype(value, copy, URL.prototype);
         seen.set(value, copy);
         copyOwnProperties(value, copy, cloneChild);
+        preserveIntegrity(value, copy);
         return copy;
     }
     if (value instanceof URLSearchParams) {
@@ -651,6 +705,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
         restorePrototype(value, copy, URLSearchParams.prototype);
         seen.set(value, copy);
         copyOwnProperties(value, copy, cloneChild);
+        preserveIntegrity(value, copy);
         return copy;
     }
     const boxed = cloneBoxedPrimitive(value);
@@ -658,11 +713,13 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
         restorePrototype(value, boxed.copy, boxed.baseProto);
         seen.set(value, boxed.copy);
         copyOwnProperties(value, boxed.copy, cloneChild);
+        preserveIntegrity(value, boxed.copy);
         return boxed.copy;
     }
     const copy = Object.create(Object.getPrototypeOf(value));
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
+    preserveIntegrity(value, copy);
     return copy;
 };
 export const deepClone = (value) => cloneValue(value, new WeakMap());
