@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { runInThisContext } from "node:vm";
 import { vi } from "vitest";
 import { mintRuntimeBoundary } from "../src/harness.js";
 import { scenario } from "../src/index.js";
@@ -138,7 +139,9 @@ scenario({
           () => localPw
         );
       }
-      cwdCreateRequireCalls += 1;
+      if (targetStr.endsWith("package.json")) {
+        cwdCreateRequireCalls += 1;
+      }
       return makeMockRequire(
         () => {
           throw moduleNotFound("Cannot find module '@playwright/test'");
@@ -224,7 +227,9 @@ scenario({
           () => pwB
         );
       }
-      cwdCreateRequireCalls += 1;
+      if (targetStr.endsWith("package.json")) {
+        cwdCreateRequireCalls += 1;
+      }
       if (targetStr === manifestA) {
         return makeMockRequire(
           () => {
@@ -346,5 +351,319 @@ scenario({
     attempts: 2,
     firstThrew: true,
     registeredCount: 2,
+  }),
+});
+
+const registerDummyWalkFromFilename = (
+  walk: typeof import("../src/playwright.js").walk,
+  filename: string,
+  name: string
+): void => {
+  const invoke = runInThisContext(
+    `(function invokeWalk(walkFn, testName) {
+      walkFn({
+        name: testName,
+        run: () => ({ ok: 1 }),
+        spec: ["evidence.playwright.cache.vm"],
+        want: () => ({ ok: 1 }),
+      });
+    })`,
+    { filename }
+  ) as (walkFn: typeof import("../src/playwright.js").walk, testName: string) => void;
+  invoke(walk, name);
+};
+
+scenario({
+  boundary,
+  name: "resolves and caches @playwright/test per caller directory independently under the same cwd",
+  run: async () => {
+    const pwA = makeFakePlaywright("pkg-a-pw");
+    const pwB = makeFakePlaywright("pkg-b-pw");
+    const cwdPw = makeFakePlaywright("cwd-pw");
+    const callerTargets: string[] = [];
+    let cwdCalls = 0;
+
+    const createRequireMock = vi.fn((target: string | URL) => {
+      const targetStr = String(target);
+      if (targetStr.startsWith("file://") || targetStr.endsWith("playwright.ts") || targetStr.endsWith("playwright.js")) {
+        return makeMockRequire(
+          () => {
+            throw moduleNotFound("local missing");
+          },
+          () => {
+            throw new Error("should not load local");
+          }
+        );
+      }
+      if (targetStr.endsWith("package.json")) {
+        cwdCalls += 1;
+        return makeMockRequire(
+          () => "cwd:@playwright/test",
+          () => cwdPw
+        );
+      }
+      callerTargets.push(targetStr);
+      if (targetStr.includes("/packages/web/")) {
+        return makeMockRequire(
+          () => "web:@playwright/test",
+          () => pwA
+        );
+      }
+      if (targetStr.includes("/packages/admin/")) {
+        return makeMockRequire(
+          () => "admin:@playwright/test",
+          () => pwB
+        );
+      }
+      return makeMockRequire(
+        () => {
+          throw moduleNotFound("caller missing");
+        },
+        () => {
+          throw new Error("should not load missing caller");
+        }
+      );
+    });
+
+    vi.resetModules();
+    vi.doMock("node:module", () => ({ createRequire: createRequireMock }));
+
+    try {
+      const { walk } = await import("../src/playwright.js");
+      registerDummyWalkFromFilename(walk, "/monorepo/packages/web/e2e/first.spec.ts", "web 1");
+      registerDummyWalkFromFilename(walk, "/monorepo/packages/web/e2e/second.spec.ts", "web 2");
+      registerDummyWalkFromFilename(walk, "/monorepo/packages/admin/e2e/first.spec.ts", "admin 1");
+      registerDummyWalkFromFilename(walk, "/monorepo/packages/admin/e2e/first.spec.ts", "admin 2");
+
+      return {
+        callerTargets,
+        cwdCalls,
+        registeredA: pwA.test.mock.calls.length,
+        registeredB: pwB.test.mock.calls.length,
+        registeredCwd: cwdPw.test.mock.calls.length,
+      };
+    } finally {
+      vi.doUnmock("node:module");
+      vi.resetModules();
+    }
+  },
+  spec: ["evidence.playwright.cache.caller-dir"],
+  want: () => ({
+    callerTargets: [
+      "/monorepo/packages/web/e2e/first.spec.ts",
+      "/monorepo/packages/admin/e2e/first.spec.ts",
+    ],
+    cwdCalls: 0,
+    registeredA: 2,
+    registeredB: 2,
+    registeredCwd: 0,
+  }),
+});
+
+scenario({
+  boundary,
+  name: "skips redundant cwd resolution when callerDir equals cwd and isolates cache across process.chdir()",
+  run: async () => {
+    const originalCwd = process.cwd();
+    const dirA = mkdtempSync(path.join(tmpdir(), "evidence-pw-caller-chdir-a-"));
+    const dirB = mkdtempSync(path.join(tmpdir(), "evidence-pw-caller-chdir-b-"));
+    const pwB = makeFakePlaywright("pw-dir-b");
+    const localPw = makeFakePlaywright("local-pw");
+    const seenTargets: string[] = [];
+
+    const createRequireMock = vi.fn((target: string | URL) => {
+      const targetStr = String(target);
+      if (targetStr.startsWith("file://") || targetStr.endsWith("playwright.ts") || targetStr.endsWith("playwright.js")) {
+        return makeMockRequire(
+          () => "local:@playwright/test",
+          () => localPw
+        );
+      }
+      seenTargets.push(targetStr);
+      if (targetStr === path.join(dirB, "package.json")) {
+        return makeMockRequire(
+          () => "dirB:@playwright/test",
+          () => pwB
+        );
+      }
+      return makeMockRequire(
+        () => {
+          throw moduleNotFound("missing @playwright/test");
+        },
+        () => {
+          throw new Error("should not load missing");
+        }
+      );
+    });
+
+    vi.resetModules();
+    vi.doMock("node:module", () => ({ createRequire: createRequireMock }));
+
+    try {
+      const { walk } = await import("../src/playwright.js");
+      const specInA = path.join(dirA, "same-dir.spec.ts");
+
+      // When cwd === callerDir (dirA), cwdRequire(dirA/package.json) is skipped; falls through to localRequire.
+      process.chdir(dirA);
+      registerDummyWalkFromFilename(walk, specInA, "in dirA 1");
+      registerDummyWalkFromFilename(walk, specInA, "in dirA 2");
+
+      // After chdir to dirB, cache key changes so dirB/package.json is queried and resolves pwB.
+      process.chdir(dirB);
+      registerDummyWalkFromFilename(walk, specInA, "in dirB 1");
+      registerDummyWalkFromFilename(walk, specInA, "in dirB 2");
+
+      // Returning to dirA hits the original cached localPw entry without extra createRequire calls.
+      process.chdir(dirA);
+      registerDummyWalkFromFilename(walk, specInA, "in dirA 3");
+
+      return {
+        registeredB: pwB.test.mock.calls.length,
+        registeredLocal: localPw.test.mock.calls.length,
+        seenTargetNames: seenTargets.map((t) => path.basename(t)),
+      };
+    } finally {
+      process.chdir(originalCwd);
+      vi.doUnmock("node:module");
+      vi.resetModules();
+      rmSync(dirA, { force: true, recursive: true });
+      rmSync(dirB, { force: true, recursive: true });
+    }
+  },
+  spec: ["evidence.playwright.cache.caller-chdir"],
+  want: () => ({
+    registeredB: 2,
+    registeredLocal: 3,
+    seenTargetNames: ["same-dir.spec.ts", "same-dir.spec.ts", "package.json"],
+  }),
+});
+
+scenario({
+  boundary,
+  name: "normalizes file:// URLs and Windows paths, ignores non-filesystem frames, and rethrows non-MODULE_NOT_FOUND errors without caching",
+  run: async () => {
+    const fileUrlPw = makeFakePlaywright("file-url-pw");
+    const winPw = makeFakePlaywright("win-pw");
+    const cwdPw = makeFakePlaywright("cwd-pw");
+    const receivedCallerTargets: string[] = [];
+    let cwdCalls = 0;
+    let nonNotFoundAttempts = 0;
+
+    const createRequireMock = vi.fn((target: string | URL) => {
+      const targetStr = String(target);
+      if (targetStr.startsWith("file://") || targetStr.endsWith("playwright.ts") || targetStr.endsWith("playwright.js")) {
+        return makeMockRequire(
+          () => {
+            throw moduleNotFound("local missing");
+          },
+          () => {
+            throw new Error("should not load local");
+          }
+        );
+      }
+      if (targetStr.endsWith("package.json")) {
+        cwdCalls += 1;
+        return makeMockRequire(
+          () => "cwd:@playwright/test",
+          () => cwdPw
+        );
+      }
+      receivedCallerTargets.push(targetStr);
+      if (targetStr === "/monorepo/packages/url/e2e/url.spec.ts") {
+        return makeMockRequire(
+          () => "url:@playwright/test",
+          () => fileUrlPw
+        );
+      }
+      if (targetStr === "C:\\repo\\packages\\web\\win.spec.ts") {
+        return makeMockRequire(
+          () => "win:@playwright/test",
+          () => winPw
+        );
+      }
+      if (targetStr === "/monorepo/packages/broken/broken.spec.ts") {
+        return makeMockRequire(
+          () => {
+            nonNotFoundAttempts += 1;
+            if (nonNotFoundAttempts === 1) {
+              const err = new Error("permission denied") as Error & { code: string };
+              err.code = "EACCES";
+              throw err;
+            }
+            return "recovered:@playwright/test";
+          },
+          () => fileUrlPw
+        );
+      }
+      return makeMockRequire(
+        () => {
+          throw moduleNotFound("missing");
+        },
+        () => {
+          throw new Error("should not load");
+        }
+      );
+    });
+
+    vi.resetModules();
+    vi.doMock("node:module", () => ({ createRequire: createRequireMock }));
+
+    try {
+      const { walk } = await import("../src/playwright.js");
+      const originalPrepare = Error.prepareStackTrace;
+      const originalLimit = Error.stackTraceLimit;
+
+      // file:// URL is converted via fileURLToPath
+      registerDummyWalkFromFilename(walk, "file:///monorepo/packages/url/e2e/url.spec.ts", "url test");
+
+      // Windows drive path is preserved intact
+      registerDummyWalkFromFilename(walk, "C:\\repo\\packages\\web\\win.spec.ts", "win test");
+
+      // Non-filesystem frames are ignored and fall back to cwd (and share the empty-callerDir cache entry)
+      for (const virtualName of ["", "node:internal/test", "eval", "virtual:bundle"]) {
+        registerDummyWalkFromFilename(walk, virtualName, `virtual ${virtualName}`);
+      }
+
+      // Non-MODULE_NOT_FOUND error propagates immediately without falling back to cwd and is not cached
+      let propagatedCode = "";
+      try {
+        registerDummyWalkFromFilename(walk, "/monorepo/packages/broken/broken.spec.ts", "broken 1");
+      } catch (err) {
+        propagatedCode = (err as { code?: string }).code ?? "";
+      }
+      registerDummyWalkFromFilename(walk, "/monorepo/packages/broken/broken.spec.ts", "broken 2");
+
+      return {
+        cwdCalls,
+        nonNotFoundAttempts,
+        prepareRestored: Error.prepareStackTrace === originalPrepare,
+        limitRestored: Error.stackTraceLimit === originalLimit,
+        propagatedCode,
+        receivedCallerTargets,
+        registeredCwd: cwdPw.test.mock.calls.length,
+        registeredFileUrl: fileUrlPw.test.mock.calls.length,
+        registeredWin: winPw.test.mock.calls.length,
+      };
+    } finally {
+      vi.doUnmock("node:module");
+      vi.resetModules();
+    }
+  },
+  spec: ["evidence.playwright.cache.normalize-and-errors"],
+  want: () => ({
+    cwdCalls: 1,
+    limitRestored: true,
+    nonNotFoundAttempts: 2,
+    prepareRestored: true,
+    propagatedCode: "EACCES",
+    receivedCallerTargets: [
+      "/monorepo/packages/url/e2e/url.spec.ts",
+      "C:\\repo\\packages\\web\\win.spec.ts",
+      "/monorepo/packages/broken/broken.spec.ts",
+      "/monorepo/packages/broken/broken.spec.ts",
+    ],
+    registeredCwd: 4,
+    registeredFileUrl: 2,
+    registeredWin: 1,
   }),
 });
