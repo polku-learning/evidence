@@ -259,3 +259,24 @@ type AssertEqual<A, B> =
     spec: ["evidence.walk.thenable"],
     want: () => ({ url: "https://example.test" }),
   });
+
+  walk({
+    name: "exposes reporting methods and metadata on WalkTestInfo",
+    run: async ({ testInfo }) => {
+      await testInfo.attach("trace", { body: "ok", contentType: "text/plain" });
+      const outPath: string = testInfo.outputPath("a.txt");
+      const snapPath: string = testInfo.snapshotPath("a.png");
+      const title: string = testInfo.title;
+      const annotationCount: number = testInfo.annotations.length;
+      const attachmentCount: number = testInfo.attachments.length;
+      return { annotationCount, attachmentCount, outPath, snapPath, title };
+    },
+    spec: ["evidence.walk.testinfo-reporting"],
+    want: () => ({
+      annotationCount: 0,
+      attachmentCount: 0,
+      outPath: "a.txt",
+      snapPath: "a.png",
+      title: "t",
+    }),
+  });

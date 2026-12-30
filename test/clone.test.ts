@@ -814,3 +814,261 @@ property({
     schedulerNotMutated: true,
   }),
 });
+
+class TaggedNumber extends Number {
+  public readonly tag: string;
+  public constructor(value: number, tag: string) {
+    super(value);
+    this.tag = tag;
+  }
+}
+
+property({
+  cases: [1, 2],
+  name: "deepClone preserves native value slots, custom properties, cycles, and subclasses on boxed primitives",
+  run: (n) => {
+    const numObj = new Number(n * 10);
+    const strObj = new String(`v-${n}`);
+    const boolObj = new Boolean(n === 1);
+    const symObj = Object(Symbol(`s-${n}`)) as object;
+    const bigObj = Object(BigInt(n * 7)) as object;
+
+    const custom = new Number(n) as Number & {
+      meta: { count: number };
+      self?: unknown;
+      [TAG]?: string;
+      valueOf: () => number;
+    };
+    custom.meta = { count: n };
+    custom.self = custom;
+    custom[TAG] = "boxed-sym";
+    custom.valueOf = () => 9999;
+
+    const sub = new TaggedNumber(n + 5, "sub-tag");
+    const fakeNum = Object.assign(Object.create(Number.prototype) as Record<string, unknown>, {
+      label: `fake-${n}`,
+    });
+
+    const cNum = deepClone(numObj);
+    const cStr = deepClone(strObj);
+    const cBool = deepClone(boolObj);
+    const cSym = deepClone(symObj);
+    const cBig = deepClone(bigObj);
+    const cCustom = deepClone(custom);
+    const cSub = deepClone(sub);
+    const cFake = deepClone(fakeNum);
+
+    cCustom.meta.count = 12345;
+
+    return {
+      bigSlot: BigInt.prototype.valueOf.call(cBig) === BigInt(n * 7),
+      bigTag: Object.prototype.toString.call(cBig),
+      boolSlot: Boolean.prototype.valueOf.call(cBool) === (n === 1),
+      boolTag: Object.prototype.toString.call(cBool),
+      customCycle: cCustom.self === cCustom,
+      customIsolated: custom.meta.count === n,
+      customNativeSlot: Number.prototype.valueOf.call(cCustom) === n,
+      customOverriddenValueOf: cCustom.valueOf() === 9999,
+      customSymbolKey: cCustom[TAG],
+      distinctIdentities: cNum !== numObj && cStr !== strObj && cBool !== boolObj && cSym !== symObj && cBig !== bigObj,
+      fakeLabel: cFake["label"],
+      fakeProtoPreserved: Object.getPrototypeOf(cFake) === Number.prototype,
+      numSlot: cNum.valueOf() === n * 10,
+      numTag: Object.prototype.toString.call(cNum),
+      strSlot: cStr.valueOf() === `v-${n}`,
+      strTag: Object.prototype.toString.call(cStr),
+      subInstance: cSub instanceof TaggedNumber,
+      subSlot: Number.prototype.valueOf.call(cSub) === n + 5,
+      subTag: cSub.tag,
+      symSlot: Symbol.prototype.valueOf.call(cSym) === Symbol.prototype.valueOf.call(symObj),
+      symTag: Object.prototype.toString.call(cSym),
+    };
+  },
+  spec: ["evidence.clone.boxed-primitives"],
+  want: (n) => ({
+    bigSlot: true,
+    bigTag: "[object BigInt]",
+    boolSlot: true,
+    boolTag: "[object Boolean]",
+    customCycle: true,
+    customIsolated: true,
+    customNativeSlot: true,
+    customOverriddenValueOf: true,
+    customSymbolKey: "boxed-sym",
+    distinctIdentities: true,
+    fakeLabel: `fake-${n}`,
+    fakeProtoPreserved: true,
+    numSlot: true,
+    numTag: "[object Number]",
+    strSlot: true,
+    strTag: "[object String]",
+    subInstance: true,
+    subSlot: true,
+    subTag: "sub-tag",
+    symSlot: true,
+    symTag: "[object Symbol]",
+  }),
+});
+
+property({
+  cases: [new Number(1), new Number(2)],
+  name: "supports boxed Number instances directly in property cases",
+  run: (x) => ({ boxed: x instanceof Number, value: x.valueOf() }),
+  spec: ["evidence.clone.boxed-cases"],
+  want: (x) => ({ boxed: true, value: x.valueOf() }),
+});
+
+property({
+  arb: arb.anything({ withBoxedValues: true }),
+  name: "supports arb.anything({ withBoxedValues: true }) without breaking native boxed valueOf",
+  run: (x) => {
+    if (x instanceof Number) return { kind: "number", value: Object.is(x.valueOf(), -0) ? "-0" : String(x.valueOf()) };
+    if (x instanceof String) return { kind: "string", value: x.valueOf() };
+    if (x instanceof Boolean) return { kind: "boolean", value: String(x.valueOf()) };
+    return { kind: "other", value: typeof x };
+  },
+  seed: 42,
+  spec: ["evidence.clone.boxed-arb"],
+  want: (x) => {
+    if (x instanceof Number) return { kind: "number", value: Object.is(x.valueOf(), -0) ? "-0" : String(x.valueOf()) };
+    if (x instanceof String) return { kind: "string", value: x.valueOf() };
+    if (x instanceof Boolean) return { kind: "boolean", value: String(x.valueOf()) };
+    return { kind: "other", value: typeof x };
+  },
+});
+
+class FailingSyncCommand implements fc.Command<{ total: number }, { total: number }> {
+  public constructor(private readonly delta: number) {}
+  public check(): boolean {
+    return true;
+  }
+  public run(m: { total: number }, r: { total: number }): void {
+    m.total += this.delta;
+    r.total += this.delta === 2 ? this.delta + 1 : this.delta;
+  }
+  public toString(): string {
+    return `add(${this.delta})`;
+  }
+}
+
+class FailingAsyncCommand implements fc.AsyncCommand<{ total: number }, { total: number }> {
+  public constructor(private readonly delta: number) {}
+  public check(): boolean {
+    return true;
+  }
+  public async run(m: { total: number }, r: { total: number }): Promise<void> {
+    await Promise.resolve();
+    m.total += this.delta;
+    r.total += this.delta === 2 ? this.delta + 1 : this.delta;
+  }
+  public toString(): string {
+    return `asyncAdd(${this.delta})`;
+  }
+}
+
+property({
+  cases: [42, 1337],
+  name: "prepareCase preserves sync CommandsIterable execution metadata for fast-check shrinking and counterexample reporting",
+  run: (seed) => {
+    const out = fc.check(
+      fc.property(
+        arb.commands([arb.integer({ max: 3, min: 1 }).map((n) => new FailingSyncCommand(n))]),
+        (cmds) => {
+          const { sample, check } = prepareCase(cmds, (expectedCmds) => {
+            const m = { total: 0 };
+            const r = { total: 0 };
+            arb.modelRun(() => ({ model: m, real: r }), expectedCmds);
+            return { diff: 0, total: m.total };
+          });
+          const m = { total: 0 };
+          const r = { total: 0 };
+          arb.modelRun(() => ({ model: m, real: r }), sample);
+          check({ diff: r.total - m.total, total: m.total });
+        }
+      ),
+      { numRuns: 50, seed }
+    );
+    const rendered = out.counterexample?.[0]?.toString() ?? "";
+    return {
+      failed: out.failed,
+      hasExecutedCommand: rendered.includes("add(2)"),
+      shrunk: out.numShrinks > 0,
+    };
+  },
+  spec: ["evidence.clone.commands-shrink-sync"],
+  want: () => ({
+    failed: true,
+    hasExecutedCommand: true,
+    shrunk: true,
+  }),
+});
+
+scenario({
+  boundary: cloneBoundary,
+  cases: [42, 1337],
+  name: "prepareCase preserves async CommandsIterable and Scheduler replay metadata while isolating sibling fields",
+  run: async (_world, seed) => {
+    const asyncCmdOut = await fc.check(
+      fc.asyncProperty(
+        arb.record({
+          cmds: arb.commands([arb.integer({ max: 3, min: 1 }).map((n) => new FailingAsyncCommand(n))]),
+          meta: arb.record({ touched: arb.constantFrom(false, true) }),
+        }),
+        async (input) => {
+          const initialTouched = input.meta.touched;
+          const { sample, check } = prepareCase(input, (expected) => {
+            return { diff: 0, touched: expected.meta.touched };
+          });
+          sample.meta.touched = !initialTouched;
+          const m = { total: 0 };
+          const r = { total: 0 };
+          await arb.asyncModelRun(() => ({ model: m, real: r }), sample.cmds);
+          if (input.meta.touched !== initialTouched) {
+            throw new Error("input.meta was mutated");
+          }
+          check({ diff: r.total - m.total, touched: initialTouched });
+        }
+      ),
+      { numRuns: 50, seed }
+    );
+
+    const schedOut = await fc.check(
+      fc.asyncProperty(
+        arb.record({
+          s: arb.scheduler(),
+          tag: arb.constantFrom("a", "b"),
+        }),
+        async (input) => {
+          let wantInitialCount = -1;
+          const { sample, check } = prepareCase(input, (expected) => {
+            wantInitialCount = expected.s.count();
+            return { count: 999, tag: expected.tag };
+          });
+          const p = sample.s.schedule(Promise.resolve("done"));
+          await sample.s.waitAll();
+          await p;
+          check({ count: wantInitialCount, tag: sample.tag });
+        }
+      ),
+      { numRuns: 5, seed }
+    );
+
+    const asyncRendered = asyncCmdOut.counterexample?.[0]?.cmds.toString() ?? "";
+    const schedReport = schedOut.counterexample?.[0]?.s.report() ?? [];
+    return {
+      asyncCmdFailed: asyncCmdOut.failed,
+      asyncCmdHasExecuted: asyncRendered.includes("asyncAdd(2)"),
+      asyncCmdShrunk: asyncCmdOut.numShrinks > 0,
+      schedFailed: schedOut.failed,
+      schedHasReplayReport: schedReport.length > 0,
+    };
+  },
+  spec: ["evidence.clone.commands-scheduler-replay"],
+  want: () => ({
+    asyncCmdFailed: true,
+    asyncCmdHasExecuted: true,
+    asyncCmdShrunk: true,
+    schedFailed: true,
+    schedHasReplayReport: true,
+  }),
+});

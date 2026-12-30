@@ -1721,20 +1721,43 @@ property({
     const counts = countsMatch
       ? (JSON.parse(countsMatch[1] ?? "{}") as Record<string, number>)
       : {};
+    const shrunkMatch = /Shrunk (\d+) time\(s\)/.exec(output);
+    const shrinkCount = shrunkMatch?.[1] ? Number(shrunkMatch[1]) : 0;
+    const isShrunkToMinimal = (text: string): boolean => {
+      const m = /Shrunk (\d+) time\(s\)/.exec(text);
+      const count = m?.[1] ? Number(m[1]) : 0;
+      return (
+        text.includes("Property failed after") &&
+        text.includes("Counterexample: [11]") &&
+        count > 0
+      );
+    };
+    const noShrinkControl = [
+      "Property failed after 2 tests",
+      '{ seed: 42, path: "1", endOnFailure: true }',
+      "Counterexample: [99]",
+      "Shrunk 0 time(s)",
+    ].join("\n");
     return {
       exitZero: res.status === 0,
-      hasShrunk: output.includes("Shrunk") && output.includes("Property failed after"),
+      hasCounterexample11: output.includes("Counterexample: [11]"),
+      hasPropertyFailed: output.includes("Property failed after"),
       hasUserError: output.includes(entry.expectedError),
+      noShrinkControlRejected: !isShrunkToMinimal(noShrinkControl),
       ranMultipleTimes: (counts[entry.countKey] ?? 0) > 1,
+      shrunkAtLeastOnce: shrinkCount > 0,
     };
   },
   spec: ["evidence.runtime.user-type-error-shrink"],
   timeout: 30_000,
   want: () => ({
     exitZero: false,
-    hasShrunk: true,
+    hasCounterexample11: true,
+    hasPropertyFailed: true,
     hasUserError: true,
+    noShrinkControlRejected: true,
     ranMultipleTimes: true,
+    shrunkAtLeastOnce: true,
   }),
 });
 
@@ -1884,5 +1907,163 @@ property({
     exitZero: false,
     hasMinDistinctError: true,
     hasRangeError: true,
+  }),
+});
+
+property({
+  cases: [1, 2],
+  name: "rejects sparse hole-only arrays in run and want evidence while accepting arrays with observed elements",
+  run: (n) => {
+    const capture = (fn: () => void): string => {
+      try {
+        fn();
+        return "ok";
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    };
+    const sparseMapped = Array(n).map(() => 1);
+    const sparseWithNonIndexProp = Object.assign(Array(n), { foo: "bar" });
+    const hugeSparse = new Array(1_000_000_000);
+    const partialSparse: unknown[] = [];
+    partialSparse[1] = n;
+
+    return {
+      acceptsPartialSparse: capture(() => assertEvidenceEqual(partialSparse, partialSparse)),
+      acceptsUndefinedEntry: capture(() => assertEvidenceEqual([undefined], [undefined])),
+      acceptsZeroEntry: capture(() => assertEvidenceEqual([0], [0])),
+      rejectsHugeSparseRun: capture(() => assertValidEvidence(hugeSparse, "run")).includes("run did not return evidence"),
+      rejectsNonIndexPropSparseRun: capture(() => assertValidEvidence(sparseWithNonIndexProp, "run")).includes(
+        "run did not return evidence"
+      ),
+      rejectsSparseEqualPair: capture(() => assertEvidenceEqual(sparseMapped, Array(n).map(() => 2))).includes(
+        "run did not return evidence"
+      ),
+      rejectsSparseWant: capture(() => assertEvidenceEqual([1], sparseMapped)).includes("want did not return evidence"),
+    };
+  },
+  spec: ["evidence.runtime.sparse-array-guard"],
+  want: () => ({
+    acceptsPartialSparse: "ok",
+    acceptsUndefinedEntry: "ok",
+    acceptsZeroEntry: "ok",
+    rejectsHugeSparseRun: true,
+    rejectsNonIndexPropSparseRun: true,
+    rejectsSparseEqualPair: true,
+    rejectsSparseWant: true,
+  }),
+});
+
+property({
+  cases: ["both-1", "both-2"],
+  name: "rejects JS callers passing both arb and cases or seed without arb synchronously before opening boundary",
+  run: (suffix) => {
+    let openCalls = 0;
+    const boundary = mintRuntimeBoundary({
+      kind: `exclusivity-${suffix}`,
+      open: () => {
+        openCalls += 1;
+        return { ready: true };
+      },
+    });
+    const capture = (fn: () => void): string => {
+      try {
+        fn();
+        return "ok";
+      } catch (error) {
+        return error instanceof TypeError ? error.message : `other:${String(error)}`;
+      }
+    };
+    const prop = property as unknown as (opts: Record<string, unknown>) => void;
+    const scen = scenario as unknown as (opts: Record<string, unknown>) => void;
+
+    return {
+      openCalls,
+      propBoth: capture(() =>
+        prop({
+          arb: arb.integer(),
+          cases: [1, 2],
+          name: `prop-both-${suffix}`,
+          run: (x: number) => ({ x }),
+          spec: [`exclusivity.prop.both.${suffix}`],
+          want: (x: number) => ({ x }),
+        })
+      ),
+      propCasesWithSeed: capture(() =>
+        prop({
+          cases: [1, 2],
+          name: `prop-seed-${suffix}`,
+          run: (x: number) => ({ x }),
+          seed: 42,
+          spec: [`exclusivity.prop.seed.${suffix}`],
+          want: (x: number) => ({ x }),
+        })
+      ),
+      scenBoth: capture(() =>
+        scen({
+          arb: arb.integer(),
+          boundary,
+          cases: [1, 2],
+          name: `scen-both-${suffix}`,
+          run: async (_w: unknown, x: number) => ({ x }),
+          spec: [`exclusivity.scen.both.${suffix}`],
+          want: (x: number) => ({ x }),
+        })
+      ),
+      scenCasesWithSeed: capture(() =>
+        scen({
+          boundary,
+          cases: [1, 2],
+          name: `scen-cases-seed-${suffix}`,
+          run: async (_w: unknown, x: number) => ({ x }),
+          seed: 42,
+          spec: [`exclusivity.scen.cases.seed.${suffix}`],
+          want: (x: number) => ({ x }),
+        })
+      ),
+      scenSingleWithSeed: capture(() =>
+        scen({
+          boundary,
+          name: `scen-single-seed-${suffix}`,
+          run: async () => ({ ok: 1 }),
+          seed: 42,
+          spec: [`exclusivity.scen.single.seed.${suffix}`],
+          want: () => ({ ok: 1 }),
+        })
+      ),
+    };
+  },
+  spec: ["evidence.runtime.arb-cases-exclusivity"],
+  want: () => ({
+    openCalls: 0,
+    propBoth: "property() cannot specify both arb and cases",
+    propCasesWithSeed: "property() seed requires arb",
+    scenBoth: "scenario() cannot specify both arb and cases",
+    scenCasesWithSeed: "scenario() seed requires arb",
+    scenSingleWithSeed: "scenario() seed requires arb",
+  }),
+});
+
+const explicitPromiseRuntimeBoundary = mintRuntimeBoundary<"explicit-promise-rt", Promise<{ readonly id: number }>>({
+  close: async (world) => {
+    if (typeof (world as unknown as { then?: unknown }).then === "function") {
+      throw new Error("close received unresolved Promise");
+    }
+  },
+  kind: "explicit-promise-rt",
+  open: () => Promise.resolve({ id: 7 }),
+});
+
+scenario({
+  boundary: explicitPromiseRuntimeBoundary,
+  name: "delivers awaited world to run and close when explicit Promise world type is passed to mintRuntimeBoundary",
+  run: async (world) => ({
+    hasThen: typeof (world as unknown as { then?: unknown }).then === "function",
+    id: world.id,
+  }),
+  spec: ["evidence.runtime.explicit-promise-world"],
+  want: () => ({
+    hasThen: false,
+    id: 7,
   }),
 });

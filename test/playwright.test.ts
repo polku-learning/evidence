@@ -191,22 +191,80 @@ scenario({
 
 scenario({
   boundary: playwrightRuntimeBoundary,
-  name: "resolves CWD @playwright/test, forwards dom/page/testInfo/timeout, and runs single walk",
+  name: "resolves CWD @playwright/test, forwards dom/page/scoped testInfo/timeout, and blocks outcome controls",
   run: async () =>
     withTempCwd(setupStubPlaywright, async (dir) => {
       const stub = loadStubModule(dir);
       const fakePage = { id: "page-1" };
-      const fakeTestInfo = { setTimeout: () => {} };
+      const attached: string[] = [];
+      let failCalls = 0;
+      let skipCalls = 0;
+      const fakeTestInfo = {
+        annotations: [{ description: "note", type: "info" }],
+        attach: async (name: string) => {
+          attached.push(name);
+        },
+        attachments: [],
+        expectedStatus: "passed",
+        fail: () => {
+          failCalls += 1;
+        },
+        fixme: () => {
+          skipCalls += 1;
+        },
+        outputDir: "/out",
+        outputPath: (...segments: string[]) => ["/out", ...segments].join("/"),
+        retry: 0,
+        setTimeout: () => {},
+        skip: () => {
+          skipCalls += 1;
+        },
+        slow: () => {},
+        snapshotPath: (name: string) => `/snap/${name}`,
+        testId: "test-1",
+        timeout: 45_000,
+        title: "single walk title",
+      };
 
       let observedSamePage = false;
-      let observedSameTestInfo = false;
+      let observedDifferentTestInfo = false;
+      let testInfoFrozen = false;
+      let omittedKeysAbsent = false;
+      let mutateExpectedStatusThrew = false;
+      let observedTitle = "";
+      let observedOutputPath = "";
+      let observedSnapshotPath = "";
       let domResults: string[] = [];
 
       walkFromEval({
         name: "  single walk test  ",
         run: async ({ dom, page, testInfo }) => {
           observedSamePage = page === (fakePage as unknown);
-          observedSameTestInfo = testInfo === (fakeTestInfo as unknown);
+          observedDifferentTestInfo = testInfo !== (fakeTestInfo as unknown);
+          testInfoFrozen = Object.isFrozen(testInfo);
+          omittedKeysAbsent = [
+            "duration",
+            "error",
+            "errors",
+            "expectedStatus",
+            "fail",
+            "fixme",
+            "fn",
+            "setTimeout",
+            "skip",
+            "slow",
+            "snapshotSuffix",
+            "status",
+          ].every((key) => !(key in testInfo));
+          observedTitle = testInfo.title;
+          observedOutputPath = testInfo.outputPath("trace.zip");
+          observedSnapshotPath = testInfo.snapshotPath("home.png");
+          await testInfo.attach("report");
+          try {
+            (testInfo as unknown as Record<string, unknown>)["expectedStatus"] = "failed";
+          } catch {
+            mutateExpectedStatusThrew = true;
+          }
           const first = await dom(page).toHaveURL(/example/u);
           const second = await dom(page, "custom msg").toHaveURL(/example/u);
           const third = await dom(page, { message: "opt msg" }).toHaveURL(/example/u);
@@ -218,34 +276,79 @@ scenario({
         want: () => ({ route: "/home", status: 200 }),
       });
 
+      walkFromEval({
+        name: "mismatch cannot be masked by testInfo.fail",
+        run: async ({ testInfo }) => {
+          const raw = testInfo as unknown as {
+            fail?: (condition?: boolean, description?: string) => void;
+            skip?: () => void;
+          };
+          raw.fail?.(true, "known issue");
+          raw.skip?.();
+          return { value: 0 as number };
+        },
+        spec: ["walk.mismatch"],
+        want: () => ({ value: 1 }),
+      });
+
       const entry = stub.registered[0];
-      if (!entry) return { registeredCount: 0 };
+      const mismatchEntry = stub.registered[1];
+      if (!entry || !mismatchEntry) return { registeredCount: 0 };
       await entry.fn({ page: fakePage }, fakeTestInfo);
 
+      let mismatchThrew = false;
+      try {
+        await mismatchEntry.fn({ page: fakePage }, fakeTestInfo);
+      } catch (error) {
+        mismatchThrew = error instanceof Error && error.message.includes("Evidence mismatch");
+      }
+
       return {
+        attached,
         domCallArgs: stub.expectCalls.map((call) => ({
           messageOrOptions: call.messageOrOptions ?? null,
           sameTarget: call.target === fakePage,
         })),
         domResults,
+        expectedStatusUnchanged: fakeTestInfo.expectedStatus === "passed",
+        failCalls,
+        mismatchThrew,
+        mutateExpectedStatusThrew,
+        observedDifferentTestInfo,
+        observedOutputPath,
         observedSamePage,
-        observedSameTestInfo,
+        observedSnapshotPath,
+        observedTitle,
+        omittedKeysAbsent,
         registeredCount: stub.registered.length,
+        skipCalls,
+        testInfoFrozen,
         timeouts: [...stub.timeouts],
         title: entry.title,
       };
     }),
   spec: ["evidence.playwright.single"],
   want: () => ({
+    attached: ["report"],
     domCallArgs: [
       { messageOrOptions: null, sameTarget: true },
       { messageOrOptions: "custom msg", sameTarget: true },
       { messageOrOptions: { message: "opt msg" }, sameTarget: true },
     ],
     domResults: ["url-ok", "url-ok", "url-ok"],
+    expectedStatusUnchanged: true,
+    failCalls: 0,
+    mismatchThrew: true,
+    mutateExpectedStatusThrew: true,
+    observedDifferentTestInfo: true,
+    observedOutputPath: "/out/trace.zip",
     observedSamePage: true,
-    observedSameTestInfo: true,
-    registeredCount: 1,
+    observedSnapshotPath: "/snap/home.png",
+    observedTitle: "single walk title",
+    omittedKeysAbsent: true,
+    registeredCount: 2,
+    skipCalls: 0,
+    testInfoFrozen: true,
     timeouts: [45_000],
     title: "[walk.one, walk.two] single walk test",
   }),

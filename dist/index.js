@@ -89,8 +89,19 @@ const addTest = (title, fn, timeout) => {
     else
         test(title, fn);
 };
+const validateInputOptions = (options, kind) => {
+    const hasArb = "arb" in options && options.arb !== undefined;
+    const hasCases = "cases" in options && options.cases !== undefined;
+    if (hasArb && hasCases) {
+        throw new TypeError(`${kind}() cannot specify both arb and cases`);
+    }
+    if (!hasArb && "seed" in options && options.seed !== undefined) {
+        throw new TypeError(`${kind}() seed requires arb`);
+    }
+};
 const runProperty = (options) => {
     const title = validateHeader(options.spec, options.name, "property");
+    validateInputOptions(options, "property");
     const check = (input) => {
         const { sample, check: compare } = prepareCase(input, options.want);
         const actual = options.run(sample);
@@ -160,6 +171,7 @@ const runProperty = (options) => {
 };
 const runScenario = (options) => {
     const title = validateHeader(options.spec, options.name, "scenario");
+    validateInputOptions(options, "scenario");
     if ("cases" in options && options.cases !== undefined && options.cases.length === 0) {
         throw new RangeError("scenario() cases requires at least 1 item");
     }
