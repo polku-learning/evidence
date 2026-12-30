@@ -168,6 +168,9 @@ const isCommandsIterable = (v: unknown): boolean =>
 const readIntrinsic = <R>(proto: object, key: PropertyKey, target: object): R =>
   Object.getOwnPropertyDescriptor(proto, key)!.get!.call(target) as R;
 
+const readViewIntrinsic = <R>(view: ArrayBufferView, key: PropertyKey): R =>
+  readIntrinsic<R>(types.isDataView(view) ? DataView.prototype : Object.getPrototypeOf(Uint8Array.prototype) as object, key, view);
+
 const readRegExpSource = (value: object): string => readIntrinsic<string>(RegExp.prototype, "source", value);
 const readRegExpFlags = (value: object): string => readIntrinsic<string>(RegExp.prototype, "flags", value);
 
@@ -788,9 +791,7 @@ const cloneValue = <T>(
 
   if (ArrayBuffer.isView(value)) {
     const dataView = types.isDataView(value);
-    const viewPrototype = dataView ? DataView.prototype : Object.getPrototypeOf(Uint8Array.prototype) as object;
-    const intrinsic = <R>(key: PropertyKey): R =>
-      Object.getOwnPropertyDescriptor(viewPrototype, key)!.get!.call(value) as R;
+    const intrinsic = <R>(key: PropertyKey): R => readViewIntrinsic<R>(value, key);
     const sourceBuffer = intrinsic<ArrayBufferLike>("buffer");
     const bufferCopy = cloneValue(sourceBuffer, seen, preserveReplayables, urlOwners);
     if (seen.has(value)) return seen.get(value) as T;
@@ -892,9 +893,8 @@ const buildUrlOwners = (root: unknown): WeakMap<object, object> => {
     if (value === null || typeof value !== "object" || seen.has(value)) return;
     seen.add(value);
     if (value instanceof URL) { owners.set(value.searchParams, value); walk(value.searchParams); }
-    if (types.isMap(value)) { for (const [k, v] of Map.prototype.entries.call(value)) { walk(k); walk(v); } }
-    else if (types.isSet(value)) { for (const item of Set.prototype.values.call(value)) walk(item); }
-    else { for (const key of Reflect.ownKeys(value)) { const desc = Object.getOwnPropertyDescriptor(value, key); if (desc && "value" in desc) walk(desc.value); } }
+    if (ArrayBuffer.isView(value)) walk(readViewIntrinsic<ArrayBufferLike>(value, "buffer"));
+    forEachObjectChild(value, walk);
   };
   walk(root);
   return owners;

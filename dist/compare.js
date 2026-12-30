@@ -160,6 +160,7 @@ const isCommandsIterable = (v) => typeof v === "object" &&
     typeof v.metadataForReplay === "function" &&
     typeof v[Symbol.iterator] === "function";
 const readIntrinsic = (proto, key, target) => Object.getOwnPropertyDescriptor(proto, key).get.call(target);
+const readViewIntrinsic = (view, key) => readIntrinsic(types.isDataView(view) ? DataView.prototype : Object.getPrototypeOf(Uint8Array.prototype), key, view);
 const readRegExpSource = (value) => readIntrinsic(RegExp.prototype, "source", value);
 const readRegExpFlags = (value) => readIntrinsic(RegExp.prototype, "flags", value);
 const isResizableArrayBuffer = (value) => {
@@ -751,8 +752,7 @@ const cloneValue = (value, seen, preserveReplayables = false, urlOwners = new We
     }
     if (ArrayBuffer.isView(value)) {
         const dataView = types.isDataView(value);
-        const viewPrototype = dataView ? DataView.prototype : Object.getPrototypeOf(Uint8Array.prototype);
-        const intrinsic = (key) => Object.getOwnPropertyDescriptor(viewPrototype, key).get.call(value);
+        const intrinsic = (key) => readViewIntrinsic(value, key);
         const sourceBuffer = intrinsic("buffer");
         const bufferCopy = cloneValue(sourceBuffer, seen, preserveReplayables, urlOwners);
         if (seen.has(value))
@@ -853,23 +853,9 @@ const buildUrlOwners = (root) => {
             owners.set(value.searchParams, value);
             walk(value.searchParams);
         }
-        if (types.isMap(value)) {
-            for (const [k, v] of Map.prototype.entries.call(value)) {
-                walk(k);
-                walk(v);
-            }
-        }
-        else if (types.isSet(value)) {
-            for (const item of Set.prototype.values.call(value))
-                walk(item);
-        }
-        else {
-            for (const key of Reflect.ownKeys(value)) {
-                const desc = Object.getOwnPropertyDescriptor(value, key);
-                if (desc && "value" in desc)
-                    walk(desc.value);
-            }
-        }
+        if (ArrayBuffer.isView(value))
+            walk(readViewIntrinsic(value, "buffer"));
+        forEachObjectChild(value, walk);
     };
     walk(root);
     return owners;
