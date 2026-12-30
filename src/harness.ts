@@ -1,15 +1,15 @@
 import { registerBoundary } from "./boundary-store.js";
-import type { RuntimeBoundary } from "./types.js";
+import type { RuntimeBoundary, ValidSpec } from "./types.js";
 
 export interface BoundaryOptions<K extends string, W> {
   readonly close?: ((world: W) => void | PromiseLike<void>) | undefined;
-  readonly kind: K;
+  readonly kind: K & ValidSpec<K>;
   readonly open: () => W | PromiseLike<W>;
 }
 
 export interface AsyncUnionBoundaryOptions<K extends string, R> {
   readonly close?: ((world: Awaited<R>) => void | PromiseLike<void>) | undefined;
-  readonly kind: K;
+  readonly kind: K & ValidSpec<K>;
   readonly open: () => R;
 }
 
@@ -31,7 +31,7 @@ export function mintRuntimeBoundary<K extends string, R>(
   if (options.close !== undefined && typeof options.close !== "function") {
     throw new TypeError("mintRuntimeBoundary() requires close to be a function when provided");
   }
-  const token = Object.freeze({ kind: options.kind }) as RuntimeBoundary<K, Awaited<R>>;
+  const token = Object.freeze({ kind: options.kind as K }) as RuntimeBoundary<K, Awaited<R>>;
   registerBoundary(token, {
     close: options.close,
     closing: undefined,
@@ -41,4 +41,4 @@ export function mintRuntimeBoundary<K extends string, R>(
   return token;
 }
 
-export type { RuntimeBoundary } from "./types.js";
+export type { RuntimeBoundary, ValidSpec } from "./types.js";

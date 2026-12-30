@@ -1,7 +1,7 @@
 import * as fc from "fast-check";
 import { afterAll, test } from "vitest";
 import type { TestContext } from "vitest";
-import { arb } from "./arb.js";
+import { arb, type Arb } from "./arb.js";
 import { type BoundaryLease, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
 import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.js";
 import { validateHeader } from "./types.js";
@@ -295,7 +295,7 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>>, 
 };
 
 export interface Dialect<Spec extends string = SpecId> {
-  readonly arb: typeof arb;
+  readonly arb: Arb;
   property<X, const R, const E extends WantBase<R>>(options: PropertyOptions<Spec, X, R, E>): void;
   scenario<W, const R, const E extends WantBase<R>, X = void>(
     options: ScenarioOptions<Spec, W, X, R, E>
@@ -345,6 +345,7 @@ export function scenario<W, R, E extends WantBase<Awaited<R>>, X = void>(
 }
 
 export { arb };
+export type { Arbitrary } from "fast-check";
 export type {
-  AsyncUnionScenarioOptions, Evidence, Immutable, NoExtraKeys, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, ValidSpec, ValidSpecArgs, WantBase,
+  Arb, AsyncUnionScenarioOptions, Evidence, Immutable, NoExtraKeys, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, ValidSpec, ValidSpecArgs, WantBase,
 };

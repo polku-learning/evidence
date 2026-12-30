@@ -1,7 +1,7 @@
 import type * as PlaywrightModule from "@playwright/test";
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import type { SpecId } from "./index.js";
-import type { Evidence, Immutable, NoExtraKeys, NonEmptySpec, RejectAnyRun, RejectNever, SyncOnly, ValidSpecArgs, WantBase } from "./types.js";
+import type { Evidence, Immutable, NoExtraKeys, NonEmptySpec, RejectAnyRun, RejectNever, SyncOnly, ValidSpecArgs, WantBase, WantResult } from "./types.js";
 type RawDomMatchers<T extends Locator | Page> = ReturnType<typeof PlaywrightModule.expect<T>>;
 export type DomMatchers<T extends Locator | Page> = {
     [K in keyof RawDomMatchers<T> as RawDomMatchers<T>[K] extends (...args: never[]) => Promise<void> ? K : never]: RawDomMatchers<T>[K];
@@ -29,7 +29,7 @@ export type WalkOptions<R, E extends WantBase<R>, X = void, Spec extends string 
     readonly cases?: never;
     readonly run: (ctx: WalkContext) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
 }) & {
-    readonly want: (...args: [NoInfer<X>] extends [void] ? [] : [x: NoInfer<X>]) => E & Evidence<E> & SyncOnly<E> & NoInfer<NoExtraKeys<R, E>>;
+    readonly want: (...args: [NoInfer<X>] extends [void] ? [] : [x: NoInfer<X>]) => WantResult<R, E>;
 } & WalkBaseOptions<Spec> & RejectNever<R, E> & RejectAnyRun<R>;
 export type AsyncUnionWalkOptions<R, E extends WantBase<Awaited<R>>, X = void, Spec extends string = SpecId> = ({
     readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
@@ -38,7 +38,7 @@ export type AsyncUnionWalkOptions<R, E extends WantBase<Awaited<R>>, X = void, S
     readonly cases?: never;
     readonly run: (ctx: WalkContext) => R & Evidence<Awaited<R>>;
 }) & {
-    readonly want: (...args: [NoInfer<X>] extends [void] ? [] : [x: NoInfer<X>]) => E & Evidence<E> & SyncOnly<E> & NoInfer<NoExtraKeys<Awaited<R>, E>>;
+    readonly want: (...args: [NoInfer<X>] extends [void] ? [] : [x: NoInfer<X>]) => WantResult<Awaited<R>, E>;
 } & WalkBaseOptions<Spec> & RejectNever<Awaited<R>, E>;
 export interface PlaywrightDialect<Spec extends string = SpecId> {
     walk<const R, const E extends WantBase<R>, X = void>(options: WalkOptions<R, E, X, Spec>): void;
