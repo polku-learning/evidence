@@ -248,6 +248,9 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
     expectedCode: "TS2769",
     expectedLine: 9,
     expectedMessage: "Type 'Promise<{}>' is not assignable to type 'never'.",
+    extraDiagnostics: [
+      { code: "TS2769", line: 11, message: "Type '1' is not assignable to type 'never'." },
+    ],
     fixture: "promise-empty-object.ts",
   },
   {
@@ -960,6 +963,24 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
     expectedLine: 16,
     expectedMessage: "readonly extra: string",
     fixture: "extra-key-union-branch.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 10,
+    expectedMessage: "Source has 1 element(s) but target requires 2.",
+    fixture: "tuple-union-missing-required-element.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 10,
+    expectedMessage: "The types of 'meta.typo' are incompatible",
+    fixture: "nested-empty-record-extra-key.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 20,
+    expectedMessage: "The types of 'next.next.next.next.next.next.next.next.typo' are incompatible",
+    fixture: "deep-nest-extra-key.ts",
   },
   {
     expectedCode: "TS2769",

@@ -116,39 +116,51 @@ type BuiltinLeaf = ReadonlyURLSearchParams | ReadonlyURL | ReadonlyDate | Readon
 type ToReadonlyBuiltin<T> = T extends ReadonlyURLSearchParams ? ReadonlyURLSearchParams : T extends ReadonlyURL ? ReadonlyURL : T extends ReadonlyDate ? ReadonlyDate : T extends ReadonlyRegExp ? ReadonlyRegExp : T extends ReadonlyBuffer ? ReadonlyBuffer : T extends ReadonlyInt8Array ? ReadonlyInt8Array : T extends ReadonlyUint8Array ? ReadonlyUint8Array : T extends ReadonlyUint8ClampedArray ? ReadonlyUint8ClampedArray : T extends ReadonlyInt16Array ? ReadonlyInt16Array : T extends ReadonlyUint16Array ? ReadonlyUint16Array : T extends ReadonlyInt32Array ? ReadonlyInt32Array : T extends ReadonlyUint32Array ? ReadonlyUint32Array : T extends ReadonlyFloat32Array ? ReadonlyFloat32Array : T extends ReadonlyFloat64Array ? ReadonlyFloat64Array : T extends ReadonlyBigInt64Array ? ReadonlyBigInt64Array : T extends ReadonlyBigUint64Array ? ReadonlyBigUint64Array : T extends ReadonlyDataView ? ReadonlyDataView : T extends ReadonlyArrayBuffer ? ReadonlyArrayBuffer : T extends ReadonlySharedArrayBuffer ? ReadonlySharedArrayBuffer : never;
 type Leaf = PrimitiveLeaf | BuiltinLeaf;
 type IsLeaf<T> = [T] extends [Leaf] ? true : [T] extends [ReadonlyMap<infer _K, infer _V>] ? true : [T] extends [ReadonlySet<infer _V>] ? true : [T] extends [ReadonlyWeakMap<infer _K, infer _V>] ? true : [T] extends [ReadonlyWeakSet<infer _V>] ? true : false;
-export type Immutable<T> = T extends PrimitiveLeaf ? T : T extends BuiltinLeaf ? ToReadonlyBuiltin<T> : T extends ReadonlyMap<infer K, infer V> ? ReadonlyMap<Immutable<K>, Immutable<V>> : T extends ReadonlySet<infer V> ? ReadonlySet<Immutable<V>> : T extends ReadonlyWeakMap<infer K, infer V> ? ReadonlyWeakMap<Immutable<K>, Immutable<V>> : T extends ReadonlyWeakSet<infer V> ? ReadonlyWeakSet<Immutable<V>> : T extends readonly (infer U)[] ? [U[]] extends [T] ? readonly Immutable<U>[] : {
+export type Immutable<T> = T extends PrimitiveLeaf ? T : T extends BuiltinLeaf ? ToReadonlyBuiltin<T> : T extends ReadonlyMap<infer K, infer V> ? ReadonlyMap<Immutable<K>, Immutable<V>> : T extends ReadonlySet<infer V> ? ReadonlySet<Immutable<V>> : T extends ReadonlyWeakMap<infer K, infer V> ? ReadonlyWeakMap<Immutable<K>, Immutable<V>> : T extends ReadonlyWeakSet<infer V> ? ReadonlyWeakSet<Immutable<V>> : T extends readonly (infer U)[] ? [U[]] extends [T] ? readonly Immutable<U>[] : [{
+    [K in keyof T]: T[K];
+}] extends [T] ? {
     readonly [K in keyof T]: Immutable<T[K]>;
-} : T extends object ? [{
+} : T : T extends object ? [{
     [K in keyof T]: T[K];
 }] extends [T] ? {
     readonly [K in keyof T]: Immutable<T[K]>;
 } : T : T;
 type IsUnion<T, Copy = T> = T extends unknown ? ([Copy] extends [T] ? false : true) : never;
 type WidenPrimitive<T> = T extends string ? ([keyof T] extends [keyof string] ? string : T) : T extends number ? ([keyof T] extends [keyof number] ? number : T) : T extends bigint ? ([keyof T] extends [keyof bigint] ? bigint : T) : T extends boolean ? ([keyof T] extends [keyof boolean] ? boolean : T) : T;
-type WidenImmutable<T> = T extends PrimitiveLeaf ? WidenPrimitive<T> : T extends BuiltinLeaf ? ToReadonlyBuiltin<T> : T extends ReadonlyMap<infer K, infer V> ? ReadonlyMap<WidenImmutable<K>, WidenImmutable<V>> : T extends ReadonlySet<infer V> ? ReadonlySet<WidenImmutable<V>> : T extends ReadonlyWeakMap<infer K, infer V> ? ReadonlyWeakMap<WidenImmutable<K>, WidenImmutable<V>> : T extends ReadonlyWeakSet<infer V> ? ReadonlyWeakSet<WidenImmutable<V>> : T extends readonly (infer U)[] ? [U[]] extends [T] ? readonly WidenImmutable<U>[] : {
+type WidenImmutable<T> = T extends PrimitiveLeaf ? WidenPrimitive<T> : T extends BuiltinLeaf ? ToReadonlyBuiltin<T> : T extends ReadonlyMap<infer K, infer V> ? ReadonlyMap<WidenImmutable<K>, WidenImmutable<V>> : T extends ReadonlySet<infer V> ? ReadonlySet<WidenImmutable<V>> : T extends ReadonlyWeakMap<infer K, infer V> ? ReadonlyWeakMap<WidenImmutable<K>, WidenImmutable<V>> : T extends ReadonlyWeakSet<infer V> ? ReadonlyWeakSet<WidenImmutable<V>> : T extends readonly (infer U)[] ? [U[]] extends [T] ? readonly WidenImmutable<U>[] : [{
+    [K in keyof T]: T[K];
+}] extends [T] ? {
     readonly [K in keyof T]: WidenImmutable<T[K]>;
-} : T extends object ? [{
+} : T : T extends object ? [{
     [K in keyof T]: T[K];
 }] extends [T] ? {
     readonly [K in keyof T]: WidenImmutable<T[K]>;
 } : T : T;
 export type WantBase<R> = true extends IsUnion<R> ? Immutable<R> : WidenImmutable<R>;
 type IsExactEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
-type RecursionDepth = readonly [1, 1, 1, 1, 1, 1, 1, 1];
+type RecursionDepth = readonly [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
 type DecDepth<D extends readonly unknown[]> = D extends readonly [unknown, ...infer Rest] ? Rest : readonly [];
 type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never;
 type TupleFailure<R extends readonly unknown[], E extends readonly unknown[], D extends readonly unknown[]> = {
     [K in keyof E]-?: K extends keyof R ? ([NoExtraKeysCheck<R[K], E[K], DecDepth<D>>] extends [never] ? never : K) : K;
 }[number];
+type TupleMissingRequiredKeys<R extends readonly unknown[], E extends readonly unknown[]> = {
+    [K in keyof R]-?: K extends keyof E ? never : {} extends Pick<R, K> ? never : K;
+}[number];
 type IsUnconstrainedObject<R> = [unknown] extends [R] ? true : [object] extends [R] ? ([keyof R] extends [never] ? true : false) : false;
 type CheckArrayElement<R, E, D extends readonly unknown[]> = [NoExtraKeysCheck<R, E, DecDepth<D>>] extends [never] ? never : NoExtraKeysCheck<R, E, DecDepth<D>> extends readonly [infer F] ? [readonly F[]] : never;
-type CheckArrayPair<R, E extends readonly unknown[], D extends readonly unknown[]> = true extends IsUnconstrainedObject<R> ? never : R extends readonly unknown[] ? number extends E["length"] ? CheckArrayElement<R[number], E[number], D> : number extends R["length"] ? CheckArrayElement<R[number], E[number], D> : [TupleFailure<R, E, D>] extends [never] ? never : [{
+type CheckArrayPair<R, E extends readonly unknown[], D extends readonly unknown[]> = true extends IsUnconstrainedObject<R> ? never : R extends readonly unknown[] ? number extends E["length"] ? CheckArrayElement<R[number], E[number], D> : number extends R["length"] ? CheckArrayElement<R[number], E[number], D> : [TupleFailure<R, E, D>] extends [never] ? [TupleMissingRequiredKeys<R, E>] extends [never] ? never : [never] : [{
     readonly [K in keyof E]: K extends keyof R ? NoExtraKeysImpl<R[K], E[K], DecDepth<D>> : never;
 }] : [never];
 type FailingObjectKeys<R, E, D extends readonly unknown[]> = {
     [K in keyof E]-?: K extends keyof R ? ([NoExtraKeysCheck<R[K], E[K], DecDepth<D>>] extends [never] ? never : K) : {} extends Pick<E, K> ? ([Exclude<E[K], undefined>] extends [never] ? never : K) : K;
 }[keyof E];
-type CheckObjectPair<R, E, D extends readonly unknown[]> = true extends IsUnconstrainedObject<R> ? never : true extends IsLeaf<R> ? [never] : R extends readonly unknown[] ? [never] : R extends object ? [FailingObjectKeys<R, E, D>] extends [never] ? never : [
+type IsEmptyRecordShape<R> = [keyof R] extends [never] ? [R] extends [Record<string, unknown>] ? true : false : false;
+type CheckObjectPair<R, E, D extends readonly unknown[]> = true extends IsEmptyRecordShape<R> ? [FailingObjectKeys<R, E, D>] extends [never] ? never : [
+    {
+        readonly [K in FailingObjectKeys<R, E, D>]?: K extends keyof R ? NoExtraKeysImpl<R[K], E[K], DecDepth<D>> : never;
+    }
+] : true extends IsUnconstrainedObject<R> ? never : true extends IsLeaf<R> ? [never] : R extends readonly unknown[] ? [never] : R extends object ? [FailingObjectKeys<R, E, D>] extends [never] ? never : [
     {
         readonly [K in FailingObjectKeys<R, E, D>]?: K extends keyof R ? NoExtraKeysImpl<R[K], E[K], DecDepth<D>> : never;
     }

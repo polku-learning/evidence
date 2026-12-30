@@ -286,7 +286,9 @@ export type Immutable<T> = T extends PrimitiveLeaf
             : T extends readonly (infer U)[]
               ? [U[]] extends [T]
                 ? readonly Immutable<U>[]
-                : { readonly [K in keyof T]: Immutable<T[K]> }
+                : [{ [K in keyof T]: T[K] }] extends [T]
+                  ? { readonly [K in keyof T]: Immutable<T[K]> }
+                  : T
               : T extends object
                 ? [{ [K in keyof T]: T[K] }] extends [T]
                   ? { readonly [K in keyof T]: Immutable<T[K]> }
@@ -322,7 +324,9 @@ type WidenImmutable<T> = T extends PrimitiveLeaf
             : T extends readonly (infer U)[]
               ? [U[]] extends [T]
                 ? readonly WidenImmutable<U>[]
-                : { readonly [K in keyof T]: WidenImmutable<T[K]> }
+                : [{ [K in keyof T]: T[K] }] extends [T]
+                  ? { readonly [K in keyof T]: WidenImmutable<T[K]> }
+                  : T
               : T extends object
                 ? [{ [K in keyof T]: T[K] }] extends [T]
                   ? { readonly [K in keyof T]: WidenImmutable<T[K]> }
@@ -336,7 +340,7 @@ type IsExactEqual<A, B> =
     ? true
     : false;
 
-type RecursionDepth = readonly [1, 1, 1, 1, 1, 1, 1, 1];
+type RecursionDepth = readonly [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
 type DecDepth<D extends readonly unknown[]> = D extends readonly [unknown, ...infer Rest]
   ? Rest
   : readonly [];
@@ -354,6 +358,14 @@ type TupleFailure<
   [K in keyof E]-?: K extends keyof R
     ? ([NoExtraKeysCheck<R[K], E[K], DecDepth<D>>] extends [never] ? never : K)
     : K;
+}[number];
+
+type TupleMissingRequiredKeys<R extends readonly unknown[], E extends readonly unknown[]> = {
+  [K in keyof R]-?: K extends keyof E
+    ? never
+    : {} extends Pick<R, K>
+      ? never
+      : K;
 }[number];
 
 type IsUnconstrainedObject<R> = [unknown] extends [R]
@@ -380,7 +392,9 @@ type CheckArrayPair<
       : number extends R["length"]
         ? CheckArrayElement<R[number], E[number], D>
         : [TupleFailure<R, E, D>] extends [never]
-          ? never
+          ? [TupleMissingRequiredKeys<R, E>] extends [never]
+            ? never
+            : [never]
           : [{ readonly [K in keyof E]: K extends keyof R ? NoExtraKeysImpl<R[K], E[K], DecDepth<D>> : never }]
     : [never];
 
@@ -392,9 +406,21 @@ type FailingObjectKeys<R, E, D extends readonly unknown[]> = {
       : K;
 }[keyof E];
 
-type CheckObjectPair<R, E, D extends readonly unknown[]> = true extends IsUnconstrainedObject<R>
-  ? never
-  : true extends IsLeaf<R> ? [never] : R extends readonly unknown[]
+type IsEmptyRecordShape<R> = [keyof R] extends [never]
+  ? [R] extends [Record<string, unknown>] ? true : false
+  : false;
+
+type CheckObjectPair<R, E, D extends readonly unknown[]> = true extends IsEmptyRecordShape<R>
+  ? [FailingObjectKeys<R, E, D>] extends [never]
+    ? never
+    : [{
+        readonly [K in FailingObjectKeys<R, E, D>]?: K extends keyof R
+          ? NoExtraKeysImpl<R[K], E[K], DecDepth<D>>
+          : never;
+      }]
+  : true extends IsUnconstrainedObject<R>
+    ? never
+    : true extends IsLeaf<R> ? [never] : R extends readonly unknown[]
     ? [never]
     : R extends object
       ? [FailingObjectKeys<R, E, D>] extends [never]
