@@ -15,6 +15,8 @@ const ensureSpan = (ctrl) => {
         let spanRef;
         const opening = (closing ?? Promise.resolve())
             .then(() => {
+            if (spanRef?.abandoned)
+                return undefined;
             if (spanRef)
                 spanRef.state = "opening";
             return ctrl.open(abortController.signal);
@@ -30,6 +32,7 @@ const ensureSpan = (ctrl) => {
         });
         spanRef = {
             abortController,
+            abandoned: false,
             activeCount: 0,
             opening,
             state: closing ? "queued" : "opening",
@@ -49,6 +52,8 @@ const releaseSpanLease = (ctrl, lease) => {
     if (span.activeCount > 0)
         span.activeCount -= 1;
     if (span.activeCount === 0) {
+        if (span.state === "queued")
+            span.abandoned = true;
         if (ctrl.span === span) {
             ctrl.span = undefined;
         }
@@ -79,7 +84,7 @@ export const enterBoundary = (ctrl) => {
 export const leaveBoundary = async (ctrl, lease) => {
     const isLast = releaseSpanLease(ctrl, lease);
     const close = ctrl.close;
-    if (!isLast || !close)
+    if (!isLast || !close || lease.span.abandoned)
         return;
     if (lease.span.state === "opening") {
         const resolved = await lease.span.opening.then((value) => ({ ok: true, value }), () => ({ ok: false }));

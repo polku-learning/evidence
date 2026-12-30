@@ -3,6 +3,7 @@ import type { RuntimeBoundary } from "./types.js";
 export interface BoundarySpan<W = unknown> {
   readonly abortController: AbortController;
   activeCount: number;
+  abandoned: boolean;
   readonly opening: Promise<W>;
   state: "opening" | "queued" | "rejected" | "resolved";
 }
@@ -41,6 +42,7 @@ const ensureSpan = <W>(ctrl: BoundaryController<W>): BoundarySpan<W> => {
     let spanRef: BoundarySpan<W> | undefined;
     const opening = (closing ?? Promise.resolve())
       .then(() => {
+        if (spanRef?.abandoned) return undefined as W;
         if (spanRef) spanRef.state = "opening";
         return ctrl.open(abortController.signal);
       })
@@ -56,6 +58,7 @@ const ensureSpan = <W>(ctrl: BoundaryController<W>): BoundarySpan<W> => {
       );
     spanRef = {
       abortController,
+      abandoned: false,
       activeCount: 0,
       opening,
       state: closing ? "queued" : "opening",
@@ -74,6 +77,7 @@ const releaseSpanLease = <W>(ctrl: BoundaryController<W>, lease: BoundaryLease<W
   const { span } = lease;
   if (span.activeCount > 0) span.activeCount -= 1;
   if (span.activeCount === 0) {
+    if (span.state === "queued") span.abandoned = true;
     if (ctrl.span === span) {
       ctrl.span = undefined;
     }
@@ -107,7 +111,7 @@ export const enterBoundary = <W>(ctrl: BoundaryController<W>): BoundaryLease<W> 
 export const leaveBoundary = async <W>(ctrl: BoundaryController<W>, lease: BoundaryLease<W>): Promise<void> => {
   const isLast = releaseSpanLease(ctrl, lease);
   const close = ctrl.close;
-  if (!isLast || !close) return;
+  if (!isLast || !close || lease.span.abandoned) return;
   if (lease.span.state === "opening") {
     const resolved = await lease.span.opening.then(
       (value) => ({ ok: true as const, value }),

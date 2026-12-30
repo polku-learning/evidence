@@ -1,5 +1,6 @@
 import vm from "node:vm";
 import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { beforeAll, describe } from "vitest";
@@ -378,6 +379,55 @@ scenario({
 
 scenario({
   boundary: lifecycleCheckBoundary,
+  name: "skips open for a queued span abandoned before opening starts and frees the next span",
+  run: async () => {
+    const events: string[] = [];
+    let openCount = 0;
+    let resolveCloseA: (() => void) | undefined;
+    const target = mintRuntimeBoundary({
+      close: (world: { readonly id: number }) => {
+        events.push(`close:end:${world.id}`);
+        if (world.id === 1) {
+          return new Promise<void>((resolve) => {
+            resolveCloseA = resolve;
+          });
+        }
+        return undefined;
+      },
+      kind: "abandoned-queued-span",
+      open: () => {
+        openCount += 1;
+        const id = openCount;
+        events.push(`open:start:${id}`);
+        return { id };
+      },
+    });
+    const ctrl = getController(target, "abandoned-queued-span");
+    const leaseA = enterBoundary(ctrl);
+    await leaseA.ready;
+    const leavingA = leaveBoundary(ctrl, leaseA);
+    await Promise.resolve();
+    events.push("close:start:1");
+    const leaseB = enterBoundary(ctrl);
+    await Promise.resolve();
+    await leaveBoundary(ctrl, leaseB);
+    const leaseC = enterBoundary(ctrl);
+    resolveCloseA?.();
+    const worldC = await leaseC.ready;
+    await leavingA;
+    await leaveBoundary(ctrl, leaseC);
+    return { events, openCount, worldCId: worldC.id };
+  },
+  spec: ["evidence.runtime.abandoned-queued-span"],
+  want: () => ({
+    events: ["open:start:1", "close:start:1", "close:end:1", "open:start:2", "close:end:2"],
+    openCount: 2,
+    worldCId: 2,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
   name: "closes a timed-out span that eventually resolves without affecting the newer span",
   run: async () => {
     const closedIds: number[] = [];
@@ -502,6 +552,9 @@ scenario({
   run: async () => {
     const root = path.resolve(import.meta.dirname, "..");
     const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const reportDir = path.join(root, "test-results", "timeout-race");
+    mkdirSync(reportDir, { recursive: true });
+    const reportFile = path.join(reportDir, "report.json");
     const res = spawnSync(
       vitestBin,
       [
@@ -511,6 +564,8 @@ scenario({
         "--hookTimeout",
         "200",
         "--reporter=verbose",
+        "--reporter=json",
+        `--outputFile=${reportFile}`,
         "test/fixtures/negative/boundary-timeout-race.spec.ts",
       ],
       { cwd: root, encoding: "utf8" }
@@ -530,12 +585,33 @@ scenario({
           closedIds: [] as readonly number[],
           finalActiveCount: -1,
         };
+    let suite2Passed = false;
+    try {
+      const report = JSON.parse(readFileSync(reportFile, "utf8")) as {
+        readonly testResults: readonly {
+          readonly assertionResults: readonly {
+            readonly fullName: string;
+            readonly status: string;
+          }[];
+        }[];
+      };
+      for (const file of report.testResults) {
+        for (const assertion of file.assertionResults) {
+          if (assertion.fullName.endsWith("second suite stays isolated when first open rejects mid-run")) {
+            suite2Passed = assertion.status === "passed";
+          }
+        }
+      }
+    } catch {
+      suite2Passed = false;
+    }
+    rmSync(reportDir, { force: true, recursive: true });
     return {
       activeCountAfter: parsed.activeCountAfter,
       activeCountBefore: parsed.activeCountBefore,
       closedIds: parsed.closedIds,
       finalActiveCount: parsed.finalActiveCount,
-      suite2Passed: output.includes("second suite stays isolated when first open rejects mid-run"),
+      suite2Passed,
     };
   },
   spec: ["evidence.runtime.vitest-timeout-race"],
@@ -1535,7 +1611,7 @@ scenario({
 
 scenario({
   boundary: lifecycleCheckBoundary,
-  name: "preserves newer closing barrier when span 2 enters and leaves while span 1 is still closing",
+  name: "skips abandoned span 2 and opens span 3 directly after span 1 closes", 
   run: async () => {
     const events: string[] = [];
     let nextId = 0;
@@ -1574,13 +1650,13 @@ scenario({
     const lease3 = enterBoundary(ctrl);
     closeResolvers.get(1)?.();
     await leaving1;
-    await lease2.ready;
-    await closeStarted.get(2);
-    const eventsBeforeClose2 = [...events];
-    closeResolvers.get(2)?.();
     await leaving2;
     const w3 = await lease3.ready;
-    await leaveBoundary(ctrl, lease3);
+    const eventsBeforeClose2 = [...events];
+    const leaving3 = leaveBoundary(ctrl, lease3);
+    await closeStarted.get(2);
+    closeResolvers.get(2)?.();
+    await leaving3;
     return {
       eventsBeforeClose2,
       finalEvents: events,
@@ -1595,7 +1671,6 @@ scenario({
       "close:start:1",
       "close:end:1",
       "open:2",
-      "close:start:2",
     ],
     finalEvents: [
       "open:1",
@@ -1604,12 +1679,9 @@ scenario({
       "open:2",
       "close:start:2",
       "close:end:2",
-      "open:3",
-      "close:start:3",
-      "close:end:3",
     ],
     hasClosingAfter: false,
-    w3Id: 3,
+    w3Id: 2,
   }),
 });
 
