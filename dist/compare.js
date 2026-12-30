@@ -199,15 +199,9 @@ const cloneBoxedPrimitive = (value) => {
     return undefined;
 };
 const preserveIntegrity = (source, target) => {
-    if (Object.isFrozen(source)) {
-        Object.freeze(target);
-    }
-    else if (Object.isSealed(source)) {
-        Object.seal(target);
-    }
-    else if (!Object.isExtensible(source)) {
+    // Own descriptors were copied already; only the extensibility bit remains.
+    if (!Object.isExtensible(source))
         Object.preventExtensions(target);
-    }
 };
 const restorePrototype = (source, target, baseProto) => {
     const proto = Object.getPrototypeOf(source);

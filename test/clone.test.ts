@@ -1395,3 +1395,40 @@ property({
   spec: ["evidence.clone.integrity"],
   want: ({ kind }) => ({ writable: kind === "mutable", changed: kind === "mutable", lastIndex: kind === "mutable" ? 3 : 2, originalLastIndex: 2 }),
 });
+
+const nonextensibleTypedInputs = [
+  { kind: "fixed", value: Object.preventExtensions(Uint8Array.of(7, 9)) },
+  { kind: "empty", value: Object.preventExtensions(new Uint8Array(0)) },
+  { kind: "buffer", value: Object.preventExtensions(Buffer.from([7, 9])) },
+  { kind: "shared", value: Object.preventExtensions(new Uint8Array(new SharedArrayBuffer(2))) },
+] as const;
+
+property({
+  cases: nonextensibleTypedInputs,
+  name: "preserves native nonextensible populated and empty typed views without resealing",
+  run: ({ kind, value }) => {
+    const result = {
+      extensible: Object.isExtensible(value),
+      sealed: Object.isSealed(value),
+      frozen: Object.isFrozen(value),
+      extra: Reflect.defineProperty(value, "extra", { value: 1 }),
+      nativeBuffer: Buffer.isBuffer(value),
+    };
+    if (value.length > 0) value[0] = 11;
+    return {
+      ...result,
+      byte: value[0] ?? -1,
+      originalByte: nonextensibleTypedInputs.find(f => f.kind === kind)?.value[0] ?? -1,
+    };
+  },
+  spec: ["evidence.clone.integrity"],
+  want: ({ kind }) => ({
+    extensible: false,
+    sealed: true,
+    frozen: kind === "empty",
+    extra: false,
+    nativeBuffer: kind === "buffer",
+    byte: kind === "empty" ? -1 : 11,
+    originalByte: kind === "empty" ? -1 : kind === "shared" ? 0 : 7,
+  }),
+});
