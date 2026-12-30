@@ -22,6 +22,9 @@ export type RejectNever<R, E> = ([R] extends [never] ? {
 } : unknown) & ([E] extends [never] ? {
     readonly want: never;
 } : unknown);
+export type RejectAnyRun<R> = 0 extends 1 & R ? {
+    readonly run: never;
+} : unknown;
 type Leaf = string | number | boolean | bigint | symbol | null | undefined | Function | Date | RegExp | Uint8Array;
 type IsLeaf<T> = [T] extends [Leaf] ? true : false;
 export type Immutable<T> = T extends string | number | boolean | bigint | symbol | null | undefined | Function | Date | RegExp | Uint8Array ? T : T extends ReadonlyMap<infer K, infer V> ? ReadonlyMap<Immutable<K>, Immutable<V>> : T extends ReadonlySet<infer V> ? ReadonlySet<Immutable<V>> : T extends object ? [{
@@ -116,7 +119,7 @@ export type ScenarioOptions<Spec extends string, W, X, R, E extends WantBase<R>>
     readonly run: (world: W) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
     readonly seed?: never;
     readonly want: () => E & Evidence<E> & SyncOnly<E> & NoInfer<NoExtraKeys<R, E>>;
-}) & ScenarioBaseOptions<Spec, W> & RejectNever<R, E>;
+}) & ScenarioBaseOptions<Spec, W> & RejectNever<R, E> & RejectAnyRun<R>;
 export type AsyncUnionScenarioOptions<Spec extends string, W, X, R, E extends Immutable<Awaited<R>>> = ({
     readonly arb: Arbitrary<X>;
     readonly cases?: never;
