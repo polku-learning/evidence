@@ -666,3 +666,30 @@ property({
     optional: n === 1 ? [] as const : [{ label: "heading" }, { label: "line", count: n }] as const,
   } as const),
 });
+
+property({
+  cases: [1, 2],
+  name: "augmented Buffer callbacks retain the original metadata, shared slices do not",
+  run: (n) => {
+    const original = Object.assign(Buffer.from([n]), { metadata: { label: "original" } });
+    const receivers: boolean[] = [];
+    original.forEach((_byte, _index, receiver) => { receivers.push(receiver === original); });
+    const slice = original.slice(0, 1);
+    const subarray = original.subarray(0, 1);
+    return {
+      originalReceiver: receivers.length === 1 && receivers[0] === true,
+      sliceMetadata: Object.hasOwn(slice, "metadata"),
+      subarrayMetadata: Object.hasOwn(subarray, "metadata"),
+      sharedBacking: slice.buffer === original.buffer && subarray.buffer === original.buffer,
+      bytes: [slice.readUInt8(0), subarray.readUInt8(0)],
+    };
+  },
+  spec: ["evidence.prop.buffer.shared-view-shape"],
+  want: (n) => ({
+    originalReceiver: true,
+    sliceMetadata: false,
+    subarrayMetadata: false,
+    sharedBacking: true,
+    bytes: [n, n],
+  }),
+});

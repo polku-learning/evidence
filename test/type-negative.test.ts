@@ -821,8 +821,22 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   {
     expectedCode: "TS2339",
     expectedLine: 4,
-    expectedMessage: "Property 'write' does not exist on type 'ReadonlyBufferView<Buffer<ArrayBufferLike>>'.",
+    expectedMessage: "Property 'write' does not exist on type 'ReadonlyBufferView<Buffer<ArrayBufferLike>, false, false>'.",
     fixture: "immutable-buffer-write.ts",
+  },
+  {
+    expectedCode: "TS2540",
+    expectedLine: 4,
+    expectedMessage: "Cannot assign to 'label' because it is a read-only property.",
+    extraDiagnostics: [
+      { code: "TS2540", line: 5, message: "Cannot assign to 'label' because it is a read-only property." },
+      { code: "TS2339", line: 6, message: "Property 'metadata' does not exist on type 'ReadonlyBufferView<Buffer<ArrayBuffer>, false, false>'." },
+      { code: "TS2339", line: 7, message: "Property 'metadata' does not exist on type 'ReadonlyBufferView<Buffer<ArrayBufferLike>, false, false>'." },
+      { code: "TS2542", line: 9, message: "only permits reading." },
+      { code: "TS2542", line: 10, message: "only permits reading." },
+      { code: "TS2540", line: 12, message: "Cannot assign to 'label' because it is a read-only property." },
+    ],
+    fixture: "immutable-buffer-augmented-view.ts",
   },
   {
     expectedCode: "TS2542",
