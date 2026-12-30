@@ -983,6 +983,18 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
     fixture: "deep-nest-extra-key.ts",
   },
   {
+    expectedCode: "TS2322",
+    expectedLine: 20,
+    expectedMessage: "The types of 'next.next.next.next.next.next.next.next.next.next.next.next.typo' are incompatible",
+    fixture: "deep-nest-12-extra-key.ts",
+  },
+  {
+    expectedCode: "TS5115",
+    expectedLine: 12,
+    expectedMessage: "Instantiations of the following types appear infinitely circular",
+    fixture: "deep-nest-16-extra-key.ts",
+  },
+  {
     expectedCode: "TS2769",
     expectedLine: 12,
     expectedMessage: "property 'extra' has conflicting types",
