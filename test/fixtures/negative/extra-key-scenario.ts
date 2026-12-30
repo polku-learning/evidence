@@ -2,7 +2,7 @@ import { mintRuntimeBoundary } from "../../../src/harness.js";
 import { scenario } from "../../../src/index.js";
 
 const b = mintRuntimeBoundary({ kind: "mem", open: () => ({}) });
-const expected = { count: 1, extra: "nope" };
+const expected = { count: 1, extra: "nope" } as const;
 
 scenario({
   boundary: b,
