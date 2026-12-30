@@ -170,12 +170,7 @@ const runScenario = (options) => {
         lease = undefined;
         await leaveBoundary(ctrl, activeLease);
     };
-    if (options.timeout !== undefined) {
-        afterAll(closeHook, options.timeout);
-    }
-    else {
-        afterAll(closeHook);
-    }
+    afterAll(closeHook);
     addTest(title, async (ctx) => {
         const deadline = options.timeout !== undefined ? performance.now() + options.timeout : undefined;
         let world;
