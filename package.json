@@ -9,7 +9,7 @@
     "url": "git+https://github.com/polku-learning/evidence.git"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": "^20.3.0 || >=22.22.1"
   },
   "files": [
     "dist"
