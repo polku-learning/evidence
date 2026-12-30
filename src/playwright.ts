@@ -44,6 +44,7 @@ const normalizeCallerFileName = (fileName: string | null | undefined): string | 
 
 interface CallerContext {
   readonly callerFile: string | undefined;
+  readonly runnerFile: string | undefined;
   readonly runnerCandidates: readonly string[];
 }
 
@@ -53,7 +54,7 @@ const captureCallerContext = (
 ): CallerContext => {
   const captureStackTrace = Error.captureStackTrace;
   if (typeof captureStackTrace !== "function") {
-    return { callerFile: undefined, runnerCandidates: [] };
+    return { callerFile: undefined, runnerFile: undefined, runnerCandidates: [] };
   }
 
   const currentPrepare = Error.prepareStackTrace;
@@ -89,7 +90,7 @@ const captureCallerContext = (
       }
       if (fileName === undefined) continue;
       if (PLAYWRIGHT_RUNNER_RE.test(fileName)) {
-        if (runnerFile === undefined) runnerFile = fileName;
+        runnerFile = fileName;
         break;
       }
       entrySpecFile = fileName;
@@ -101,10 +102,10 @@ const captureCallerContext = (
         runnerCandidates.push(file);
       }
     };
-    pushUnique(explicitCallerFile);
     if (runnerFile !== undefined) pushUnique(entrySpecFile);
+    pushUnique(explicitCallerFile);
     pushUnique(callerFile);
-    return { callerFile, runnerCandidates };
+    return { callerFile, runnerFile, runnerCandidates };
   } finally {
     Error.prepareStackTrace = currentPrepare;
     Error.stackTraceLimit = currentLimit;
@@ -125,9 +126,19 @@ const loadPlaywright = (context: CallerContext): typeof PlaywrightModule => {
       candidatesByDir.push(file);
     }
   }
-  const cacheKey = `${candidateDirs.join("\0")}\0${cwd}`;
+  const cacheKey = `${context.runnerFile ?? ""}\0${candidateDirs.join("\0")}\0${cwd}`;
   const cached = playwrightByContext.get(cacheKey);
   if (cached !== undefined) return cached;
+
+  // Keep the consumer peer-resolution contract, but load the observed runner's own public
+  // playwright/test entry (the @playwright/test re-export), never an unrelated caller's copy.
+  const loadResolved = (fallbackRequire: NodeJS.Require, resolvedPath: string): typeof PlaywrightModule => {
+    const resolved = (context.runnerFile !== undefined
+      ? createRequire(context.runnerFile)("playwright/test")
+      : fallbackRequire(resolvedPath)) as typeof PlaywrightModule;
+    playwrightByContext.set(cacheKey, resolved);
+    return resolved;
+  };
 
   for (const candidateFile of candidatesByDir) {
     const candidateRequire = createRequire(candidateFile);
@@ -138,9 +149,7 @@ const loadPlaywright = (context: CallerContext): typeof PlaywrightModule => {
       if (!isModuleNotFound(err)) throw err;
     }
     if (candidateResolvedPath !== undefined) {
-      const resolved = candidateRequire(candidateResolvedPath) as typeof PlaywrightModule;
-      playwrightByContext.set(cacheKey, resolved);
-      return resolved;
+      return loadResolved(candidateRequire, candidateResolvedPath);
     }
   }
 
@@ -153,9 +162,7 @@ const loadPlaywright = (context: CallerContext): typeof PlaywrightModule => {
       if (!isModuleNotFound(err)) throw err;
     }
     if (cwdResolvedPath !== undefined) {
-      const resolved = cwdRequire(cwdResolvedPath) as typeof PlaywrightModule;
-      playwrightByContext.set(cacheKey, resolved);
-      return resolved;
+      return loadResolved(cwdRequire, cwdResolvedPath);
     }
   }
 
@@ -176,9 +183,7 @@ const loadPlaywright = (context: CallerContext): typeof PlaywrightModule => {
     throw err;
   }
 
-  const resolved = localRequire(localResolvedPath) as typeof PlaywrightModule;
-  playwrightByContext.set(cacheKey, resolved);
-  return resolved;
+  return loadResolved(localRequire, localResolvedPath);
 };
 
 type RawDomMatchers<T extends Locator | Page> = ReturnType<typeof PlaywrightModule.expect<T>>;

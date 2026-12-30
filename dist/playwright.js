@@ -36,7 +36,7 @@ const normalizeCallerFileName = (fileName) => {
 const captureCallerContext = (caller, fallback = runWalk) => {
     const captureStackTrace = Error.captureStackTrace;
     if (typeof captureStackTrace !== "function") {
-        return { callerFile: undefined, runnerCandidates: [] };
+        return { callerFile: undefined, runnerFile: undefined, runnerCandidates: [] };
     }
     const currentPrepare = Error.prepareStackTrace;
     const currentLimit = Error.stackTraceLimit;
@@ -71,8 +71,7 @@ const captureCallerContext = (caller, fallback = runWalk) => {
             if (fileName === undefined)
                 continue;
             if (PLAYWRIGHT_RUNNER_RE.test(fileName)) {
-                if (runnerFile === undefined)
-                    runnerFile = fileName;
+                runnerFile = fileName;
                 break;
             }
             entrySpecFile = fileName;
@@ -84,11 +83,11 @@ const captureCallerContext = (caller, fallback = runWalk) => {
                 runnerCandidates.push(file);
             }
         };
-        pushUnique(explicitCallerFile);
         if (runnerFile !== undefined)
             pushUnique(entrySpecFile);
+        pushUnique(explicitCallerFile);
         pushUnique(callerFile);
-        return { callerFile, runnerCandidates };
+        return { callerFile, runnerFile, runnerCandidates };
     }
     finally {
         Error.prepareStackTrace = currentPrepare;
@@ -107,10 +106,19 @@ const loadPlaywright = (context) => {
             candidatesByDir.push(file);
         }
     }
-    const cacheKey = `${candidateDirs.join("\0")}\0${cwd}`;
+    const cacheKey = `${context.runnerFile ?? ""}\0${candidateDirs.join("\0")}\0${cwd}`;
     const cached = playwrightByContext.get(cacheKey);
     if (cached !== undefined)
         return cached;
+    // Keep the consumer peer-resolution contract, but load the observed runner's own public
+    // playwright/test entry (the @playwright/test re-export), never an unrelated caller's copy.
+    const loadResolved = (fallbackRequire, resolvedPath) => {
+        const resolved = (context.runnerFile !== undefined
+            ? createRequire(context.runnerFile)("playwright/test")
+            : fallbackRequire(resolvedPath));
+        playwrightByContext.set(cacheKey, resolved);
+        return resolved;
+    };
     for (const candidateFile of candidatesByDir) {
         const candidateRequire = createRequire(candidateFile);
         let candidateResolvedPath;
@@ -122,9 +130,7 @@ const loadPlaywright = (context) => {
                 throw err;
         }
         if (candidateResolvedPath !== undefined) {
-            const resolved = candidateRequire(candidateResolvedPath);
-            playwrightByContext.set(cacheKey, resolved);
-            return resolved;
+            return loadResolved(candidateRequire, candidateResolvedPath);
         }
     }
     if (!candidateDirs.includes(cwd)) {
@@ -138,9 +144,7 @@ const loadPlaywright = (context) => {
                 throw err;
         }
         if (cwdResolvedPath !== undefined) {
-            const resolved = cwdRequire(cwdResolvedPath);
-            playwrightByContext.set(cacheKey, resolved);
-            return resolved;
+            return loadResolved(cwdRequire, cwdResolvedPath);
         }
     }
     let localResolvedPath;
@@ -156,9 +160,7 @@ const loadPlaywright = (context) => {
         }
         throw err;
     }
-    const resolved = localRequire(localResolvedPath);
-    playwrightByContext.set(cacheKey, resolved);
-    return resolved;
+    return loadResolved(localRequire, localResolvedPath);
 };
 const WALK_TEST_INFO_PROPS = [
     "annotations",

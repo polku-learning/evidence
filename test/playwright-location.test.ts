@@ -848,7 +848,7 @@ describe("walk() Playwright monorepo root-run resolution", () => {
     }
   }, 30_000);
 
-  it("binds walk() to the active subpackage @playwright/test when called through a root shared helper from web or root cwd", () => {
+  it("binds walk() to the actual Playwright runner through a shared helper, independent of spec and cwd", () => {
     const tmpRoot = mkdtempSync(path.join(tmpdir(), "evidence-pw-mono-helper-"));
     try {
       const monorepoRoot = path.join(tmpRoot, "monorepo");
@@ -858,7 +858,7 @@ describe("walk() Playwright monorepo root-run resolution", () => {
       writeFileSync(path.join(monorepoRoot, "package.json"), '{"name":"monorepo","private":true,"type":"module"}\n');
       writeFileSync(path.join(webPkgDir, "package.json"), '{"name":"web","private":true,"type":"module"}\n');
 
-      installPlaywrightCopy(path.join(monorepoRoot, "node_modules"));
+      const rootCli = installPlaywrightCopy(path.join(monorepoRoot, "node_modules"));
       const webCli = installPlaywrightCopy(path.join(webPkgDir, "node_modules"));
 
       const helperFile = path.join(monorepoRoot, "test-helpers.ts");
@@ -882,14 +882,27 @@ export function registerWalkWithCaller(name: string) {
     want: () => ({ ok: 1 }),
   });
 }
+function nestedInner(name: string) {
+  walk({
+    caller: nestedInner,
+    spec: ["demo.spec.helper"],
+    name,
+    run: () => ({ ok: 1 }),
+    want: () => ({ ok: 1 }),
+  });
+}
+export function registerWalkNested(name: string) {
+  nestedInner(name);
+}
 `
       );
       const specFile = path.join(webSpecDir, "helper.walk.spec.ts");
       writeFileSync(
         specFile,
-        `import { registerWalkPlain, registerWalkWithCaller } from "../../../test-helpers.ts";
+        `import { registerWalkPlain, registerWalkWithCaller, registerWalkNested } from "../../../test-helpers.ts";
 registerWalkPlain("shared helper without caller");
 registerWalkWithCaller("shared helper with caller");
+registerWalkNested("nested shared helper with caller");
 `
       );
       const configFile = path.join(webPkgDir, "playwright.config.mjs");
@@ -898,25 +911,27 @@ registerWalkWithCaller("shared helper with caller");
         `export default { testDir: ${JSON.stringify(webSpecDir)}, testMatch: "**/*.walk.spec.ts", workers: 1 };\n`
       );
 
-      for (const cwd of [webPkgDir, monorepoRoot]) {
+      for (const [cwd, cli] of [[webPkgDir, webCli], [monorepoRoot, webCli], [webPkgDir, rootCli], [monorepoRoot, rootCli]] as const) {
         const listResult = spawnSync(
           process.execPath,
-          [webCli, "test", `--config=${configFile}`, "--list"],
+          [cli, "test", `--config=${configFile}`, "--list"],
           { cwd, encoding: "utf8" }
         );
         expect(listResult.status, `${listResult.stdout}\n${listResult.stderr}`).toBe(0);
         expect(listResult.stdout).toContain("shared helper without caller");
         expect(listResult.stdout).toContain("helper.walk.spec.ts:3:1");
         expect(listResult.stdout).toContain("shared helper with caller");
+        expect(listResult.stdout).toContain("nested shared helper with caller");
+        expect(listResult.stdout).toContain("test-helpers.ts:29:3");
         expect(listResult.stderr).not.toContain("Playwright Test did not expect test() to be called here");
 
         const runResult = spawnSync(
           process.execPath,
-          [webCli, "test", `--config=${configFile}`, "--reporter=list"],
+          [cli, "test", `--config=${configFile}`, "--reporter=list"],
           { cwd, encoding: "utf8" }
         );
         expect(runResult.status, `${runResult.stdout}\n${runResult.stderr}`).toBe(0);
-        expect(runResult.stdout).toContain("2 passed");
+        expect(runResult.stdout).toContain("3 passed");
         expect(runResult.stderr).not.toContain("Playwright Test did not expect test() to be called here");
       }
     } finally {
