@@ -207,11 +207,7 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
     lease = undefined;
     await leaveBoundary(ctrl, activeLease);
   };
-  if (options.timeout !== undefined) {
-    afterAll(closeHook, options.timeout);
-  } else {
-    afterAll(closeHook);
-  }
+  afterAll(closeHook);
   addTest(
     title,
     async (ctx) => {

@@ -506,6 +506,8 @@ scenario({
         "run",
         "--config",
         "test/fixtures/negative/vitest.fixture.config.ts",
+        "--hookTimeout",
+        "200",
         "test/fixtures/negative/boundary-timeout-race.spec.ts",
       ],
       { cwd: root, encoding: "utf8" }
@@ -541,6 +543,48 @@ scenario({
     closedIds: [2],
     finalActiveCount: 0,
     suite2Passed: true,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "uses Vitest hookTimeout instead of scenario timeout for shared boundary afterAll teardown",
+  run: async () => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const res = spawnSync(
+      vitestBin,
+      [
+        "run",
+        "--config",
+        "test/fixtures/boundary-teardown/vitest.fixture.config.ts",
+        "--reporter=verbose",
+      ],
+      { cwd: root, encoding: "utf8" }
+    );
+    const stdout = res.stdout ?? "";
+    const output = `${stdout}${res.stderr ?? ""}`;
+    const events = stdout
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith("BOUNDARY_EVENT:"))
+      .map((line) => line.slice("BOUNDARY_EVENT:".length));
+    return {
+      events,
+      exitZero: res.status === 0,
+      firstPassed: output.includes("first scenario with tight timeout passes"),
+      hasHookTimeoutError: output.includes("HookTimeoutError"),
+      secondPassed: output.includes("second scenario with longer timeout passes"),
+    };
+  },
+  spec: ["evidence.runtime.shared-boundary-hook-timeout"],
+  timeout: 30_000,
+  want: () => ({
+    events: ["open:1", "close:1"],
+    exitZero: true,
+    firstPassed: true,
+    hasHookTimeoutError: false,
+    secondPassed: true,
   }),
 });
 
