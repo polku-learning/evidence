@@ -910,7 +910,7 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   {
     expectedCode: "TS2769",
     expectedLine: 9,
-    expectedMessage: "Type 'typeof NO_INPUT' is not assignable to type '{ readonly id: string; }'.",
+    expectedMessage: "Type 'void' is not assignable to type '{ readonly id: string; }'.",
     extraDiagnostics: [
       { code: "TS7006", line: 9, message: "Parameter '_w' implicitly has an 'any' type." },
       { code: "TS2769", line: 11, message: "Target signature provides too few arguments. Expected 1 or more, but got 0." },
@@ -920,7 +920,7 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   {
     expectedCode: "TS2769",
     expectedLine: 10,
-    expectedMessage: "Type 'typeof NO_INPUT' is not assignable to type '{ readonly id: string; }'.",
+    expectedMessage: "Type 'void' is not assignable to type '{ readonly id: string; }'.",
     extraDiagnostics: [
       { code: "TS7006", line: 10, message: "Parameter '_w' implicitly has an 'any' type." },
       { code: "TS2769", line: 12, message: "Target signature provides too few arguments. Expected 1 or more, but got 0." },
@@ -930,7 +930,7 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   {
     expectedCode: "TS2769",
     expectedLine: 5,
-    expectedMessage: "Type 'typeof NO_INPUT' is not assignable to type '{ readonly route: string; }'.",
+    expectedMessage: "Type 'void' is not assignable to type '{ readonly route: string; }'.",
     extraDiagnostics: [
       { code: "TS7031", line: 5, message: "Binding element 'page' implicitly has an 'any' type." },
       { code: "TS2769", line: 9, message: "Target signature provides too few arguments. Expected 1 or more, but got 0." },

@@ -6,7 +6,7 @@ import { type BoundaryLease, enterBoundary, getController, leaveBoundary } from 
 import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.js";
 import { validateHeader } from "./types.js";
 import type {
-  AsyncUnionScenarioOptions, Evidence, Immutable, NoExtraKeys, NoInput, NonBlankSpec, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, ValidSpec, ValidSpecArgs, WantBase,
+  AsyncUnionScenarioOptions, Evidence, Immutable, NoExtraKeys, NonBlankSpec, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, ValidSpec, ValidSpecArgs, WantBase,
 } from "./types.js";
 
 export interface SpecRegistry {}
@@ -194,7 +194,7 @@ const runProperty = <Spec extends string, X, R, E extends WantBase<R>>(
   );
 };
 
-const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>>, X = NoInput>(
+const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>>, X = void>(
   options: ScenarioOptions<Spec, W, X, Awaited<R>, E> | AsyncUnionScenarioOptions<Spec, W, X, R, E>
 ): void => {
   const title = validateHeader(options.spec, options.name, "scenario");
@@ -297,10 +297,10 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>>, 
 export interface Dialect<Spec extends string = SpecId> {
   readonly arb: Arb;
   property<X, const R, const E extends WantBase<R>>(options: PropertyOptions<Spec, X, R, E>): void;
-  scenario<W, const R, const E extends WantBase<R>, X = NoInput>(
+  scenario<W, const R, const E extends WantBase<R>, X = void>(
     options: ScenarioOptions<Spec, W, X, R, E>
   ): void;
-  scenario<W, const R, const E extends WantBase<Awaited<R>>, X = NoInput>(
+  scenario<W, const R, const E extends WantBase<Awaited<R>>, X = void>(
     options: AsyncUnionScenarioOptions<Spec, W, X, R, E>
   ): void;
 }
@@ -308,13 +308,13 @@ export interface Dialect<Spec extends string = SpecId> {
 export function createDialect<Spec extends string = SpecId>(
   ..._guard: ValidSpecArgs<Spec>
 ): Dialect<Spec> {
-  function dialectScenario<W, const R, const E extends WantBase<R>, X = NoInput>(
+  function dialectScenario<W, const R, const E extends WantBase<R>, X = void>(
     options: ScenarioOptions<Spec, W, X, R, E>
   ): void;
-  function dialectScenario<W, const R, const E extends WantBase<Awaited<R>>, X = NoInput>(
+  function dialectScenario<W, const R, const E extends WantBase<Awaited<R>>, X = void>(
     options: AsyncUnionScenarioOptions<Spec, W, X, R, E>
   ): void;
-  function dialectScenario<W, R, E extends WantBase<Awaited<R>>, X = NoInput>(
+  function dialectScenario<W, R, E extends WantBase<Awaited<R>>, X = void>(
     options: ScenarioOptions<Spec, W, X, Awaited<R>, E> | AsyncUnionScenarioOptions<Spec, W, X, R, E>
   ): void {
     runScenario<Spec, W, R, E, X>(options);
@@ -332,13 +332,13 @@ export function property<X, const R, const E extends WantBase<R>>(
   runProperty(options);
 }
 
-export function scenario<W, const R, const E extends WantBase<R>, X = NoInput>(
+export function scenario<W, const R, const E extends WantBase<R>, X = void>(
   options: ScenarioOptions<SpecId, W, X, R, E>
 ): void;
-export function scenario<W, const R, const E extends WantBase<Awaited<R>>, X = NoInput>(
+export function scenario<W, const R, const E extends WantBase<Awaited<R>>, X = void>(
   options: AsyncUnionScenarioOptions<SpecId, W, X, R, E>
 ): void;
-export function scenario<W, R, E extends WantBase<Awaited<R>>, X = NoInput>(
+export function scenario<W, R, E extends WantBase<Awaited<R>>, X = void>(
   options: ScenarioOptions<SpecId, W, X, Awaited<R>, E> | AsyncUnionScenarioOptions<SpecId, W, X, R, E>
 ): void {
   runScenario<SpecId, W, R, E, X>(options);

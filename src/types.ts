@@ -553,11 +553,9 @@ export type WantResult<Expected, E> =
 declare const BOUNDARY_BRAND: unique symbol;
 declare const BOUNDARY_WORLD: unique symbol;
 declare const SEED_REQUIRES_ARB: unique symbol;
-declare const NO_INPUT: unique symbol;
 declare const SINGLE_RUN_REQUIRES_NO_INPUT: unique symbol;
 
-export type NoInput = typeof NO_INPUT;
-type IsNoInput<X> = IsExactEqual<NoInfer<X>, NoInput>;
+type IsNoInput<X> = IsExactEqual<NoInfer<X>, void>;
 export type RequireNoInput<X> = true extends IsNoInput<X> ? unknown : { readonly [SINGLE_RUN_REQUIRES_NO_INPUT]: never };
 export type WantArgs<X> = true extends IsNoInput<X> ? [] : [x: NoInfer<X>];
 
