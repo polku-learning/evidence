@@ -200,18 +200,10 @@ const cloneBoxedPrimitive = (value) => {
     }
     return undefined;
 };
-const ARRAY_SKIP_KEYS = new Set(["length"]);
-const REGEXP_SKIP_KEYS = new Set(["lastIndex"]);
 const preserveIntegrity = (source, target) => {
-    if (Object.isFrozen(source)) {
-        Object.freeze(target);
-    }
-    else if (Object.isSealed(source)) {
-        Object.seal(target);
-    }
-    else if (!Object.isExtensible(source)) {
+    // Own descriptors were copied already; only the extensibility bit remains.
+    if (!Object.isExtensible(source))
         Object.preventExtensions(target);
-    }
 };
 const restorePrototype = (source, target, baseProto) => {
     const proto = Object.getPrototypeOf(source);
@@ -219,12 +211,10 @@ const restorePrototype = (source, target, baseProto) => {
         Object.setPrototypeOf(target, proto);
     }
 };
-const copyOwnProperties = (source, target, transform, skip) => {
+const copyOwnProperties = (source, target, transform) => {
     for (const key of Reflect.ownKeys(source)) {
-        if (skip?.has(key))
-            continue;
         const existing = Object.getOwnPropertyDescriptor(target, key);
-        if (existing && !existing.configurable)
+        if (existing && !existing.configurable && !("value" in existing && existing.writable))
             continue;
         const desc = Object.getOwnPropertyDescriptor(source, key);
         if (!desc)
@@ -366,7 +356,7 @@ const shadowValue = (value, ancestors, seen) => {
         const shadow = new Array(value.length);
         restorePrototype(value, shadow, Array.prototype);
         seen.set(value, shadow);
-        copyOwnProperties(value, shadow, transform, ARRAY_SKIP_KEYS);
+        copyOwnProperties(value, shadow, transform);
         return shadow;
     }
     if (types.isMap(value)) {
@@ -398,10 +388,9 @@ const shadowValue = (value, ancestors, seen) => {
     }
     if (types.isRegExp(value)) {
         const shadow = new RegExp(readRegExpSource(value), readRegExpFlags(value));
-        shadow.lastIndex = value.lastIndex;
         restorePrototype(value, shadow, RegExp.prototype);
         seen.set(value, shadow);
-        copyOwnProperties(value, shadow, transform, REGEXP_SKIP_KEYS);
+        copyOwnProperties(value, shadow, transform);
         return shadow;
     }
     if (types.isNativeError(value)) {
@@ -572,7 +561,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
         const copy = new Array(value.length);
         restorePrototype(value, copy, Array.prototype);
         seen.set(value, copy);
-        copyOwnProperties(value, copy, cloneChild, ARRAY_SKIP_KEYS);
+        copyOwnProperties(value, copy, cloneChild);
         preserveIntegrity(value, copy);
         return copy;
     }
@@ -586,10 +575,9 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
     }
     if (types.isRegExp(value)) {
         const copy = new RegExp(readRegExpSource(value), readRegExpFlags(value));
-        copy.lastIndex = value.lastIndex;
         restorePrototype(value, copy, RegExp.prototype);
         seen.set(value, copy);
-        copyOwnProperties(value, copy, cloneChild, REGEXP_SKIP_KEYS);
+        copyOwnProperties(value, copy, cloneChild);
         preserveIntegrity(value, copy);
         return copy;
     }
@@ -628,6 +616,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
         restorePrototype(value, copy, ArrayBuffer.prototype);
         seen.set(value, copy);
         copyOwnProperties(value, copy, cloneChild);
+        preserveIntegrity(value, copy);
         return copy;
     }
     if (types.isSharedArrayBuffer(value)) {
@@ -656,6 +645,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
             restorePrototype(value, copy, Object.getPrototypeOf(copy));
             seen.set(value, copy);
             copyOwnProperties(value, copy, cloneChild);
+            preserveIntegrity(value, copy);
             return copy;
         }
         const byteOffset = intrinsic("byteOffset");
