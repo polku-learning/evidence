@@ -61,12 +61,12 @@ const containsOpaqueInstance = (root: unknown): boolean => {
     if (value === null || typeof value !== "object") return false;
     if (seen.has(value)) return false;
     seen.add(value);
-    if (Array.isArray(value)) return enumerableOwnKeys(value).some((key) => walk(((value as unknown) as Record<PropertyKey, unknown>)[key]));
-    if (types.isMap(value)) { for (const [k, val] of Map.prototype.entries.call(value)) if (walk(k) || walk(val)) return true; return false; }
-    if (types.isSet(value)) { for (const item of Set.prototype.values.call(value)) if (walk(item)) return true; return false; }
-    if (!isPlainObject(value) && !isBuiltinObservable(value) && enumerableOwnKeys(value).length === 0) return true;
-    for (const key of Reflect.ownKeys(value)) { const desc = Object.getOwnPropertyDescriptor(value, key); if (desc && "value" in desc && walk(desc.value)) return true; }
-    return false;
+    if (!Array.isArray(value) && !isPlainObject(value) && !isBuiltinObservable(value) && enumerableOwnKeys(value).length === 0) return true;
+    let opaque = false;
+    forEachObjectChild(value, (child) => {
+      if (!opaque) opaque = walk(child);
+    });
+    return opaque;
   };
   return walk(root);
 };
