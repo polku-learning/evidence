@@ -1160,13 +1160,6 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
     expectedCode: "TS2322",
     expectedLine: 25,
     expectedMessage: "property 'extra' has conflicting types",
-    extraDiagnostics: [
-      {
-        code: "TS5114",
-        line: 20,
-        message: "Instantiations of type 'WidenImmutable' appear infinitely circular.",
-      },
-    ],
     fixture: "extra-key-recursive-json-wrapper.ts",
   },
 ];
