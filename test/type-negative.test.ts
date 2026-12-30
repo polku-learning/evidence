@@ -201,6 +201,9 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2769", fixture: "boundary-tab-newline-kind.ts" },
   { expectedCode: "TS2769", fixture: "boundary-union-empty-kind.ts" },
   { expectedCode: "TS2769", fixture: "boundary-async-union-empty-kind.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-recursive-tree.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-recursive-list.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-recursive-json-wrapper.ts" },
 ];
 
 let batchedResult: TscResult | undefined;
