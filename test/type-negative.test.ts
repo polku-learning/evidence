@@ -1144,6 +1144,31 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
     expectedMessage: "Type 'string' is not assignable to type 'never'.",
     fixture: "boundary-async-union-empty-kind.ts",
   },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 23,
+    expectedMessage: "Types of property 'extra' are incompatible.",
+    fixture: "extra-key-recursive-tree.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 23,
+    expectedMessage: "The types of 'next.extra' are incompatible",
+    fixture: "extra-key-recursive-list.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 25,
+    expectedMessage: "property 'extra' has conflicting types",
+    extraDiagnostics: [
+      {
+        code: "TS5114",
+        line: 20,
+        message: "Instantiations of type 'WidenImmutable' appear infinitely circular.",
+      },
+    ],
+    fixture: "extra-key-recursive-json-wrapper.ts",
+  },
 ];
 
 const matchesMessage = (actual: string, expected: string | RegExp): boolean =>
