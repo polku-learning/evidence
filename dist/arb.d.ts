@@ -1,6 +1,5 @@
 import * as fc from "fast-check";
-declare const constantFrom: <const T extends readonly [unknown, unknown, ...unknown[]]>(...values: T) => fc.Arbitrary<T[number]>;
-export declare const arb: {
+export interface Arb {
     readonly anything: typeof fc.anything;
     readonly array: typeof fc.array;
     readonly asyncModelRun: typeof fc.asyncModelRun;
@@ -8,7 +7,7 @@ export declare const arb: {
     readonly bigInt: typeof fc.bigInt;
     readonly boolean: typeof fc.boolean;
     readonly commands: typeof fc.commands;
-    readonly constantFrom: typeof constantFrom;
+    readonly constantFrom: <const T extends readonly [unknown, unknown, ...unknown[]]>(...values: T) => fc.Arbitrary<T[number]>;
     readonly date: typeof fc.date;
     readonly dictionary: typeof fc.dictionary;
     readonly double: typeof fc.double;
@@ -40,5 +39,5 @@ export declare const arb: {
     readonly uniqueArray: typeof fc.uniqueArray;
     readonly uuid: typeof fc.uuid;
     readonly webUrl: typeof fc.webUrl;
-};
-export {};
+}
+export declare const arb: Arb;
