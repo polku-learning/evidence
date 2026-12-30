@@ -590,6 +590,13 @@ const materializeObserved = (root) => {
             seen.set(value, copy);
             for (const [k, v] of Map.prototype.entries.call(value))
                 copy.set(walk(k), walk(v));
+            for (const key of Reflect.ownKeys(value)) {
+                const desc = Object.getOwnPropertyDescriptor(value, key);
+                if (!desc)
+                    continue;
+                const observed = "value" in desc ? walk(desc.value) : desc.get ? walk(desc.get.call(value)) : undefined;
+                Object.defineProperty(copy, key, { configurable: desc.configurable, enumerable: desc.enumerable, value: observed, writable: "value" in desc ? desc.writable : true });
+            }
             return copy;
         }
         if (types.isSet(value)) {
@@ -597,6 +604,13 @@ const materializeObserved = (root) => {
             seen.set(value, copy);
             for (const item of Set.prototype.values.call(value))
                 copy.add(walk(item));
+            for (const key of Reflect.ownKeys(value)) {
+                const desc = Object.getOwnPropertyDescriptor(value, key);
+                if (!desc)
+                    continue;
+                const observed = "value" in desc ? walk(desc.value) : desc.get ? walk(desc.get.call(value)) : undefined;
+                Object.defineProperty(copy, key, { configurable: desc.configurable, enumerable: desc.enumerable, value: observed, writable: "value" in desc ? desc.writable : true });
+            }
             return copy;
         }
         if (!isPlainObject(value))
