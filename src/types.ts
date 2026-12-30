@@ -9,12 +9,16 @@ type Whitespace =
   | "\u2000" | "\u2001" | "\u2002" | "\u2003" | "\u2004" | "\u2005" | "\u2006" | "\u2007" | "\u2008" | "\u2009" | "\u200A"
   | "\u2028" | "\u2029" | "\u202F" | "\u205F" | "\u3000" | "\uFEFF";
 
-type TrimWhitespace<S extends string> =
-  S extends `${Whitespace}${infer Rest}`
-    ? TrimWhitespace<Rest>
-    : S extends `${infer Rest}${Whitespace}`
-      ? TrimWhitespace<Rest>
-      : S;
+type StripWhitespace<S extends string> =
+  string extends S
+    ? string
+    : S extends `${Whitespace}${infer Rest}`
+      ? StripWhitespace<Rest>
+      : S extends `${infer Rest}${Whitespace}`
+        ? StripWhitespace<Rest>
+        : S extends `${infer Before}${Whitespace}${infer After}`
+          ? StripWhitespace<`${Before}${After}`>
+          : S;
 
 export type NonBlankSpec<S extends string> =
   [unknown] extends [S]
@@ -22,7 +26,7 @@ export type NonBlankSpec<S extends string> =
     : S extends string
       ? string extends S
         ? S
-        : "" extends TrimWhitespace<S> ? never : S
+        : "" extends StripWhitespace<S> ? never : S
       : never;
 
 export type ValidSpec<Spec extends string> =
@@ -90,7 +94,12 @@ type ReadonlyDateBase = Readonly<Omit<Date, DateMutatorKeys>>;
 
 export interface ReadonlyDate extends ReadonlyDateBase {}
 
-type ReadonlyRegExpBase = Readonly<Omit<RegExp, "compile">>;
+type RegExpMutatorKeys = Extract<
+  keyof RegExp,
+  "compile" | "exec" | "test" | typeof Symbol.match | typeof Symbol.replace | typeof Symbol.search | typeof Symbol.split
+>;
+
+type ReadonlyRegExpBase = Readonly<Omit<RegExp, RegExpMutatorKeys>>;
 
 export interface ReadonlyRegExp extends ReadonlyRegExpBase {}
 
@@ -120,67 +129,97 @@ export interface ReadonlyDataView extends ReadonlyDataViewBase {}
 
 type TypedArrayMutatorKeys = "copyWithin" | "fill" | "reverse" | "set" | "sort" | `setFrom${string}`;
 
+type TypedArrayCallbackKeys =
+  | "every"
+  | "filter"
+  | "find"
+  | "findIndex"
+  | "findLast"
+  | "findLastIndex"
+  | "forEach"
+  | "map"
+  | "reduce"
+  | "reduceRight"
+  | "some";
+
+interface ReadonlyTypedArrayMethods<El, Self, Copy> {
+  every(predicate: (value: El, index: number, array: Self) => unknown, thisArg?: any): boolean;
+  filter(predicate: (value: El, index: number, array: Self) => any, thisArg?: any): Copy;
+  find(predicate: (value: El, index: number, obj: Self) => boolean, thisArg?: any): El | undefined;
+  findIndex(predicate: (value: El, index: number, obj: Self) => boolean, thisArg?: any): number;
+  findLast(predicate: (value: El, index: number, array: Self) => unknown, thisArg?: any): El | undefined;
+  findLastIndex(predicate: (value: El, index: number, array: Self) => unknown, thisArg?: any): number;
+  forEach(callbackfn: (value: El, index: number, array: Self) => void, thisArg?: any): void;
+  map(callbackfn: (value: El, index: number, array: Self) => El, thisArg?: any): Copy;
+  reduce(callbackfn: (previousValue: El, currentValue: El, currentIndex: number, array: Self) => El): El;
+  reduce(callbackfn: (previousValue: El, currentValue: El, currentIndex: number, array: Self) => El, initialValue: El): El;
+  reduce<U>(callbackfn: (previousValue: U, currentValue: El, currentIndex: number, array: Self) => U, initialValue: U): U;
+  reduceRight(callbackfn: (previousValue: El, currentValue: El, currentIndex: number, array: Self) => El): El;
+  reduceRight(callbackfn: (previousValue: El, currentValue: El, currentIndex: number, array: Self) => El, initialValue: El): El;
+  reduceRight<U>(callbackfn: (previousValue: U, currentValue: El, currentIndex: number, array: Self) => U, initialValue: U): U;
+  some(predicate: (value: El, index: number, array: Self) => unknown, thisArg?: any): boolean;
+  subarray(begin?: number, end?: number): Self;
+}
+
 type ReadonlyTypedArrayBase<T> = {
-  readonly [K in Exclude<keyof T, TypedArrayMutatorKeys | "subarray">]: K extends "buffer"
+  readonly [K in Exclude<keyof T, TypedArrayMutatorKeys | TypedArrayCallbackKeys | "subarray">]: K extends "buffer"
     ? ReadonlyArrayBufferLike
     : T[K];
 };
 
-export interface ReadonlyInt8Array extends ReadonlyTypedArrayBase<Int8Array> {
-  subarray(begin?: number, end?: number): ReadonlyInt8Array;
+export interface ReadonlyInt8Array
+  extends ReadonlyTypedArrayBase<Int8Array>, ReadonlyTypedArrayMethods<number, ReadonlyInt8Array, Int8Array> {}
+
+export interface ReadonlyUint8Array
+  extends ReadonlyTypedArrayBase<Uint8Array>, ReadonlyTypedArrayMethods<number, ReadonlyUint8Array, Uint8Array> {}
+
+export interface ReadonlyUint8ClampedArray
+  extends ReadonlyTypedArrayBase<Uint8ClampedArray>, ReadonlyTypedArrayMethods<number, ReadonlyUint8ClampedArray, Uint8ClampedArray> {}
+
+export interface ReadonlyInt16Array
+  extends ReadonlyTypedArrayBase<Int16Array>, ReadonlyTypedArrayMethods<number, ReadonlyInt16Array, Int16Array> {}
+
+export interface ReadonlyUint16Array
+  extends ReadonlyTypedArrayBase<Uint16Array>, ReadonlyTypedArrayMethods<number, ReadonlyUint16Array, Uint16Array> {}
+
+export interface ReadonlyInt32Array
+  extends ReadonlyTypedArrayBase<Int32Array>, ReadonlyTypedArrayMethods<number, ReadonlyInt32Array, Int32Array> {}
+
+export interface ReadonlyUint32Array
+  extends ReadonlyTypedArrayBase<Uint32Array>, ReadonlyTypedArrayMethods<number, ReadonlyUint32Array, Uint32Array> {}
+
+export interface ReadonlyFloat32Array
+  extends ReadonlyTypedArrayBase<Float32Array>, ReadonlyTypedArrayMethods<number, ReadonlyFloat32Array, Float32Array> {}
+
+export interface ReadonlyFloat64Array
+  extends ReadonlyTypedArrayBase<Float64Array>, ReadonlyTypedArrayMethods<number, ReadonlyFloat64Array, Float64Array> {}
+
+export interface ReadonlyBigInt64Array
+  extends ReadonlyTypedArrayBase<BigInt64Array>, ReadonlyTypedArrayMethods<bigint, ReadonlyBigInt64Array, BigInt64Array> {}
+
+export interface ReadonlyBigUint64Array
+  extends ReadonlyTypedArrayBase<BigUint64Array>, ReadonlyTypedArrayMethods<bigint, ReadonlyBigUint64Array, BigUint64Array> {}
+
+declare const READONLY_BUFFER_BRAND: unique symbol;
+
+export interface ReadonlyBufferLike {
+  readonly BYTES_PER_ELEMENT: number;
+  readonly byteLength: number;
+  readonly byteOffset: number;
+  readonly length: number;
+  readonly [index: number]: number;
+  readUInt8(offset?: number): number;
 }
 
-export interface ReadonlyUint8Array extends ReadonlyTypedArrayBase<Uint8Array> {
-  subarray(begin?: number, end?: number): ReadonlyUint8Array;
-}
+type BufferMutatorKeys<T> = Extract<keyof T, TypedArrayMutatorKeys | `write${string}` | `swap${string}`>;
 
-export interface ReadonlyUint8ClampedArray extends ReadonlyTypedArrayBase<Uint8ClampedArray> {
-  subarray(begin?: number, end?: number): ReadonlyUint8ClampedArray;
-}
-
-export interface ReadonlyInt16Array extends ReadonlyTypedArrayBase<Int16Array> {
-  subarray(begin?: number, end?: number): ReadonlyInt16Array;
-}
-
-export interface ReadonlyUint16Array extends ReadonlyTypedArrayBase<Uint16Array> {
-  subarray(begin?: number, end?: number): ReadonlyUint16Array;
-}
-
-export interface ReadonlyInt32Array extends ReadonlyTypedArrayBase<Int32Array> {
-  subarray(begin?: number, end?: number): ReadonlyInt32Array;
-}
-
-export interface ReadonlyUint32Array extends ReadonlyTypedArrayBase<Uint32Array> {
-  subarray(begin?: number, end?: number): ReadonlyUint32Array;
-}
-
-export interface ReadonlyFloat32Array extends ReadonlyTypedArrayBase<Float32Array> {
-  subarray(begin?: number, end?: number): ReadonlyFloat32Array;
-}
-
-export interface ReadonlyFloat64Array extends ReadonlyTypedArrayBase<Float64Array> {
-  subarray(begin?: number, end?: number): ReadonlyFloat64Array;
-}
-
-export interface ReadonlyBigInt64Array extends ReadonlyTypedArrayBase<BigInt64Array> {
-  subarray(begin?: number, end?: number): ReadonlyBigInt64Array;
-}
-
-export interface ReadonlyBigUint64Array extends ReadonlyTypedArrayBase<BigUint64Array> {
-  subarray(begin?: number, end?: number): ReadonlyBigUint64Array;
-}
-
-type BufferMutatorKeys = Extract<keyof Buffer, TypedArrayMutatorKeys | `write${string}` | `swap${string}`>;
-
-type ReadonlyBufferBase = {
-  readonly [K in Exclude<keyof Buffer, BufferMutatorKeys | "subarray">]: K extends "buffer"
+export type ReadonlyBufferView<T> = {
+  readonly [K in Exclude<keyof T, BufferMutatorKeys<T> | TypedArrayCallbackKeys | "subarray" | "slice">]: K extends "buffer"
     ? ReadonlyArrayBufferLike
-    : Buffer[K];
+    : T[K];
+} & ("forEach" extends keyof T ? ReadonlyTypedArrayMethods<number, ReadonlyBufferView<T>, Uint8Array> & { slice(start?: number, end?: number): ReadonlyBufferView<T> } : {}) & {
+  readonly [READONLY_BUFFER_BRAND]?: never;
 };
-
-export interface ReadonlyBuffer extends ReadonlyBufferBase {
-  subarray(start?: number, end?: number): ReadonlyBuffer;
-}
 
 export interface ReadonlyWeakMap<K = WeakKey, V = unknown> {
   get(key: K): V | undefined;
@@ -211,51 +250,63 @@ type BuiltinLeaf =
   | ReadonlyURL
   | ReadonlyDate
   | ReadonlyRegExp
-  | ReadonlyBuffer
+  | ReadonlyBufferLike
   | ReadonlyTypedArray
   | ReadonlyDataView
   | ReadonlyArrayBuffer
   | ReadonlySharedArrayBuffer;
 
-type ToReadonlyBuiltin<T> = T extends ReadonlyURLSearchParams
-  ? ReadonlyURLSearchParams
-  : T extends ReadonlyURL
-    ? ReadonlyURL
-    : T extends ReadonlyDate
-      ? ReadonlyDate
-      : T extends ReadonlyRegExp
-        ? ReadonlyRegExp
-        : T extends ReadonlyBuffer
-          ? ReadonlyBuffer
-          : T extends ReadonlyInt8Array
-            ? ReadonlyInt8Array
-            : T extends ReadonlyUint8Array
-              ? ReadonlyUint8Array
-              : T extends ReadonlyUint8ClampedArray
-                ? ReadonlyUint8ClampedArray
-                : T extends ReadonlyInt16Array
-                  ? ReadonlyInt16Array
-                  : T extends ReadonlyUint16Array
-                    ? ReadonlyUint16Array
-                    : T extends ReadonlyInt32Array
-                      ? ReadonlyInt32Array
-                      : T extends ReadonlyUint32Array
-                        ? ReadonlyUint32Array
-                        : T extends ReadonlyFloat32Array
-                          ? ReadonlyFloat32Array
-                          : T extends ReadonlyFloat64Array
-                            ? ReadonlyFloat64Array
-                            : T extends ReadonlyBigInt64Array
-                              ? ReadonlyBigInt64Array
-                              : T extends ReadonlyBigUint64Array
-                                ? ReadonlyBigUint64Array
-                                : T extends ReadonlyDataView
-                                  ? ReadonlyDataView
-                                  : T extends ReadonlyArrayBuffer
-                                    ? ReadonlyArrayBuffer
-                                    : T extends ReadonlySharedArrayBuffer
-                                      ? ReadonlySharedArrayBuffer
-                                      : never;
+type ReadonlyBuiltinSubclass<T, Base, ReadonlyBase, Widen extends boolean> =
+  [{ [K in keyof T]: T[K] }] extends [T]
+    ? ReadonlyBase & {
+        readonly [K in Exclude<keyof T, keyof Base>]: Widen extends true
+          ? WidenImmutable<T[K]>
+          : Immutable<T[K]>;
+      }
+    : T;
+
+type ToReadonlyBuiltin<T, Widen extends boolean = false> =
+  T extends ReadonlyURLSearchParams
+    ? URLSearchParams extends T ? ReadonlyURLSearchParams : ReadonlyBuiltinSubclass<T, URLSearchParams, ReadonlyURLSearchParams, Widen>
+    : T extends ReadonlyURL
+      ? URL extends T ? ReadonlyURL : ReadonlyBuiltinSubclass<T, URL, ReadonlyURL, Widen>
+      : T extends ReadonlyDate
+        ? Date extends T ? ReadonlyDate : ReadonlyBuiltinSubclass<T, Date, ReadonlyDate, Widen>
+        : T extends ReadonlyRegExp
+          ? RegExp extends T ? ReadonlyRegExp : ReadonlyBuiltinSubclass<T, RegExp, ReadonlyRegExp, Widen>
+          : T extends ReadonlyBufferLike
+            ? typeof READONLY_BUFFER_BRAND extends keyof T
+              ? T
+              : ReadonlyBufferView<T>
+            : T extends ReadonlyInt8Array
+              ? Int8Array extends T ? ReadonlyInt8Array : ReadonlyBuiltinSubclass<T, Int8Array, ReadonlyInt8Array, Widen>
+              : T extends ReadonlyUint8Array
+                ? Uint8Array extends T ? ReadonlyUint8Array : ReadonlyBuiltinSubclass<T, Uint8Array, ReadonlyUint8Array, Widen>
+                : T extends ReadonlyUint8ClampedArray
+                  ? Uint8ClampedArray extends T ? ReadonlyUint8ClampedArray : ReadonlyBuiltinSubclass<T, Uint8ClampedArray, ReadonlyUint8ClampedArray, Widen>
+                  : T extends ReadonlyInt16Array
+                    ? Int16Array extends T ? ReadonlyInt16Array : ReadonlyBuiltinSubclass<T, Int16Array, ReadonlyInt16Array, Widen>
+                    : T extends ReadonlyUint16Array
+                      ? Uint16Array extends T ? ReadonlyUint16Array : ReadonlyBuiltinSubclass<T, Uint16Array, ReadonlyUint16Array, Widen>
+                      : T extends ReadonlyInt32Array
+                        ? Int32Array extends T ? ReadonlyInt32Array : ReadonlyBuiltinSubclass<T, Int32Array, ReadonlyInt32Array, Widen>
+                        : T extends ReadonlyUint32Array
+                          ? Uint32Array extends T ? ReadonlyUint32Array : ReadonlyBuiltinSubclass<T, Uint32Array, ReadonlyUint32Array, Widen>
+                          : T extends ReadonlyFloat32Array
+                            ? Float32Array extends T ? ReadonlyFloat32Array : ReadonlyBuiltinSubclass<T, Float32Array, ReadonlyFloat32Array, Widen>
+                            : T extends ReadonlyFloat64Array
+                              ? Float64Array extends T ? ReadonlyFloat64Array : ReadonlyBuiltinSubclass<T, Float64Array, ReadonlyFloat64Array, Widen>
+                              : T extends ReadonlyBigInt64Array
+                                ? BigInt64Array extends T ? ReadonlyBigInt64Array : ReadonlyBuiltinSubclass<T, BigInt64Array, ReadonlyBigInt64Array, Widen>
+                                : T extends ReadonlyBigUint64Array
+                                  ? BigUint64Array extends T ? ReadonlyBigUint64Array : ReadonlyBuiltinSubclass<T, BigUint64Array, ReadonlyBigUint64Array, Widen>
+                                  : T extends ReadonlyDataView
+                                    ? DataView extends T ? ReadonlyDataView : ReadonlyBuiltinSubclass<T, DataView, ReadonlyDataView, Widen>
+                                    : T extends ReadonlyArrayBuffer
+                                      ? ArrayBuffer extends T ? ReadonlyArrayBuffer : ReadonlyBuiltinSubclass<T, ArrayBuffer, ReadonlyArrayBuffer, Widen>
+                                      : T extends ReadonlySharedArrayBuffer
+                                        ? SharedArrayBuffer extends T ? ReadonlySharedArrayBuffer : ReadonlyBuiltinSubclass<T, SharedArrayBuffer, ReadonlySharedArrayBuffer, Widen>
+                                        : never;
 
 type Leaf = PrimitiveLeaf | BuiltinLeaf;
 
@@ -274,7 +325,7 @@ type IsLeaf<T> = [T] extends [Leaf]
 export type Immutable<T> = T extends PrimitiveLeaf
   ? T
   : T extends BuiltinLeaf
-    ? ToReadonlyBuiltin<T>
+    ? ToReadonlyBuiltin<T, false>
     : T extends ReadonlyMap<infer K, infer V>
       ? ReadonlyMap<Immutable<K>, Immutable<V>>
       : T extends ReadonlySet<infer V>
@@ -286,9 +337,11 @@ export type Immutable<T> = T extends PrimitiveLeaf
             : T extends readonly (infer U)[]
               ? [U[]] extends [T]
                 ? readonly Immutable<U>[]
-                : [{ [K in keyof T]: T[K] }] extends [T]
-                  ? { readonly [K in keyof T]: Immutable<T[K]> }
-                  : T
+                : [readonly U[]] extends [T]
+                  ? readonly Immutable<U>[]
+                  : [{ [K in keyof T]: T[K] }] extends [T]
+                    ? { readonly [K in keyof T]: Immutable<T[K]> }
+                    : T
               : T extends object
                 ? [{ [K in keyof T]: T[K] }] extends [T]
                   ? { readonly [K in keyof T]: Immutable<T[K]> }
@@ -312,7 +365,7 @@ type WidenPrimitive<T> = T extends string
 type WidenImmutable<T> = T extends PrimitiveLeaf
   ? WidenPrimitive<T>
   : T extends BuiltinLeaf
-    ? ToReadonlyBuiltin<T>
+    ? ToReadonlyBuiltin<T, true>
     : T extends ReadonlyMap<infer K, infer V>
       ? ReadonlyMap<WidenImmutable<K>, WidenImmutable<V>>
       : T extends ReadonlySet<infer V>
@@ -324,9 +377,11 @@ type WidenImmutable<T> = T extends PrimitiveLeaf
             : T extends readonly (infer U)[]
               ? [U[]] extends [T]
                 ? readonly WidenImmutable<U>[]
-                : [{ [K in keyof T]: T[K] }] extends [T]
-                  ? { readonly [K in keyof T]: WidenImmutable<T[K]> }
-                  : T
+                : [readonly U[]] extends [T]
+                  ? readonly WidenImmutable<U>[]
+                  : [{ [K in keyof T]: T[K] }] extends [T]
+                    ? { readonly [K in keyof T]: WidenImmutable<T[K]> }
+                    : T
               : T extends object
                 ? [{ [K in keyof T]: T[K] }] extends [T]
                   ? { readonly [K in keyof T]: WidenImmutable<T[K]> }
