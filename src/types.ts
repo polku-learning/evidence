@@ -3,7 +3,11 @@ import type { SpecId } from "./index.js";
 
 export type NonEmptySpec<Spec extends string = SpecId> = readonly [Spec, ...Spec[]];
 
-type Whitespace = " " | "\n" | "\r" | "\t" | "\f" | "\v";
+type Whitespace =
+  | " " | "\n" | "\r" | "\t" | "\f" | "\v"
+  | "\u00A0" | "\u1680"
+  | "\u2000" | "\u2001" | "\u2002" | "\u2003" | "\u2004" | "\u2005" | "\u2006" | "\u2007" | "\u2008" | "\u2009" | "\u200A"
+  | "\u2028" | "\u2029" | "\u202F" | "\u205F" | "\u3000" | "\uFEFF";
 
 type TrimWhitespace<S extends string> =
   S extends `${Whitespace}${infer Rest}`
@@ -13,16 +17,22 @@ type TrimWhitespace<S extends string> =
       : S;
 
 export type NonBlankSpec<S extends string> =
-  S extends string
-    ? TrimWhitespace<S> extends "" ? never : S
-    : never;
+  [unknown] extends [S]
+    ? never
+    : S extends string
+      ? string extends S
+        ? S
+        : "" extends TrimWhitespace<S> ? never : S
+      : never;
 
 export type ValidSpec<Spec extends string> =
   [Spec] extends [never]
     ? never
-    : [Exclude<Spec, NonBlankSpec<Spec>>] extends [never]
-      ? Spec
-      : never;
+    : [unknown] extends [Spec]
+      ? never
+      : [Exclude<Spec, NonBlankSpec<Spec>>] extends [never]
+        ? Spec
+        : never;
 
 export type ValidSpecArgs<Spec extends string> =
   [ValidSpec<Spec>] extends [never]
@@ -51,6 +61,8 @@ export type Evidence<T> = [T] extends [never]
 
 export type RejectNever<R, E> = ([R] extends [never] ? { readonly run: never } : unknown) &
   ([E] extends [never] ? { readonly want: never } : unknown);
+
+export type RejectAnyRun<R> = 0 extends 1 & R ? { readonly run: never } : unknown;
 
 type Leaf =
   | string | number | boolean | bigint | symbol | null | undefined | Function
@@ -201,9 +213,11 @@ type HasCallableThen<R> = R extends object
   ? "then" extends keyof R
     ? [unknown] extends [R["then"]]
       ? true
-      : [Extract<R["then"], Function>] extends [never]
-        ? false
-        : true
+      : [Function] extends [R["then"]]
+        ? true
+        : [Extract<R["then"], Function>] extends [never]
+          ? false
+          : true
     : false
   : false;
 
@@ -264,7 +278,7 @@ export type ScenarioOptions<Spec extends string, W, X, R, E extends WantBase<R>>
       readonly seed?: DisallowSeed<NoInfer<R>>;
       readonly want: () => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
     }
-) & ScenarioBaseOptions<Spec, W> & RejectNever<R, E>;
+) & ScenarioBaseOptions<Spec, W> & RejectNever<R, E> & RejectAnyRun<R>;
 
 type NoInferAwaited<R> = [Awaited<R>][Awaited<R> extends unknown ? 0 : never];
 

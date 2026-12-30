@@ -722,3 +722,129 @@ describe("walk() Playwright subdirectory resolution", () => {
     }
   });
 });
+
+const installPlaywrightCopy = (targetNodeModules: string): string => {
+  mkdirSync(path.join(targetNodeModules, "@playwright"), { recursive: true });
+  const pwTestDir = path.join(ROOT, "node_modules", "@playwright", "test");
+  const pwTestReq = createRequire(path.join(pwTestDir, "package.json"));
+  const pwDir = path.dirname(pwTestReq.resolve("playwright/package.json"));
+  const pwCoreDir = path.dirname(createRequire(path.join(pwDir, "package.json")).resolve("playwright-core/package.json"));
+  cpSync(pwTestDir, path.join(targetNodeModules, "@playwright", "test"), { recursive: true, dereference: true });
+  cpSync(pwDir, path.join(targetNodeModules, "playwright"), { recursive: true, dereference: true });
+  symlinkSync(pwCoreDir, path.join(targetNodeModules, "playwright-core"), "dir");
+  return path.join(targetNodeModules, "@playwright", "test", "cli.js");
+};
+
+describe("walk() Playwright monorepo root-run resolution", () => {
+  it("lists and runs walk() from a monorepo root when @polku/evidence is hoisted and @playwright/test exists only in the subpackage", () => {
+    const tmpRoot = mkdtempSync(path.join(tmpdir(), "evidence-pw-mono-hoisted-"));
+    try {
+      const monorepoRoot = path.join(tmpRoot, "monorepo");
+      const webPkgDir = path.join(monorepoRoot, "packages", "web");
+      const webSpecDir = path.join(webPkgDir, "e2e");
+      mkdirSync(webSpecDir, { recursive: true });
+      writeFileSync(path.join(monorepoRoot, "package.json"), '{"name":"monorepo","private":true,"type":"module"}\n');
+      writeFileSync(path.join(webPkgDir, "package.json"), '{"name":"web","private":true,"type":"module"}\n');
+
+      // Hoisted @polku/evidence at monorepo root without @playwright/test at root.
+      const hoistedEvidenceDir = path.join(monorepoRoot, "node_modules", "@polku", "evidence");
+      mkdirSync(hoistedEvidenceDir, { recursive: true });
+      writeFileSync(
+        path.join(hoistedEvidenceDir, "package.json"),
+        '{"name":"@polku/evidence","type":"module","exports":{"./playwright":"./dist/playwright.js"}}\n'
+      );
+      cpSync(DIST_DIR, path.join(hoistedEvidenceDir, "dist"), { recursive: true });
+      symlinkSync(
+        path.join(ROOT, "node_modules", "fast-check"),
+        path.join(monorepoRoot, "node_modules", "fast-check"),
+        "dir"
+      );
+
+      // @playwright/test installed only inside packages/web/node_modules.
+      const webNodeModules = path.join(webPkgDir, "node_modules");
+      mkdirSync(path.join(webNodeModules, "@playwright"), { recursive: true });
+      symlinkSync(
+        path.join(ROOT, "node_modules", "@playwright", "test"),
+        path.join(webNodeModules, "@playwright", "test"),
+        "dir"
+      );
+
+      const specFile = path.join(webSpecDir, "hoisted.walk.spec.ts");
+      const configFile = path.join(webPkgDir, "playwright.config.mjs");
+      writeSingleWalkSpec(specFile, path.join(hoistedEvidenceDir, "dist", "playwright.js"));
+      writeFileSync(
+        configFile,
+        `export default { testDir: ${JSON.stringify(webSpecDir)}, testMatch: "**/*.walk.spec.ts", workers: 1 };\n`
+      );
+
+      const webCli = path.join(webNodeModules, "@playwright", "test", "cli.js");
+      const listResult = spawnSync(
+        process.execPath,
+        [webCli, "test", `--config=${configFile}`, "--list"],
+        { cwd: monorepoRoot, encoding: "utf8" }
+      );
+      expect(listResult.status, `${listResult.stdout}\n${listResult.stderr}`).toBe(0);
+      expect(listResult.stdout).toContain("hoisted.walk.spec.ts:3:1");
+      expect(listResult.stdout).toContain("subdir walk");
+      expect(listResult.stdout).toContain("Total: 1 test in 1 file");
+
+      const runResult = spawnSync(
+        process.execPath,
+        [webCli, "test", `--config=${configFile}`, "--reporter=list"],
+        { cwd: monorepoRoot, encoding: "utf8" }
+      );
+      expect(runResult.status, `${runResult.stdout}\n${runResult.stderr}`).toBe(0);
+      expect(runResult.stdout).toContain("[demo.spec.subdir] subdir walk");
+      expect(runResult.stdout).toContain("1 passed");
+    } finally {
+      rmSync(tmpRoot, { force: true, recursive: true });
+    }
+  }, 30_000);
+
+  it("binds walk() to the subpackage @playwright/test instance when running from a monorepo root with a separate root @playwright/test", () => {
+    const tmpRoot = mkdtempSync(path.join(tmpdir(), "evidence-pw-mono-dual-"));
+    try {
+      const monorepoRoot = path.join(tmpRoot, "monorepo");
+      const webPkgDir = path.join(monorepoRoot, "packages", "web");
+      const webSpecDir = path.join(webPkgDir, "e2e");
+      mkdirSync(webSpecDir, { recursive: true });
+      writeFileSync(path.join(monorepoRoot, "package.json"), '{"name":"monorepo","private":true,"type":"module"}\n');
+      writeFileSync(path.join(webPkgDir, "package.json"), '{"name":"web","private":true,"type":"module"}\n');
+
+      // Install distinct @playwright/test copies at both monorepo root and packages/web.
+      installPlaywrightCopy(path.join(monorepoRoot, "node_modules"));
+      const webCli = installPlaywrightCopy(path.join(webPkgDir, "node_modules"));
+
+      const specFile = path.join(webSpecDir, "dual.walk.spec.ts");
+      const configFile = path.join(webPkgDir, "playwright.config.mjs");
+      writeSingleWalkSpec(specFile, DIST_PLAYWRIGHT);
+      writeFileSync(
+        configFile,
+        `export default { testDir: ${JSON.stringify(webSpecDir)}, testMatch: "**/*.walk.spec.ts", workers: 1 };\n`
+      );
+
+      const listResult = spawnSync(
+        process.execPath,
+        [webCli, "test", `--config=${configFile}`, "--list"],
+        { cwd: monorepoRoot, encoding: "utf8" }
+      );
+      expect(listResult.status, `${listResult.stdout}\n${listResult.stderr}`).toBe(0);
+      expect(listResult.stdout).toContain("dual.walk.spec.ts:3:1");
+      expect(listResult.stdout).toContain("subdir walk");
+      expect(listResult.stdout).toContain("Total: 1 test in 1 file");
+      expect(listResult.stderr).not.toContain("Playwright Test did not expect test() to be called here");
+
+      const runResult = spawnSync(
+        process.execPath,
+        [webCli, "test", `--config=${configFile}`, "--reporter=list"],
+        { cwd: monorepoRoot, encoding: "utf8" }
+      );
+      expect(runResult.status, `${runResult.stdout}\n${runResult.stderr}`).toBe(0);
+      expect(runResult.stdout).toContain("[demo.spec.subdir] subdir walk");
+      expect(runResult.stdout).toContain("1 passed");
+      expect(runResult.stderr).not.toContain("Playwright Test did not expect test() to be called here");
+    } finally {
+      rmSync(tmpRoot, { force: true, recursive: true });
+    }
+  }, 30_000);
+});

@@ -3,7 +3,7 @@ import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { beforeAll, describe } from "vitest";
 
-import { enterBoundary, getBoundarySignal, getController, leaveBoundary } from "../src/boundary-store.js";
+import { enterBoundary, getController, leaveBoundary } from "../src/boundary-store.js";
 import { assertEvidenceEqual, assertValidEvidence, stableKey } from "../src/compare.js";
 import { mintRuntimeBoundary } from "../src/harness.js";
 import { arb, property, scenario } from "../src/index.js";
@@ -506,6 +506,9 @@ scenario({
         "run",
         "--config",
         "test/fixtures/negative/vitest.fixture.config.ts",
+        "--hookTimeout",
+        "200",
+        "--reporter=verbose",
         "test/fixtures/negative/boundary-timeout-race.spec.ts",
       ],
       { cwd: root, encoding: "utf8" }
@@ -541,6 +544,48 @@ scenario({
     closedIds: [2],
     finalActiveCount: 0,
     suite2Passed: true,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "uses Vitest hookTimeout instead of scenario timeout for shared boundary afterAll teardown",
+  run: async () => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const res = spawnSync(
+      vitestBin,
+      [
+        "run",
+        "--config",
+        "test/fixtures/boundary-teardown/vitest.fixture.config.ts",
+        "--reporter=verbose",
+      ],
+      { cwd: root, encoding: "utf8" }
+    );
+    const stdout = res.stdout ?? "";
+    const output = `${stdout}${res.stderr ?? ""}`;
+    const events = stdout
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith("BOUNDARY_EVENT:"))
+      .map((line) => line.slice("BOUNDARY_EVENT:".length));
+    return {
+      events,
+      exitZero: res.status === 0,
+      firstPassed: output.includes("first scenario with tight timeout passes"),
+      hasHookTimeoutError: output.includes("HookTimeoutError"),
+      secondPassed: output.includes("second scenario with longer timeout passes"),
+    };
+  },
+  spec: ["evidence.runtime.shared-boundary-hook-timeout"],
+  timeout: 30_000,
+  want: () => ({
+    events: ["open:1", "close:1"],
+    exitZero: true,
+    firstPassed: true,
+    hasHookTimeoutError: false,
+    secondPassed: true,
   }),
 });
 
@@ -596,13 +641,13 @@ scenario({
     const ctrl = getController(target, "signal-lifecycle");
     const lease1 = enterBoundary(ctrl);
     await lease1.ready;
-    firstSignal = getBoundarySignal(ctrl, lease1);
+    firstSignal = lease1.signal;
     const abortedBeforeLeave = firstSignal.aborted;
     await leaveBoundary(ctrl, lease1);
     const abortedAfterLeave = firstSignal.aborted;
     const lease2 = enterBoundary(ctrl);
     await lease2.ready;
-    const secondSignal = getBoundarySignal(ctrl, lease2);
+    const secondSignal = lease2.signal;
     const secondAborted = secondSignal.aborted;
     const distinctSignals = firstSignal !== secondSignal;
     await leaveBoundary(ctrl, lease2);
@@ -621,6 +666,50 @@ scenario({
     abortedInsideClose: true,
     distinctSignals: true,
     secondAborted: false,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "aborts released lease signal without aborting sibling lease until final teardown",
+  run: async () => {
+    const state = { lease2AbortedInsideClose: false, spanAbortedInsideClose: false };
+    let lease2Ref: ReturnType<typeof enterBoundary> | undefined;
+    const target = mintRuntimeBoundary({
+      close: async () => {
+        state.lease2AbortedInsideClose = lease2Ref?.signal.aborted ?? false;
+        state.spanAbortedInsideClose = lease2Ref?.span.abortController.signal.aborted ?? false;
+      },
+      kind: "shared-signal-lifecycle",
+      open: async () => ({ id: 1 }),
+    });
+    const ctrl = getController(target, "shared-signal-lifecycle");
+    const lease1 = enterBoundary(ctrl);
+    const lease2 = enterBoundary(ctrl);
+    lease2Ref = lease2;
+    await Promise.all([lease1.ready, lease2.ready]);
+    await leaveBoundary(ctrl, lease1);
+    const lease1AbortedAfterFirstLeave = lease1.signal.aborted;
+    const lease2AbortedAfterFirstLeave = lease2.signal.aborted;
+    const spanAbortedAfterFirstLeave = lease2.span.abortController.signal.aborted;
+    await leaveBoundary(ctrl, lease2);
+    return {
+      lease1AbortedAfterFirstLeave,
+      lease2AbortedAfterFirstLeave,
+      lease2AbortedAfterSecondLeave: lease2.signal.aborted,
+      lease2AbortedInsideClose: state.lease2AbortedInsideClose,
+      spanAbortedAfterFirstLeave,
+      spanAbortedInsideClose: state.spanAbortedInsideClose,
+    };
+  },
+  spec: ["evidence.runtime.boundary-signal"],
+  want: () => ({
+    lease1AbortedAfterFirstLeave: true,
+    lease2AbortedAfterFirstLeave: false,
+    lease2AbortedAfterSecondLeave: true,
+    lease2AbortedInsideClose: true,
+    spanAbortedAfterFirstLeave: false,
+    spanAbortedInsideClose: true,
   }),
 });
 
@@ -700,6 +789,65 @@ property({
     hasMinDistinctError: false,
     postCloseCalls: 0,
     ranAtLeastOnce: true,
+  }),
+});
+
+property({
+  cases: [
+    {
+      expectedCloseCalls: 1,
+      label: "slow-open-timeout",
+      testName: "slow open exceeding timeout does not open orphan span",
+    },
+    {
+      expectedCloseCalls: 0,
+      label: "slow-open-reject-timeout",
+      testName: "slow rejecting open exceeding timeout finishes without unhandled rejection",
+    },
+  ],
+  name: "does not open orphan spans or emit unhandled rejections when scenario times out during pending open",
+  run: (entry) => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const res = spawnSync(
+      vitestBin,
+      [
+        "run",
+        "--config",
+        "test/fixtures/negative/vitest.fixture.config.ts",
+        "test/fixtures/negative/timeout-cancellation.spec.ts",
+        "-t",
+        entry.testName,
+      ],
+      { cwd: root, encoding: "utf8" }
+    );
+    const output = `${res.stdout ?? ""}${res.stderr ?? ""}`;
+    const marker = `PROBE_RESULT:${entry.label}:`;
+    const markerLine = output.split("\n").find((line) => line.includes(marker));
+    const parsed = markerLine
+      ? (JSON.parse(markerLine.slice(markerLine.indexOf(marker) + marker.length)) as {
+          closeCalls: number;
+          openCalls: number;
+          runCalls: number;
+        })
+      : { closeCalls: -1, openCalls: -1, runCalls: -1 };
+    return {
+      closeCalls: parsed.closeCalls,
+      exitZero: res.status === 0,
+      hasUnhandledRejection:
+        output.includes("Unhandled Rejection") || output.includes("Unhandled Errors"),
+      openCalls: parsed.openCalls,
+      runCalls: parsed.runCalls,
+    };
+  },
+  spec: ["evidence.runtime.timeout-open-orphan"],
+  timeout: 30_000,
+  want: (entry) => ({
+    closeCalls: entry.expectedCloseCalls,
+    exitZero: false,
+    hasUnhandledRejection: false,
+    openCalls: 1,
+    runCalls: 0,
   }),
 });
 
@@ -1431,6 +1579,47 @@ property({
 
 property({
   cases: [
+    { actual: { value: 1 }, expectWantSyncError: true, label: "valid-actual" },
+    { actual: undefined, expectWantSyncError: false, label: "missing-actual" },
+  ] as const,
+  name: "rejects one-shot throwingThenable in paired assertEvidenceEqual without re-reading then",
+  run: (entry) => {
+    let thenAccess = 0;
+    const throwingThenable = {
+      get then() {
+        thenAccess += 1;
+        if (thenAccess === 1) {
+          return () => {
+            throw new Error("then threw");
+          };
+        }
+        throw new Error("getter threw");
+      },
+    };
+    let caught: unknown;
+    try {
+      assertEvidenceEqual(entry.actual, throwingThenable);
+    } catch (err) {
+      caught = err;
+    }
+    return {
+      isTypeError: caught instanceof TypeError,
+      message: caught instanceof Error ? caught.message : "",
+      thenAccess,
+    };
+  },
+  spec: ["evidence.runtime.sync-only"],
+  want: (entry) => ({
+    isTypeError: entry.expectWantSyncError,
+    message: entry.expectWantSyncError
+      ? "want() must be synchronous"
+      : "run did not return evidence. Return a concrete value on every path; on early failure, return the failure object itself.",
+    thenAccess: 1,
+  }),
+});
+
+property({
+  cases: [
     {
       countKey: "asyncPropertyRunCalls",
       expectedError: "TypeError: property() must be synchronous",
@@ -1445,6 +1634,16 @@ property({
       countKey: "asyncScenarioWantCalls",
       expectedError: "TypeError: want() must be synchronous",
       testName: "async want inside scenario throws TypeError without shrinking",
+    },
+    {
+      countKey: "throwingThenablePropertyWantCalls",
+      expectedError: "TypeError: want() must be synchronous",
+      testName: "throwingThenable want inside property throws TypeError without shrinking",
+    },
+    {
+      countKey: "throwingThenableScenarioWantCalls",
+      expectedError: "TypeError: want() must be synchronous",
+      testName: "throwingThenable want inside scenario throws TypeError without shrinking",
     },
   ],
   name: "aborts shrinking, suppresses rejections, and throws TypeError for async property() and want()",
@@ -1607,5 +1806,83 @@ property({
   want: () => ({
     errorMessage: "walk() cases requires at least 1 item",
     errorName: "RangeError",
+  }),
+});
+
+property({
+  cases: [
+    "failing arb.pre property shrinks counterexample",
+    "failing arb.pre scenario shrinks counterexample",
+  ],
+  name: "shrinks failing property and scenario counterexamples when arb.pre rejects inputs",
+  run: (testName) => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const res = spawnSync(
+      vitestBin,
+      [
+        "run",
+        "--config",
+        "test/fixtures/negative/vitest.fixture.config.ts",
+        "test/fixtures/negative/precondition-runtime.spec.ts",
+        "-t",
+        testName,
+      ],
+      { cwd: root, encoding: "utf8" }
+    );
+    const output = stripVTControlCharacters(`${res.stdout ?? ""}${res.stderr ?? ""}`);
+    return {
+      exitZero: res.status === 0,
+      hasCounterexample40: output.includes("Counterexample: [40]"),
+      hasInput40: output.includes("Input: 40"),
+      hasMinDistinctError: output.includes("distinct arb inputs (minimum 20)"),
+      hasShrunk: output.includes("Shrunk") && output.includes("Property failed after"),
+    };
+  },
+  spec: ["evidence.runtime.pre-shrink"],
+  timeout: 30_000,
+  want: () => ({
+    exitZero: false,
+    hasCounterexample40: true,
+    hasInput40: true,
+    hasMinDistinctError: false,
+    hasShrunk: true,
+  }),
+});
+
+property({
+  cases: [
+    "narrow arb.pre property fails minDistinct",
+    "narrow arb.pre scenario fails minDistinct",
+  ],
+  name: "still enforces minDistinct RangeError when arb.pre leaves fewer than 20 distinct inputs",
+  run: (testName) => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const res = spawnSync(
+      vitestBin,
+      [
+        "run",
+        "--config",
+        "test/fixtures/negative/vitest.fixture.config.ts",
+        "test/fixtures/negative/precondition-runtime.spec.ts",
+        "-t",
+        testName,
+      ],
+      { cwd: root, encoding: "utf8" }
+    );
+    const output = stripVTControlCharacters(`${res.stdout ?? ""}${res.stderr ?? ""}`);
+    return {
+      exitZero: res.status === 0,
+      hasMinDistinctError: /observed only [0-5] distinct arb inputs \(minimum 20\)/.test(output),
+      hasRangeError: output.includes("RangeError"),
+    };
+  },
+  spec: ["evidence.runtime.pre-min-distinct"],
+  timeout: 30_000,
+  want: () => ({
+    exitZero: false,
+    hasMinDistinctError: true,
+    hasRangeError: true,
   }),
 });

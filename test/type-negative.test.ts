@@ -419,6 +419,42 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
     expectedCode: "TS2554",
     expectedLine: 3,
     expectedMessage: "Expected 1 arguments, but got 0.",
+    fixture: "dialect-any-spec.ts",
+  },
+  {
+    expectedCode: "TS2554",
+    expectedLine: 3,
+    expectedMessage: "Expected 1 arguments, but got 0.",
+    fixture: "dialect-unicode-nbsp-spec.ts",
+  },
+  {
+    expectedCode: "TS2554",
+    expectedLine: 3,
+    expectedMessage: "Expected 1 arguments, but got 0.",
+    fixture: "dialect-unicode-bom-spec.ts",
+  },
+  {
+    expectedCode: "TS2554",
+    expectedLine: 3,
+    expectedMessage: "Expected 1 arguments, but got 0.",
+    fixture: "dialect-unicode-em-space-spec.ts",
+  },
+  {
+    expectedCode: "TS2554",
+    expectedLine: 3,
+    expectedMessage: "Expected 1 arguments, but got 0.",
+    fixture: "dialect-leading-space-template-spec.ts",
+  },
+  {
+    expectedCode: "TS2554",
+    expectedLine: 3,
+    expectedMessage: "Expected 1 arguments, but got 0.",
+    fixture: "dialect-trailing-space-template-spec.ts",
+  },
+  {
+    expectedCode: "TS2554",
+    expectedLine: 3,
+    expectedMessage: "Expected 1 arguments, but got 0.",
     fixture: "playwright-dialect-empty-spec.ts",
   },
   {
@@ -426,6 +462,42 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
     expectedLine: 3,
     expectedMessage: "Expected 1 arguments, but got 0.",
     fixture: "playwright-dialect-never-spec.ts",
+  },
+  {
+    expectedCode: "TS2554",
+    expectedLine: 3,
+    expectedMessage: "Expected 1 arguments, but got 0.",
+    fixture: "playwright-dialect-any-spec.ts",
+  },
+  {
+    expectedCode: "TS2554",
+    expectedLine: 3,
+    expectedMessage: "Expected 1 arguments, but got 0.",
+    fixture: "playwright-dialect-unicode-nbsp-spec.ts",
+  },
+  {
+    expectedCode: "TS2554",
+    expectedLine: 3,
+    expectedMessage: "Expected 1 arguments, but got 0.",
+    fixture: "playwright-dialect-unicode-bom-spec.ts",
+  },
+  {
+    expectedCode: "TS2554",
+    expectedLine: 3,
+    expectedMessage: "Expected 1 arguments, but got 0.",
+    fixture: "playwright-dialect-unicode-em-space-spec.ts",
+  },
+  {
+    expectedCode: "TS2554",
+    expectedLine: 3,
+    expectedMessage: "Expected 1 arguments, but got 0.",
+    fixture: "playwright-dialect-leading-space-template-spec.ts",
+  },
+  {
+    expectedCode: "TS2554",
+    expectedLine: 3,
+    expectedMessage: "Expected 1 arguments, but got 0.",
+    fixture: "playwright-dialect-trailing-space-template-spec.ts",
   },
   {
     expectedCode: "TS2769",
@@ -457,6 +529,58 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
       },
     ],
     fixture: "custom-thenable.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 11,
+    expectedMessage: "Type '{ readonly then: object; readonly value: number; }' is not assignable to type 'never'.",
+    extraDiagnostics: [
+      {
+        code: "TS2322",
+        line: 13,
+        message: "Type '{ readonly then: object; readonly value: number; }' is not assignable to type 'never'.",
+      },
+    ],
+    fixture: "then-object.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 11,
+    expectedMessage: "Type '{ readonly then: {}; readonly value: number; }' is not assignable to type 'never'.",
+    extraDiagnostics: [
+      {
+        code: "TS2322",
+        line: 13,
+        message: "Type '{ readonly then: {}; readonly value: number; }' is not assignable to type 'never'.",
+      },
+    ],
+    fixture: "then-empty-object.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 11,
+    expectedMessage: "Type '{ readonly then?: object; readonly value: number; }' is not assignable to type 'never'.",
+    extraDiagnostics: [
+      {
+        code: "TS2322",
+        line: 13,
+        message: "Type '{ readonly then?: object; readonly value: number; }' is not assignable to type 'never'.",
+      },
+    ],
+    fixture: "then-optional-object.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 11,
+    expectedMessage: "Type '{ readonly then: string | object; readonly value: number; }' is not assignable to type 'never'.",
+    extraDiagnostics: [
+      {
+        code: "TS2322",
+        line: 13,
+        message: "Type '{ readonly then: string | object; readonly value: number; }' is not assignable to type 'never'.",
+      },
+    ],
+    fixture: "then-object-or-string.ts",
   },
   {
     expectedCode: "TS2322",
@@ -747,6 +871,72 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
       { code: "TS2322", line: 8, message: "Type 'number' is not assignable to type 'never'." },
     ],
     fixture: "disjoint-literal-want.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 10,
+    expectedMessage: "Type 'any' is not assignable to type 'never'.",
+    fixture: "sync-any-scenario.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 11,
+    expectedMessage: "Type 'any' is not assignable to type 'never'.",
+    fixture: "sync-any-scenario-cases.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 11,
+    expectedMessage: "Type 'any' is not assignable to type 'never'.",
+    fixture: "sync-any-scenario-arb.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 11,
+    expectedMessage: "Type 'any' is not assignable to type 'never'.",
+    fixture: "sync-any-dialect-scenario.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 12,
+    expectedMessage: "Type 'any' is not assignable to type 'never'.",
+    fixture: "sync-any-dialect-scenario-cases.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 12,
+    expectedMessage: "Type 'any' is not assignable to type 'never'.",
+    fixture: "sync-any-dialect-scenario-arb.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 7,
+    expectedMessage: "Type 'any' is not assignable to type 'never'.",
+    fixture: "sync-any-walk.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 8,
+    expectedMessage: "Type 'any' is not assignable to type 'never'.",
+    fixture: "sync-any-walk-cases.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 8,
+    expectedMessage: "Type 'any' is not assignable to type 'never'.",
+    fixture: "sync-any-playwright-dialect-walk.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 9,
+    expectedMessage: "Type 'any' is not assignable to type 'never'.",
+    fixture: "sync-any-playwright-dialect-walk-cases.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 8,
+    expectedMessage: "Type 'any' is not assignable to type 'never'.",
+    fixture: "sync-any-property.ts",
   },
 ];
 

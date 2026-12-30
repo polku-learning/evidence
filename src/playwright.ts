@@ -1,50 +1,143 @@
 import { createRequire } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type * as PlaywrightModule from "@playwright/test";
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import { assertEvidenceEqual, prepareCase } from "./compare.js";
 import type { SpecId } from "./index.js";
 import { validateHeader } from "./types.js";
-import type { Evidence, Immutable, NoExtraKeys, NonEmptySpec, RejectNever, SyncOnly, ValidSpecArgs, WantBase } from "./types.js";
+import type { Evidence, Immutable, NoExtraKeys, NonEmptySpec, RejectAnyRun, RejectNever, SyncOnly, ValidSpecArgs, WantBase } from "./types.js";
 
+const CURRENT_FILE = fileURLToPath(import.meta.url);
 const localRequire = createRequire(import.meta.url);
-const playwrightByCwd = new Map<string, typeof PlaywrightModule>();
+const playwrightByContext = new Map<string, typeof PlaywrightModule>();
+
+const WINDOWS_DRIVE_PATH_RE = /^[A-Za-z]:[\\/]/;
+const WINDOWS_UNC_PATH_RE = /^\\\\[^\\]+[\\/][^\\]+/;
+
+const isWindowsPath = (value: string): boolean =>
+  WINDOWS_DRIVE_PATH_RE.test(value) || WINDOWS_UNC_PATH_RE.test(value);
+
+const getCallerDir = (callerFile: string): string =>
+  isWindowsPath(callerFile) ? path.win32.dirname(callerFile) : path.dirname(callerFile);
+
+const normalizeCallerFileName = (fileName: string | null | undefined): string | undefined => {
+  if (typeof fileName !== "string" || fileName.length === 0) return undefined;
+  let candidate = fileName;
+  if (candidate.startsWith("file://")) {
+    try {
+      candidate = fileURLToPath(candidate);
+    } catch {
+      return undefined;
+    }
+  }
+  if (candidate.length === 0 || candidate.includes("\0")) return undefined;
+  if (candidate.startsWith("node:") || candidate.startsWith("/@id/") || candidate.startsWith("/@vite/")) {
+    return undefined;
+  }
+  if (candidate.startsWith("/") || isWindowsPath(candidate)) {
+    return candidate;
+  }
+  return undefined;
+};
+
+const captureCallerFile = (
+  caller?: Function | undefined,
+  fallback: Function = runWalk
+): string | undefined => {
+  const captureStackTrace = Error.captureStackTrace;
+  if (typeof captureStackTrace !== "function") return undefined;
+
+  const currentPrepare = Error.prepareStackTrace;
+  const currentLimit = Error.stackTraceLimit;
+  Error.prepareStackTrace = (_error, frames) => frames;
+
+  const getFrames = (anchor: Function, limit: number): readonly NodeJS.CallSite[] => {
+    Error.stackTraceLimit = limit;
+    const tempObj: { stack?: NodeJS.CallSite[] } = {};
+    captureStackTrace(tempObj, anchor);
+    return Array.isArray(tempObj.stack) ? tempObj.stack : [];
+  };
+
+  try {
+    if (caller !== undefined) {
+      const callerFrames = getFrames(caller, 1);
+      if (callerFrames.length > 0) {
+        return normalizeCallerFileName(callerFrames[0]?.getFileName());
+      }
+    }
+    const fallbackFrames = getFrames(fallback, 10);
+    for (const frame of fallbackFrames) {
+      const fileName = normalizeCallerFileName(frame.getFileName());
+      if (fileName === CURRENT_FILE) continue;
+      return fileName;
+    }
+    return undefined;
+  } finally {
+    Error.prepareStackTrace = currentPrepare;
+    Error.stackTraceLimit = currentLimit;
+  }
+};
 
 const isModuleNotFound = (err: unknown): boolean =>
   typeof err === "object" && err !== null && "code" in err && err.code === "MODULE_NOT_FOUND";
 
-const loadPlaywright = (): typeof PlaywrightModule => {
+const loadPlaywright = (callerFile?: string | undefined): typeof PlaywrightModule => {
   const cwd = process.cwd();
-  const cached = playwrightByCwd.get(cwd);
+  const callerDir = callerFile !== undefined ? getCallerDir(callerFile) : undefined;
+  const cacheKey = `${callerDir ?? ""}\0${cwd}`;
+  const cached = playwrightByContext.get(cacheKey);
   if (cached !== undefined) return cached;
 
-  const cwdRequire = createRequire(path.join(cwd, "package.json"));
-  let resolvedPath: string | undefined;
-  try {
-    resolvedPath = cwdRequire.resolve("@playwright/test");
-  } catch (err) {
-    if (!isModuleNotFound(err)) throw err;
-  }
-  let resolved: typeof PlaywrightModule;
-  if (resolvedPath !== undefined) {
-    resolved = cwdRequire(resolvedPath) as typeof PlaywrightModule;
-  } else {
-    let localResolved: string;
+  if (callerFile !== undefined) {
+    const callerRequire = createRequire(callerFile);
+    let callerResolvedPath: string | undefined;
     try {
-      localResolved = localRequire.resolve("@playwright/test");
+      callerResolvedPath = callerRequire.resolve("@playwright/test");
     } catch (err) {
-      if (isModuleNotFound(err)) {
-        throw new Error(
-          'Failed to resolve "@playwright/test" from the current working directory or @polku/evidence install path. Install "@playwright/test" to use walk().',
-          { cause: err }
-        );
-      }
-      throw err;
+      if (!isModuleNotFound(err)) throw err;
     }
-    resolved = localRequire(localResolved) as typeof PlaywrightModule;
+    if (callerResolvedPath !== undefined) {
+      const resolved = callerRequire(callerResolvedPath) as typeof PlaywrightModule;
+      playwrightByContext.set(cacheKey, resolved);
+      return resolved;
+    }
   }
 
-  playwrightByCwd.set(cwd, resolved);
+  if (callerDir === undefined || callerDir !== cwd) {
+    const cwdRequire = createRequire(path.join(cwd, "package.json"));
+    let cwdResolvedPath: string | undefined;
+    try {
+      cwdResolvedPath = cwdRequire.resolve("@playwright/test");
+    } catch (err) {
+      if (!isModuleNotFound(err)) throw err;
+    }
+    if (cwdResolvedPath !== undefined) {
+      const resolved = cwdRequire(cwdResolvedPath) as typeof PlaywrightModule;
+      playwrightByContext.set(cacheKey, resolved);
+      return resolved;
+    }
+  }
+
+  let localResolvedPath: string;
+  try {
+    localResolvedPath = localRequire.resolve("@playwright/test");
+  } catch (err) {
+    if (isModuleNotFound(err)) {
+      const searched =
+        callerFile !== undefined
+          ? `calling spec file (${callerFile}), current working directory (${cwd}), or @polku/evidence install path`
+          : `current working directory (${cwd}) or @polku/evidence install path`;
+      throw new Error(
+        `Failed to resolve "@playwright/test" from the ${searched}. Install "@playwright/test" to use walk().`,
+        { cause: err }
+      );
+    }
+    throw err;
+  }
+
+  const resolved = localRequire(localResolvedPath) as typeof PlaywrightModule;
+  playwrightByContext.set(cacheKey, resolved);
   return resolved;
 };
 
@@ -87,7 +180,7 @@ export type WalkOptions<R, E extends WantBase<R>, X = void, Spec extends string 
       readonly run: (ctx: WalkContext) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
       readonly want: () => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
     }
-) & WalkBaseOptions<Spec> & RejectNever<R, E>;
+) & WalkBaseOptions<Spec> & RejectNever<R, E> & RejectAnyRun<R>;
 
 type NoInferAwaited<R> = [Awaited<R>][Awaited<R> extends unknown ? 0 : never];
 
@@ -179,7 +272,8 @@ function runWalk<Spec extends string, R, E extends WantBase<Awaited<R>> & Immuta
   if ("cases" in options && options.cases !== undefined && options.cases.length === 0) {
     throw new RangeError("walk() cases requires at least 1 item");
   }
-  const pw = loadPlaywright();
+  const callerFile = captureCallerFile(options.caller ?? defaultCaller, runWalk);
+  const pw = loadPlaywright(callerFile);
   const dom: DomExpect = (target, messageOrOptions) => {
     if (messageOrOptions === undefined) return pw.expect(target);
     if (typeof messageOrOptions === "string") return pw.expect(target, messageOrOptions);

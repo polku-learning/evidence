@@ -551,3 +551,29 @@ custom.property({
   spec: ["custom.spec.2"],
   want: (n) => widerStringHelper(n),
 });
+
+const pre: (expectTruthy: boolean) => asserts expectTruthy = arb.pre;
+
+property({
+  arb: arb.integer({ max: 1000, min: -1000 }),
+  name: "records distinct inputs across arb.pre rejections in run",
+  run: (n) => {
+    pre(n % 2 === 0);
+    return { half: n / 2, isEven: true };
+  },
+  seed: 42,
+  spec: ["evidence.prop.arb.pre.run"],
+  want: (n) => ({ half: n / 2, isEven: true }),
+});
+
+property({
+  arb: arb.integer({ max: 1000, min: -1000 }),
+  name: "records distinct inputs across arb.pre rejections in want",
+  run: (n) => ({ half: n / 2, isEven: n % 2 === 0 }),
+  seed: 42,
+  spec: ["evidence.prop.arb.pre.want"],
+  want: (n) => {
+    pre(n % 2 === 0);
+    return { half: n / 2, isEven: true };
+  },
+});
