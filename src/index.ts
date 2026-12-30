@@ -53,6 +53,34 @@ const interruptOnSignal = (signal: AbortSignal): fc.UniversalPlugin => () => {
   };
 };
 
+const hasPositiveTimeout = (timeout: number | undefined): timeout is number =>
+  timeout !== undefined && Number.isFinite(timeout) && timeout > 0;
+
+const awaitWithSignal = <T>(value: T | PromiseLike<T>, signal: AbortSignal): Promise<T> => {
+  if (!isPromiseLike(value)) return Promise.resolve(value);
+  if (signal.aborted) {
+    suppressRejection(value);
+    return Promise.reject(signal.reason ?? new Error("Operation aborted"));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      suppressRejection(value);
+      reject(signal.reason ?? new Error("Operation aborted"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    Promise.resolve(value).then(
+      (result) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(result);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      }
+    );
+  });
+};
+
 const fcParams = (
   numRuns: number | undefined,
   seed: number | undefined,
@@ -66,7 +94,7 @@ const fcParams = (
   if (numRuns !== undefined) params.numRuns = numRuns;
   if (seed !== undefined) params.seed = seed;
   const plugins: fc.UniversalPlugin[] = [];
-  if (timeout !== undefined) plugins.push(fc.interruptAfterTimeLimit(timeout, { failOnInterrupt: true }));
+  if (hasPositiveTimeout(timeout)) plugins.push(fc.interruptAfterTimeLimit(timeout, { failOnInterrupt: true }));
   if (signal !== undefined) plugins.push(interruptOnSignal(signal));
   if (plugins.length > 0) params.plugins = plugins;
   return params;
@@ -140,16 +168,19 @@ const runProperty = <Spec extends string, X, R, E extends WantBase<R>>(
     compare(actual);
   };
   if ("cases" in options && options.cases !== undefined) {
-    if (options.cases.length < 2) throw new RangeError("property() cases requires at least 2 items");
-    const cases = options.cases;
+    const cases = Array.from(options.cases);
+    if (cases.length < 2) throw new RangeError("property() cases requires at least 2 items");
     addTest(
       title,
       (ctx) => {
-        const deadline = options.timeout !== undefined ? performance.now() + options.timeout : undefined;
+        const deadline = hasPositiveTimeout(options.timeout) ? performance.now() + options.timeout : undefined;
+        let executed = 0;
         for (const input of cases) {
           throwIfCancelled(ctx.signal, deadline, options.timeout);
           check(input, "cases");
+          executed += 1;
         }
+        if (executed < 2) throw new RangeError("property() cases requires at least 2 items");
       },
       options.timeout
     );
@@ -160,7 +191,7 @@ const runProperty = <Spec extends string, X, R, E extends WantBase<R>>(
   addTest(
     title,
     (ctx) => {
-      const deadline = options.timeout !== undefined ? performance.now() + options.timeout : undefined;
+      const deadline = hasPositiveTimeout(options.timeout) ? performance.now() + options.timeout : undefined;
       const seen = new Set<string>();
       let failed = false;
       let fatalError: SyncOnlyError | undefined;
@@ -214,7 +245,8 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
 ): void => {
   const title = validateHeader(options.spec, options.name, "scenario");
   validateInputOptions(options, "scenario");
-  if ("cases" in options && options.cases !== undefined && options.cases.length === 0) {
+  const cases = "cases" in options && options.cases !== undefined ? Array.from(options.cases) : undefined;
+  if (cases !== undefined && cases.length === 0) {
     throw new RangeError("scenario() cases requires at least 1 item");
   }
   const ctrl = getController(options.boundary, options.name);
@@ -229,82 +261,108 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
   addTest(
     title,
     async (ctx) => {
-      const deadline = options.timeout !== undefined ? performance.now() + options.timeout : undefined;
-      let activeLease = lease;
-      let world: W;
-      if (activeLease) {
-        world = await activeLease.span.opening;
-      } else {
-        activeLease = enterBoundary(ctrl);
-        lease = activeLease;
-        try {
-          world = await activeLease.ready;
-        } catch (error) {
-          if (lease === activeLease) lease = undefined;
-          throw error;
-        }
+      const deadline = hasPositiveTimeout(options.timeout) ? performance.now() + options.timeout : undefined;
+      const runAbort = new AbortController();
+      const timer = hasPositiveTimeout(options.timeout)
+        ? setTimeout(() => {
+            if (!runAbort.signal.aborted) {
+              runAbort.abort(new Error(`Test timed out after ${options.timeout}ms`));
+            }
+          }, options.timeout)
+        : undefined;
+      if (timer && typeof timer === "object" && "unref" in timer && typeof timer.unref === "function") {
+        timer.unref();
       }
-      const signal = AbortSignal.any([ctx.signal, activeLease.signal]);
-      throwIfCancelled(signal, deadline, options.timeout);
-      if ("arb" in options && options.arb !== undefined) {
-        const check = async (input: X): Promise<void> => {
-          const { sample, check: compare } = prepareCase(input, options.want, "arb");
-          compare(await options.run(world, sample));
-        };
-        const seen = new Set<string>();
-        let failed = false;
-        let fatalError: SyncOnlyError | undefined;
-        const out = await fc.check(
-          fc.asyncProperty(options.arb, async (input) => {
-            if (fatalError !== undefined) return;
-            if (signal.aborted || (deadline !== undefined && performance.now() >= deadline)) {
-              throw new fc.PreconditionFailure(true);
-            }
-            const runCheck = async (): Promise<void> => {
-              try {
-                await check(input);
-              } catch (error) {
-                if (error instanceof SyncOnlyError) {
-                  fatalError = error;
-                  return;
-                }
-                if (!fc.PreconditionFailure.isFailure(error)) {
-                  failed = true;
-                }
-                throw error;
-              }
-            };
-            if (!failed && seen.size < MIN_DISTINCT) {
-              const key = stableKey(input);
-              fc.pre(!seen.has(key));
-              await runCheck();
-              if (fatalError === undefined) seen.add(key);
-              return;
-            }
-            await runCheck();
-          }),
-          fcParams(SCENARIO_RUNS, options.seed, options.timeout, signal)
-        );
-        if (fatalError !== undefined) throw fatalError;
+      try {
+        let activeLease = lease;
+        let world: W;
+        if (activeLease) {
+          world = await activeLease.span.opening;
+        } else {
+          activeLease = enterBoundary(ctrl);
+          lease = activeLease;
+          try {
+            world = await activeLease.ready;
+          } catch (error) {
+            if (lease === activeLease) lease = undefined;
+            throw error;
+          }
+        }
+        const signal = AbortSignal.any([ctx.signal, activeLease.signal, runAbort.signal]);
         throwIfCancelled(signal, deadline, options.timeout);
-        reportCheckResult(
-          out,
-          seen.size,
-          "scenario",
-          options.name,
-          out.failed ? await fc.asyncDefaultReportMessage(out) : undefined
-        );
-        return;
-      }
-      if ("cases" in options && options.cases !== undefined) {
-        for (const input of options.cases) {
+        if ("arb" in options && options.arb !== undefined) {
+          const check = async (input: X): Promise<void> => {
+            const { sample, check: compare } = prepareCase(input, options.want, "arb");
+            compare(await awaitWithSignal(options.run(world, sample, signal), signal));
+          };
+          const seen = new Set<string>();
+          let failed = false;
+          let fatalError: SyncOnlyError | undefined;
+          const out = await fc.check(
+            fc.asyncProperty(options.arb, async (input) => {
+              if (fatalError !== undefined) return;
+              if (signal.aborted || (deadline !== undefined && performance.now() >= deadline)) {
+                throw new fc.PreconditionFailure(true);
+              }
+              const runCheck = async (): Promise<void> => {
+                try {
+                  await check(input);
+                } catch (error) {
+                  if (error instanceof SyncOnlyError) {
+                    fatalError = error;
+                    return;
+                  }
+                  if (signal.aborted) {
+                    throw new fc.PreconditionFailure(true);
+                  }
+                  if (!fc.PreconditionFailure.isFailure(error)) {
+                    failed = true;
+                  }
+                  throw error;
+                }
+              };
+              if (!failed && seen.size < MIN_DISTINCT) {
+                const key = stableKey(input);
+                fc.pre(!seen.has(key));
+                await runCheck();
+                if (fatalError === undefined) seen.add(key);
+                return;
+              }
+              await runCheck();
+            }),
+            fcParams(SCENARIO_RUNS, options.seed, options.timeout, signal)
+          );
+          if (fatalError !== undefined) throw fatalError;
           throwIfCancelled(signal, deadline, options.timeout);
-          const { sample, check: compare } = prepareCase(input, options.want, "cases");
-          compare(await options.run(world, sample));
+          reportCheckResult(
+            out,
+            seen.size,
+            "scenario",
+            options.name,
+            out.failed ? await fc.asyncDefaultReportMessage(out) : undefined
+          );
+          return;
         }
-        return;
+        if (cases !== undefined && "cases" in options && options.cases !== undefined) {
+          let executed = 0;
+          for (const input of cases) {
+            throwIfCancelled(signal, deadline, options.timeout);
+            const { sample, check: compare } = prepareCase(input, options.want, "cases");
+            compare(await awaitWithSignal(options.run(world, sample, signal), signal));
+            executed += 1;
+          }
+          if (executed < 1) throw new RangeError("scenario() cases requires at least 1 item");
+          return;
+        }
+        const singleRun = options.run as (w: W, s: AbortSignal) => Awaited<R> | PromiseLike<Awaited<R>>;
+        const singleWant = options.want as () => unknown;
+        assertEvidenceEqual(await awaitWithSignal(singleRun(world, signal), signal), singleWant());
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        if (!runAbort.signal.aborted) {
+          runAbort.abort(new Error("Scenario run ended"));
+        }
       }
-      assertEvidenceEqual(await options.run(world), options.want());
     },
     options.timeout
   );

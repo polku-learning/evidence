@@ -14,7 +14,7 @@ export function mintRuntimeBoundary(options) {
     registerBoundary(token, {
         close,
         closing: undefined,
-        open: () => Promise.resolve(open()),
+        open: (signal) => Promise.resolve(open(signal)),
         span: undefined,
     });
     return token;

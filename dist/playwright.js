@@ -8,6 +8,7 @@ const localRequire = createRequire(import.meta.url);
 const playwrightByContext = new Map();
 const WINDOWS_DRIVE_PATH_RE = /^[A-Za-z]:[\\/]/;
 const WINDOWS_UNC_PATH_RE = /^\\\\[^\\]+[\\/][^\\]+/;
+const PLAYWRIGHT_RUNNER_RE = /[\\/]node_modules[\\/](?:@playwright[\\/]test|playwright)[\\/]/;
 const isWindowsPath = (value) => WINDOWS_DRIVE_PATH_RE.test(value) || WINDOWS_UNC_PATH_RE.test(value);
 const getCallerDir = (callerFile) => isWindowsPath(callerFile) ? path.win32.dirname(callerFile) : path.dirname(callerFile);
 const normalizeCallerFileName = (fileName) => {
@@ -32,10 +33,11 @@ const normalizeCallerFileName = (fileName) => {
     }
     return undefined;
 };
-const captureCallerFile = (caller, fallback = runWalk) => {
+const captureCallerContext = (caller, fallback = runWalk) => {
     const captureStackTrace = Error.captureStackTrace;
-    if (typeof captureStackTrace !== "function")
-        return undefined;
+    if (typeof captureStackTrace !== "function") {
+        return { callerFile: undefined, runnerCandidates: [] };
+    }
     const currentPrepare = Error.prepareStackTrace;
     const currentLimit = Error.stackTraceLimit;
     Error.prepareStackTrace = (_error, frames) => frames;
@@ -46,20 +48,47 @@ const captureCallerFile = (caller, fallback = runWalk) => {
         return Array.isArray(tempObj.stack) ? tempObj.stack : [];
     };
     try {
+        let explicitCallerFile;
         if (caller !== undefined) {
             const callerFrames = getFrames(caller, 1);
             if (callerFrames.length > 0) {
-                return normalizeCallerFileName(callerFrames[0]?.getFileName());
+                explicitCallerFile = normalizeCallerFileName(callerFrames[0]?.getFileName());
             }
         }
-        const fallbackFrames = getFrames(fallback, 10);
+        const fallbackFrames = getFrames(fallback, 30);
+        let firstNonCurrentSeen = false;
+        let firstUserFile;
+        let entrySpecFile;
+        let runnerFile;
         for (const frame of fallbackFrames) {
             const fileName = normalizeCallerFileName(frame.getFileName());
             if (fileName === CURRENT_FILE)
                 continue;
-            return fileName;
+            if (!firstNonCurrentSeen) {
+                firstNonCurrentSeen = true;
+                firstUserFile = fileName;
+            }
+            if (fileName === undefined)
+                continue;
+            if (PLAYWRIGHT_RUNNER_RE.test(fileName)) {
+                if (runnerFile === undefined)
+                    runnerFile = fileName;
+                break;
+            }
+            entrySpecFile = fileName;
         }
-        return undefined;
+        const callerFile = explicitCallerFile ?? firstUserFile;
+        const runnerCandidates = [];
+        const pushUnique = (file) => {
+            if (file !== undefined && !runnerCandidates.includes(file)) {
+                runnerCandidates.push(file);
+            }
+        };
+        pushUnique(explicitCallerFile);
+        if (runnerFile !== undefined)
+            pushUnique(entrySpecFile);
+        pushUnique(callerFile);
+        return { callerFile, runnerCandidates };
     }
     finally {
         Error.prepareStackTrace = currentPrepare;
@@ -67,30 +96,38 @@ const captureCallerFile = (caller, fallback = runWalk) => {
     }
 };
 const isModuleNotFound = (err) => typeof err === "object" && err !== null && "code" in err && err.code === "MODULE_NOT_FOUND";
-const loadPlaywright = (callerFile) => {
+const loadPlaywright = (context) => {
     const cwd = process.cwd();
-    const callerDir = callerFile !== undefined ? getCallerDir(callerFile) : undefined;
-    const cacheKey = `${callerDir ?? ""}\0${cwd}`;
+    const candidateDirs = [];
+    const candidatesByDir = [];
+    for (const file of context.runnerCandidates) {
+        const dir = getCallerDir(file);
+        if (!candidateDirs.includes(dir)) {
+            candidateDirs.push(dir);
+            candidatesByDir.push(file);
+        }
+    }
+    const cacheKey = `${candidateDirs.join("\0")}\0${cwd}`;
     const cached = playwrightByContext.get(cacheKey);
     if (cached !== undefined)
         return cached;
-    if (callerFile !== undefined) {
-        const callerRequire = createRequire(callerFile);
-        let callerResolvedPath;
+    for (const candidateFile of candidatesByDir) {
+        const candidateRequire = createRequire(candidateFile);
+        let candidateResolvedPath;
         try {
-            callerResolvedPath = callerRequire.resolve("@playwright/test");
+            candidateResolvedPath = candidateRequire.resolve("@playwright/test");
         }
         catch (err) {
             if (!isModuleNotFound(err))
                 throw err;
         }
-        if (callerResolvedPath !== undefined) {
-            const resolved = callerRequire(callerResolvedPath);
+        if (candidateResolvedPath !== undefined) {
+            const resolved = candidateRequire(candidateResolvedPath);
             playwrightByContext.set(cacheKey, resolved);
             return resolved;
         }
     }
-    if (callerDir === undefined || callerDir !== cwd) {
+    if (!candidateDirs.includes(cwd)) {
         const cwdRequire = createRequire(path.join(cwd, "package.json"));
         let cwdResolvedPath;
         try {
@@ -112,8 +149,8 @@ const loadPlaywright = (callerFile) => {
     }
     catch (err) {
         if (isModuleNotFound(err)) {
-            const searched = callerFile !== undefined
-                ? `calling spec file (${callerFile}), current working directory (${cwd}), or @polku/evidence install path`
+            const searched = context.callerFile !== undefined
+                ? `calling spec file (${context.callerFile}), current working directory (${cwd}), or @polku/evidence install path`
                 : `current working directory (${cwd}) or @polku/evidence install path`;
             throw new Error(`Failed to resolve "@playwright/test" from the ${searched}. Install "@playwright/test" to use walk().`, { cause: err });
         }
@@ -216,8 +253,8 @@ function runWalk(options, defaultCaller) {
     if ("cases" in options && options.cases !== undefined && options.cases.length === 0) {
         throw new RangeError("walk() cases requires at least 1 item");
     }
-    const callerFile = captureCallerFile(options.caller ?? defaultCaller, runWalk);
-    const pw = loadPlaywright(callerFile);
+    const callerContext = captureCallerContext(options.caller ?? defaultCaller, runWalk);
+    const pw = loadPlaywright(callerContext);
     const dom = (target, messageOrOptions) => {
         if (messageOrOptions === undefined)
             return pw.expect(target);

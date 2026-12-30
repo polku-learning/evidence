@@ -4,11 +4,11 @@ import type { RuntimeBoundary, ValidSpec } from "./types.js";
 export interface BoundaryOptions<K extends string, W> {
   readonly close?: ((world: Awaited<W>) => void | PromiseLike<void>) | undefined;
   readonly kind: K & ValidSpec<K>;
-  readonly open: () => W | PromiseLike<NoInfer<W>>;
+  readonly open: (signal: AbortSignal) => W | PromiseLike<NoInfer<W>>;
 }
 
 export interface AsyncUnionBoundaryOptions<K extends string, R> extends BoundaryOptions<K, R> {
-  readonly open: () => R;
+  readonly open: (signal: AbortSignal) => R;
 }
 
 export function mintRuntimeBoundary<K extends string, W>(
@@ -28,7 +28,7 @@ export function mintRuntimeBoundary<K extends string, W>(
   registerBoundary(token, {
     close,
     closing: undefined,
-    open: () => Promise.resolve<W>(open()),
+    open: (signal: AbortSignal) => Promise.resolve<W>(open(signal)),
     span: undefined,
   });
   return token;

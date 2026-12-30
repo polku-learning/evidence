@@ -22,6 +22,7 @@ npm install -D @playwright/test
 - **Optional peer dependencies**:
   - `vitest`: `>=4.0.0 <6` (optional; required for `@polku/evidence` `property` and `scenario`)
   - `@playwright/test`: `>=1.50.0 <2` (optional; required for `@polku/evidence/playwright` `walk`)
+  - `typescript`: `>=5.4.0` (optional; minimum TypeScript version required by published `.d.ts` declarations, which use built-in `NoInfer<T>`)
   - `@polku/evidence/harness` has no test-runner peer dependency.
 - **TypeScript `strictNullChecks`**: Enable `"strictNullChecks": true` (or `"strict": true`) in `tsconfig.json`. Disabling `strictNullChecks` silently bypasses compile-time sealing for early returns (`if (!r.ok) return;`), `undefined`, and `null`, because TypeScript collapses `undefined` and `null` out of union types before `Evidence<T>` can reject them.
 
@@ -37,9 +38,9 @@ npm install -D @playwright/test
 
 | Entrypoint | Exports | Capability boundary |
 |---|---|---|
-| `@polku/evidence` | `property`, `scenario`, `arb`, `createDialect` | `property`: synchronous only, requires `arb` or `cases` (`>= 2`). `scenario`: injects `world` into `run(world, x)` only, lazily enters its boundary on the first executed scenario and registers Vitest `afterAll` cleanup, and supports single run, `cases` (`>= 1`), or `arb`. |
-| `@polku/evidence/harness` | `mintRuntimeBoundary` | Runner-agnostic (no Vitest import); mints a sealed `RuntimeBoundary` token from `{ kind, open, close? }` with lazy file-scoped `open()` on first executed scenario and an optional `close(world)` callback; `run` and `close` receive the same awaited world, also for explicitly typed or generic async `open`. |
-| `@polku/evidence/playwright` | `walk`, `createPlaywrightDialect` | Injects `{ page, dom, testInfo }` (`WalkContext`) where `dom` (`DomExpect`) narrows Playwright's Web-First `expect` strictly to `Locator \| Page` and `testInfo` (`WalkTestInfo`) exposes reporting/metadata without outcome-control methods (`fail`, `skip`, `fixme`, `slow`, `setTimeout`); supports single run or `cases` (`>= 1`), with final evidence verified by `{ run, want }`. |
+| `@polku/evidence` | `property`, `scenario`, `arb`, `createDialect` | `property`: synchronous only, requires `arb` or `cases` (`>= 2`). `scenario`: injects `world` into `run(world)` or `run(world, x, signal)` (cooperative `AbortSignal` aborted on timeout, cancellation, or boundary teardown), lazily enters its boundary on the first executed scenario and registers Vitest `afterAll` cleanup, and supports single run, `cases` (`>= 1`), or `arb`. |
+| `@polku/evidence/harness` | `mintRuntimeBoundary` | Runner-agnostic (no Vitest import); mints a sealed `RuntimeBoundary` token from `{ kind, open, close? }` with lazy file-scoped `open(signal)` on first executed scenario (aborting `signal` before `close(world)` so worlds can reject post-close operations from in-flight continuations) and an optional `close(world)` callback; `run` and `close` receive the same awaited world, also for explicitly typed or generic async `open`. |
+| `@polku/evidence/playwright` | `walk`, `createPlaywrightDialect` | Injects `{ page, dom, testInfo }` (`WalkContext`) where `dom` (`DomExpect`) narrows Playwright's Web-First `expect` strictly to `Locator \| Page` and `testInfo` (`WalkTestInfo`) exposes reporting/metadata without outcome-control methods (`fail`, `skip`, `fixme`, `slow`, `setTimeout`); supports single run or `cases` (`>= 1`), with final evidence verified by `{ run, want }`. Shared wrapper helpers may pass `caller: myHelper` to attribute Playwright source locations to the calling spec while active runner resolution remains independent. |
 
 ## Usage
 
@@ -189,10 +190,11 @@ export {};
 - `MIN_DISTINCT = 20`: `property({ arb })` and `scenario({ arb })` require at least 20 distinct generated inputs (throwing `RangeError` otherwise; widen the arbitrary or use `cases` for small finite sets).
 - `SCENARIO_RUNS = 20`: `scenario({ arb })` runs 20 fast-check iterations by default (`property({ arb })` uses fast-check's default of 100).
 - `TOP_UP_BUDGET = 200`: duplicate-skip budget within a single `fc.check` pass (`maxSkipsPerRun`) used to skip already-seen inputs while reaching `MIN_DISTINCT` distinct inputs before throwing `RangeError`.
-- `cases` minimums:
+- `cases` minimums (snapshotted at registration so later caller-array mutation cannot drop cases):
   - `property({ cases })`: at least `2` items (`readonly [X, X, ...X[]]`, throws `RangeError` if `< 2`).
   - `scenario({ cases })`: at least `1` item (`readonly [X, ...X[]]`, throws `RangeError` if empty).
   - `walk({ cases })`: at least `1` item (`readonly [X, ...X[]]`, throws `RangeError` if empty).
+- `timeout`: positive finite millisecond values enforce both runner timeouts and custom deadlines/fast-check interruption; `timeout: 0` disables the timeout consistently across `property`, `scenario`, and `walk`.
 
 ### Curated `arb` surface (39 keys)
 

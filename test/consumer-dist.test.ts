@@ -9,6 +9,7 @@ import { property } from "../src/index.js";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const DIST_DIR = path.join(ROOT, "dist");
 const TSC = path.join(ROOT, "node_modules/.bin/tsc");
+const TSC_MIN = path.join(ROOT, "node_modules/typescript-min/bin/tsc");
 const CONSUMER_FIXTURE = path.join(ROOT, "test/fixtures/consumer/strict-consumer.ts");
 
 const dtsFiles = readdirSync(DIST_DIR)
@@ -354,5 +355,119 @@ property({
     hasAmbientBuffer: false,
     moduleResolution: mode.moduleResolution,
     output: "",
+  }),
+});
+
+const NEGATIVE_MIN_TS_CONSUMER = `import { property } from "@polku/evidence";
+
+property({
+  cases: [1, 2],
+  name: "empty object rejected on minimum supported TypeScript",
+  run: () => ({}),
+  spec: ["consumer.min-ts.negative"],
+  want: () => ({}),
+});
+`;
+
+property({
+  cases: ["positive", "negative"],
+  name: "compiles strict consumer and rejects invalid evidence on minimum declared TypeScript 5.4 without skipLibCheck",
+  run: (
+    kind
+  ): {
+    readonly emittedDts: boolean;
+    readonly exitZero: boolean;
+    readonly hasTs2322: boolean;
+    readonly kind: string;
+    readonly output: string;
+  } => {
+    const outDir = mkdtempSync(path.join(os.tmpdir(), "evidence-min-ts-"));
+    const cacheRoot = path.join(ROOT, "node_modules/.cache");
+    mkdirSync(cacheRoot, { recursive: true });
+    const negDir = mkdtempSync(path.join(cacheRoot, "evidence-min-ts-neg-"));
+    try {
+      if (kind === "positive") {
+        const res = spawnSync(
+          TSC_MIN,
+          [
+            "--pretty",
+            "false",
+            "--strict",
+            "--exactOptionalPropertyTypes",
+            "--noUncheckedIndexedAccess",
+            "--noImplicitReturns",
+            "--declaration",
+            "--emitDeclarationOnly",
+            "--rootDir",
+            path.dirname(CONSUMER_FIXTURE),
+            "--outDir",
+            outDir,
+            "--target",
+            "es2022",
+            "--lib",
+            "es2022,dom",
+            "--types",
+            "node",
+            "--module",
+            "nodenext",
+            "--moduleResolution",
+            "nodenext",
+            CONSUMER_FIXTURE,
+          ],
+          { cwd: ROOT, encoding: "utf8" }
+        );
+        const output = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim();
+        return {
+          emittedDts: existsSync(path.join(outDir, "strict-consumer.d.ts")),
+          exitZero: res.status === 0,
+          hasTs2322: output.includes("TS2322"),
+          kind,
+          output,
+        };
+      }
+      const negFile = path.join(negDir, "negative-min.ts");
+      writeFileSync(negFile, NEGATIVE_MIN_TS_CONSUMER, "utf8");
+      const res = spawnSync(
+        TSC_MIN,
+        [
+          "--noEmit",
+          "--pretty",
+          "false",
+          "--strict",
+          "--target",
+          "es2022",
+          "--lib",
+          "es2022,dom",
+          "--types",
+          "node",
+          "--module",
+          "nodenext",
+          "--moduleResolution",
+          "nodenext",
+          negFile,
+        ],
+        { cwd: ROOT, encoding: "utf8" }
+      );
+      const output = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim();
+      return {
+        emittedDts: false,
+        exitZero: res.status === 0,
+        hasTs2322: output.includes("TS2322"),
+        kind,
+        output: output.includes("TS2322") ? "TS2322" : output,
+      };
+    } finally {
+      rmSync(outDir, { force: true, recursive: true });
+      rmSync(negDir, { force: true, recursive: true });
+    }
+  },
+  spec: ["evidence.dist.min-typescript"],
+  timeout: 60_000,
+  want: (kind) => ({
+    emittedDts: kind === "positive",
+    exitZero: kind === "positive",
+    hasTs2322: kind === "negative",
+    kind,
+    output: kind === "positive" ? "" : "TS2322",
   }),
 });

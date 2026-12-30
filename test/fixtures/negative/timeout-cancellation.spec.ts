@@ -131,6 +131,10 @@ describe("sync-arb", () => {
   let syncArbCalls = 0;
   let syncArbStart = 0;
 
+  afterAll(() => {
+    console.log(`PROBE_RESULT:sync-arb:${JSON.stringify({ calls: syncArbCalls })}`);
+  });
+
   property({
     arb: arb.integer({ max: 10_000, min: 1 }),
     name: "slow synchronous arb property stops at timeout",
@@ -151,6 +155,10 @@ describe("sync-arb", () => {
 
 describe("sync-cases", () => {
   let syncCasesCalls = 0;
+
+  afterAll(() => {
+    console.log(`PROBE_RESULT:sync-cases:${JSON.stringify({ calls: syncCasesCalls })}`);
+  });
 
   property({
     cases: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
@@ -239,6 +247,166 @@ describe("slow-open-reject-timeout", () => {
     },
     spec: ["guard.timeout.slow-open-reject"],
     timeout: 80,
+    want: () => ({ ok: 1 }),
+  });
+});
+
+describe("sync-unrelated-error", () => {
+  let calls = 0;
+
+  afterAll(() => {
+    console.log(`PROBE_RESULT:sync-unrelated-error:${JSON.stringify({ calls })}`);
+  });
+
+  property({
+    cases: [1, 2, 3, 4],
+    name: "sync property throwing unrelated error before timeout",
+    run: (n) => {
+      calls += 1;
+      if (n === 1) throw new Error("unrelated-fixture-boom");
+      return { n };
+    },
+    spec: ["guard.timeout.sync-unrelated"],
+    timeout: 50,
+    want: (n) => ({ n }),
+  });
+});
+
+describe("inflight-read-then-write", () => {
+  const events: string[] = [];
+  let closed = false;
+  let signalAbortedOnResume = false;
+
+  const boundary = mintRuntimeBoundary({
+    close: async () => {
+      closed = true;
+      events.push("close");
+      await sleep(100);
+      console.log(
+        `PROBE_RESULT:inflight-read-then-write:${JSON.stringify({ events, signalAbortedOnResume })}`
+      );
+    },
+    kind: "inflight-read-then-write",
+    open: (boundarySignal) => ({
+      readSlow: async () => {
+        events.push("read:start");
+        await sleep(70);
+        events.push("read:end");
+      },
+      write: async () => {
+        if (boundarySignal.aborted) {
+          events.push("write:blocked-by-boundary");
+          return;
+        }
+        events.push(closed ? "write:after-close" : "write:ok");
+      },
+    }),
+  });
+
+  scenario({
+    boundary,
+    cases: [1],
+    name: "timed out async scenario aborts run signal before post-close write",
+    run: async (world, _x, signal) => {
+      await world.readSlow();
+      signalAbortedOnResume = signal.aborted;
+      if (signal.aborted) {
+        events.push("write:skipped-by-run-signal");
+        return { ok: 1 };
+      }
+      await world.write();
+      return { ok: 1 };
+    },
+    spec: ["guard.timeout.inflight-run-signal"],
+    timeout: 30,
+    want: () => ({ ok: 1 }),
+  });
+});
+
+describe("inflight-world-signal", () => {
+  const events: string[] = [];
+  let closed = false;
+
+  const boundary = mintRuntimeBoundary({
+    close: async () => {
+      closed = true;
+      events.push("close");
+      await sleep(100);
+      console.log(`PROBE_RESULT:inflight-world-signal:${JSON.stringify({ events })}`);
+    },
+    kind: "inflight-world-signal",
+    open: (boundarySignal) => ({
+      readSlow: async () => {
+        events.push("read:start");
+        await sleep(70);
+        events.push("read:end");
+      },
+      write: async () => {
+        if (boundarySignal.aborted) {
+          events.push("write:blocked-by-boundary");
+          return;
+        }
+        events.push(closed ? "write:after-close" : "write:ok");
+      },
+    }),
+  });
+
+  scenario({
+    boundary,
+    cases: [1],
+    name: "timed out async scenario aborts boundary signal before close so abandoned write is blocked",
+    run: async (world) => {
+      await world.readSlow();
+      await world.write();
+      return { ok: 1 };
+    },
+    spec: ["guard.timeout.inflight-world-signal"],
+    timeout: 30,
+    want: () => ({ ok: 1 }),
+  });
+});
+
+describe("inflight-control-success", () => {
+  const events: string[] = [];
+  let closed = false;
+
+  const boundary = mintRuntimeBoundary({
+    close: async () => {
+      closed = true;
+      events.push("close");
+      await sleep(100);
+      process.stdout.write(`PROBE_RESULT:inflight-control-success:${JSON.stringify({ events })}\n`);
+    },
+    kind: "inflight-control-success",
+    open: (boundarySignal) => ({
+      readSlow: async () => {
+        events.push("read:start");
+        await sleep(10);
+        events.push("read:end");
+      },
+      write: async () => {
+        if (boundarySignal.aborted) {
+          events.push("write:blocked-by-boundary");
+          return;
+        }
+        events.push(closed ? "write:after-close" : "write:ok");
+      },
+    }),
+  });
+
+  scenario({
+    boundary,
+    cases: [1],
+    name: "normal async scenario completes read and write before close",
+    run: async (world, _x, signal) => {
+      await world.readSlow();
+      if (!signal.aborted) {
+        await world.write();
+      }
+      return { ok: 1 };
+    },
+    spec: ["guard.timeout.inflight-control"],
+    timeout: 500,
     want: () => ({ ok: 1 }),
   });
 });

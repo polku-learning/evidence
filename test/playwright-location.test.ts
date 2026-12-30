@@ -847,4 +847,80 @@ describe("walk() Playwright monorepo root-run resolution", () => {
       rmSync(tmpRoot, { force: true, recursive: true });
     }
   }, 30_000);
+
+  it("binds walk() to the active subpackage @playwright/test when called through a root shared helper from web or root cwd", () => {
+    const tmpRoot = mkdtempSync(path.join(tmpdir(), "evidence-pw-mono-helper-"));
+    try {
+      const monorepoRoot = path.join(tmpRoot, "monorepo");
+      const webPkgDir = path.join(monorepoRoot, "packages", "web");
+      const webSpecDir = path.join(webPkgDir, "e2e");
+      mkdirSync(webSpecDir, { recursive: true });
+      writeFileSync(path.join(monorepoRoot, "package.json"), '{"name":"monorepo","private":true,"type":"module"}\n');
+      writeFileSync(path.join(webPkgDir, "package.json"), '{"name":"web","private":true,"type":"module"}\n');
+
+      installPlaywrightCopy(path.join(monorepoRoot, "node_modules"));
+      const webCli = installPlaywrightCopy(path.join(webPkgDir, "node_modules"));
+
+      const helperFile = path.join(monorepoRoot, "test-helpers.ts");
+      writeFileSync(
+        helperFile,
+        `import { walk } from ${JSON.stringify(DIST_PLAYWRIGHT)};
+export function registerWalkPlain(name: string) {
+  walk({
+    spec: ["demo.spec.helper"],
+    name,
+    run: () => ({ ok: 1 }),
+    want: () => ({ ok: 1 }),
+  });
+}
+export function registerWalkWithCaller(name: string) {
+  walk({
+    caller: registerWalkWithCaller,
+    spec: ["demo.spec.helper"],
+    name,
+    run: () => ({ ok: 1 }),
+    want: () => ({ ok: 1 }),
+  });
+}
+`
+      );
+      const specFile = path.join(webSpecDir, "helper.walk.spec.ts");
+      writeFileSync(
+        specFile,
+        `import { registerWalkPlain, registerWalkWithCaller } from "../../../test-helpers.ts";
+registerWalkPlain("shared helper without caller");
+registerWalkWithCaller("shared helper with caller");
+`
+      );
+      const configFile = path.join(webPkgDir, "playwright.config.mjs");
+      writeFileSync(
+        configFile,
+        `export default { testDir: ${JSON.stringify(webSpecDir)}, testMatch: "**/*.walk.spec.ts", workers: 1 };\n`
+      );
+
+      for (const cwd of [webPkgDir, monorepoRoot]) {
+        const listResult = spawnSync(
+          process.execPath,
+          [webCli, "test", `--config=${configFile}`, "--list"],
+          { cwd, encoding: "utf8" }
+        );
+        expect(listResult.status, `${listResult.stdout}\n${listResult.stderr}`).toBe(0);
+        expect(listResult.stdout).toContain("shared helper without caller");
+        expect(listResult.stdout).toContain("helper.walk.spec.ts:3:1");
+        expect(listResult.stdout).toContain("shared helper with caller");
+        expect(listResult.stderr).not.toContain("Playwright Test did not expect test() to be called here");
+
+        const runResult = spawnSync(
+          process.execPath,
+          [webCli, "test", `--config=${configFile}`, "--reporter=list"],
+          { cwd, encoding: "utf8" }
+        );
+        expect(runResult.status, `${runResult.stdout}\n${runResult.stderr}`).toBe(0);
+        expect(runResult.stdout).toContain("2 passed");
+        expect(runResult.stderr).not.toContain("Playwright Test did not expect test() to be called here");
+      }
+    } finally {
+      rmSync(tmpRoot, { force: true, recursive: true });
+    }
+  }, 45_000);
 });
