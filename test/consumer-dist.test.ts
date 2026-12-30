@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -212,5 +213,129 @@ property({
     moduleResolution: mode.moduleResolution,
     output: "",
     rootHasFastCheck: false,
+  }),
+});
+
+const PORTABLE_NO_NODE_CONSUMER_SOURCE = `import {
+  arb,
+  createDialect,
+  property,
+  scenario,
+  type Immutable,
+  type WantBase,
+} from "@polku/evidence";
+import {
+  mintRuntimeBoundary,
+  type RuntimeBoundary,
+  type ValidSpec,
+} from "@polku/evidence/harness";
+
+const boundary: RuntimeBoundary<"mem", { readonly ok: 1 }> = mintRuntimeBoundary({
+  kind: "mem",
+  open: () => ({ ok: 1 as const }),
+});
+
+const d = createDialect<"spec.a" | "spec.b">();
+d.property({
+  arb: arb.integer(),
+  name: "portable core",
+  run: (n) => ({ bytes: new Uint8Array([n & 255]), when: new Date(0) }),
+  spec: ["spec.a"],
+  want: (n) => ({ bytes: new Uint8Array([n & 255]), when: new Date(0) }),
+});
+
+scenario({
+  boundary,
+  name: "portable scenario",
+  run: (w) => ({ ok: w.ok }),
+  spec: ["spec.b"],
+  want: () => ({ ok: 1 }),
+});
+
+export type PortableCheck = {
+  readonly imm: Immutable<{ bytes: Uint8Array; when: Date; re: RegExp; url: URL }>;
+  readonly valid: ValidSpec<"spec.a">;
+  readonly want: WantBase<{ readonly ok: 1 }>;
+};
+void property;
+`;
+
+property({
+  cases: RESOLVER_MODES,
+  name: "compiles portable core and harness consumer without @types/node or skipLibCheck",
+  run: (mode) => {
+    const consumerDir = mkdtempSync(path.join(os.tmpdir(), "evidence-portable-"));
+    try {
+      const srcDir = path.join(consumerDir, "src");
+      const pkgDir = path.join(consumerDir, "node_modules/@polku/evidence");
+      const fastCheckDir = path.join(consumerDir, "node_modules/fast-check");
+      const pureRandDir = path.join(consumerDir, "node_modules/pure-rand");
+
+      mkdirSync(srcDir, { recursive: true });
+      mkdirSync(pkgDir, { recursive: true });
+
+      writeFileSync(
+        path.join(consumerDir, "package.json"),
+        JSON.stringify({ name: "portable-consumer", private: true, type: "module" }, null, 2),
+        "utf8"
+      );
+      cpSync(path.join(ROOT, "package.json"), path.join(pkgDir, "package.json"));
+      cpSync(DIST_DIR, path.join(pkgDir, "dist"), { dereference: true, recursive: true });
+      cpSync(path.join(ROOT, "node_modules/fast-check"), fastCheckDir, {
+        dereference: true,
+        recursive: true,
+      });
+      const fastCheckRequire = createRequire(path.join(ROOT, "node_modules/fast-check/package.json"));
+      const pureRandSrc = path.dirname(fastCheckRequire.resolve("pure-rand/package.json"));
+      cpSync(pureRandSrc, pureRandDir, { dereference: true, recursive: true });
+
+      const consumerFile = path.join(srcDir, "portable.ts");
+      writeFileSync(consumerFile, PORTABLE_NO_NODE_CONSUMER_SOURCE, "utf8");
+
+      const res = spawnSync(
+        TSC,
+        [
+          "--ignoreConfig",
+          "--noEmit",
+          "--pretty",
+          "false",
+          "--strict",
+          "--exactOptionalPropertyTypes",
+          "--noUncheckedIndexedAccess",
+          "--noImplicitReturns",
+          "--target",
+          "es2023",
+          "--lib",
+          "es2023,dom",
+          "--types",
+          "",
+          "--module",
+          mode.module,
+          "--moduleResolution",
+          mode.moduleResolution,
+          consumerFile,
+        ],
+        { cwd: consumerDir, encoding: "utf8" }
+      );
+      const output = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim();
+      const distTypes = readFileSync(path.join(DIST_DIR, "types.d.ts"), "utf8");
+      const hasAmbientBuffer = /\bBuffer\b|\bNodeJS\b/.test(distTypes);
+      return {
+        exitZero: res.status === 0,
+        hasAmbientBuffer,
+        moduleResolution: mode.moduleResolution,
+        output,
+      };
+    } finally {
+      rmSync(consumerDir, { force: true, recursive: true });
+    }
+  },
+  spec: ["evidence.dist.portable-no-node-types"],
+  timeout: 30_000,
+  want: (mode) => ({
+    exitZero: true,
+    hasAmbientBuffer: false,
+    moduleResolution: mode.moduleResolution,
+    output: "",
   }),
 });
