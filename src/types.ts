@@ -52,6 +52,8 @@ export type Evidence<T> = [T] extends [never]
 export type RejectNever<R, E> = ([R] extends [never] ? { readonly run: never } : unknown) &
   ([E] extends [never] ? { readonly want: never } : unknown);
 
+export type RejectAnyRun<R> = 0 extends 1 & R ? { readonly run: never } : unknown;
+
 type Leaf =
   | string | number | boolean | bigint | symbol | null | undefined | Function
   | Date | RegExp | Uint8Array;
@@ -254,7 +256,7 @@ export type ScenarioOptions<Spec extends string, W, X, R, E extends WantBase<R>>
       readonly seed?: never;
       readonly want: () => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
     }
-) & ScenarioBaseOptions<Spec, W> & RejectNever<R, E>;
+) & ScenarioBaseOptions<Spec, W> & RejectNever<R, E> & RejectAnyRun<R>;
 
 export type AsyncUnionScenarioOptions<Spec extends string, W, X, R, E extends Immutable<Awaited<R>>> = (
   | {
