@@ -156,10 +156,63 @@ export type DomExpect = <T extends Locator | Page>(
   messageOrOptions?: string | { readonly message?: string | undefined } | undefined
 ) => DomMatchers<T>;
 
+type OmittedTestInfoKeys =
+  | "duration"
+  | "error"
+  | "errors"
+  | "expectedStatus"
+  | "fail"
+  | "fixme"
+  | "fn"
+  | "setTimeout"
+  | "skip"
+  | "slow"
+  | "snapshotSuffix"
+  | "status";
+
+export type WalkTestInfo = Readonly<Omit<TestInfo, OmittedTestInfoKeys>>;
+
+const WALK_TEST_INFO_PROPS = [
+  "annotations",
+  "attachments",
+  "column",
+  "config",
+  "file",
+  "line",
+  "outputDir",
+  "parallelIndex",
+  "project",
+  "repeatEachIndex",
+  "retry",
+  "snapshotDir",
+  "tags",
+  "testId",
+  "timeout",
+  "title",
+  "titlePath",
+  "workerIndex",
+] as const;
+
+const createWalkTestInfo = (testInfo: TestInfo): WalkTestInfo => {
+  const view: Record<string, unknown> = {
+    attach: (...args: unknown[]) => Reflect.apply(testInfo.attach, testInfo, args),
+    outputPath: (...args: unknown[]) => Reflect.apply(testInfo.outputPath, testInfo, args),
+    snapshotPath: (...args: unknown[]) => Reflect.apply(testInfo.snapshotPath, testInfo, args),
+  };
+  for (const prop of WALK_TEST_INFO_PROPS) {
+    Object.defineProperty(view, prop, {
+      configurable: false,
+      enumerable: true,
+      get: () => testInfo[prop],
+    });
+  }
+  return Object.freeze(view) as unknown as WalkTestInfo;
+};
+
 export interface WalkContext {
   readonly dom: DomExpect;
   readonly page: Page;
-  readonly testInfo: TestInfo;
+  readonly testInfo: WalkTestInfo;
 }
 
 type WalkBaseOptions<Spec extends string = SpecId> = {
@@ -288,7 +341,7 @@ function runWalk<Spec extends string, R, E extends WantBase<Awaited<R>> & Immuta
         pw,
         `${title} [case ${index}]`,
         async ({ page }: { readonly page: Page }, testInfo: TestInfo): Promise<void> => {
-          const ctx: WalkContext = { dom, page, testInfo };
+          const ctx: WalkContext = { dom, page, testInfo: createWalkTestInfo(testInfo) };
           const { sample, check } = prepareCase(input, want);
           check(await run(ctx, sample));
         },
@@ -303,7 +356,7 @@ function runWalk<Spec extends string, R, E extends WantBase<Awaited<R>> & Immuta
     pw,
     title,
     async ({ page }: { readonly page: Page }, testInfo: TestInfo): Promise<void> => {
-      const ctx: WalkContext = { dom, page, testInfo };
+      const ctx: WalkContext = { dom, page, testInfo: createWalkTestInfo(testInfo) };
       assertEvidenceEqual(await options.run(ctx), options.want());
     },
     options.timeout,

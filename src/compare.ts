@@ -44,6 +44,16 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => {
   return p === Object.prototype || p === null;
 };
 
+const hasObservedElement = (arr: readonly unknown[]): boolean => {
+  for (const key of Object.keys(arr)) {
+    const idx = Number(key);
+    if (Number.isInteger(idx) && idx >= 0 && idx < arr.length && idx < 0xffffffff && String(idx) === key) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const assertValidEvidenceShape = (v: unknown, phase: "run" | "want"): void => {
   const msg = phase === "run" ? MISSING_RUN_EVIDENCE : MISSING_WANT_EVIDENCE;
   if (
@@ -52,7 +62,7 @@ const assertValidEvidenceShape = (v: unknown, phase: "run" | "want"): void => {
     typeof v === "boolean" ||
     typeof v === "symbol" ||
     typeof v === "function" ||
-    (Array.isArray(v) && v.length === 0) ||
+    (Array.isArray(v) && (v.length === 0 || !hasObservedElement(v))) ||
     (isPlainObject(v) && Object.keys(v).length === 0)
   ) {
     throw new Error(msg);
@@ -89,6 +99,53 @@ const isScheduler = (v: unknown): v is SchedulerLike =>
   typeof (v as { schedule?: unknown }).schedule === "function" &&
   typeof (v as { waitAll?: unknown }).waitAll === "function" &&
   typeof (v as { report?: unknown }).report === "function";
+
+const isCommandsIterable = (v: unknown): boolean =>
+  typeof v === "object" &&
+  v !== null &&
+  fc.hasCloneMethod(v) &&
+  Array.isArray((v as { commands?: unknown }).commands) &&
+  typeof (v as { metadataForReplay?: unknown }).metadataForReplay === "function" &&
+  typeof (v as { [Symbol.iterator]?: unknown })[Symbol.iterator] === "function";
+
+const cloneBoxedPrimitive = (value: object): { readonly baseProto: object; readonly copy: object } | undefined => {
+  if (value instanceof Number) {
+    try {
+      return { baseProto: Number.prototype, copy: new Number(Number.prototype.valueOf.call(value)) };
+    } catch {
+      return undefined;
+    }
+  }
+  if (value instanceof String) {
+    try {
+      return { baseProto: String.prototype, copy: new String(String.prototype.valueOf.call(value)) };
+    } catch {
+      return undefined;
+    }
+  }
+  if (value instanceof Boolean) {
+    try {
+      return { baseProto: Boolean.prototype, copy: new Boolean(Boolean.prototype.valueOf.call(value)) };
+    } catch {
+      return undefined;
+    }
+  }
+  if (typeof Symbol === "function" && value instanceof Symbol) {
+    try {
+      return { baseProto: Symbol.prototype, copy: Object(Symbol.prototype.valueOf.call(value)) as object };
+    } catch {
+      return undefined;
+    }
+  }
+  if (typeof BigInt === "function" && value instanceof BigInt) {
+    try {
+      return { baseProto: BigInt.prototype, copy: Object(BigInt.prototype.valueOf.call(value)) as object };
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+};
 
 const ARRAY_SKIP_KEYS = new Set<PropertyKey>(["length"]);
 const REGEXP_SKIP_KEYS = new Set<PropertyKey>(["lastIndex"]);
@@ -334,6 +391,14 @@ const shadowValue = (
     return shadow;
   }
 
+  const boxed = cloneBoxedPrimitive(value);
+  if (boxed) {
+    restorePrototype(value, boxed.copy, boxed.baseProto);
+    seen.set(value, boxed.copy);
+    copyOwnProperties(value, boxed.copy, transform);
+    return boxed.copy;
+  }
+
   const shadow = Object.create(Object.getPrototypeOf(value) as object | null) as object;
   seen.set(value, shadow);
   copyOwnProperties(value, shadow, transform);
@@ -438,11 +503,20 @@ export const assertEvidenceEqual = (actual: unknown, expected: unknown, input?: 
   throw err;
 };
 
-const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
+const cloneValue = <T>(
+  value: T,
+  seen: WeakMap<object, unknown>,
+  preserveReplayables = false
+): T => {
   if (value === null || typeof value !== "object") return value;
   if (seen.has(value)) return seen.get(value) as T;
 
-  if (fc.hasCloneMethod(value)) {
+  if (preserveReplayables && (isScheduler(value) || isCommandsIterable(value))) {
+    seen.set(value, value);
+    return value;
+  }
+
+  if (fc.hasCloneMethod(value) && !Array.isArray(value) && !isPlainObject(value)) {
     const copy = value[fc.cloneMethod]();
     seen.set(value, copy);
     return copy as T;
@@ -452,7 +526,7 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
     return value;
   }
 
-  const cloneChild = (v: unknown): unknown => cloneValue(v, seen);
+  const cloneChild = (v: unknown): unknown => cloneValue(v, seen, preserveReplayables);
 
   if (Array.isArray(value)) {
     const copy: unknown[] = new Array(value.length);
@@ -484,7 +558,7 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
     restorePrototype(value, copy, Map.prototype);
     seen.set(value, copy);
     for (const [k, v] of value.entries()) {
-      copy.set(cloneValue(k, seen), cloneValue(v, seen));
+      copy.set(cloneValue(k, seen, preserveReplayables), cloneValue(v, seen, preserveReplayables));
     }
     copyOwnProperties(value, copy, cloneChild);
     return copy as unknown as T;
@@ -495,7 +569,7 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
     restorePrototype(value, copy, Set.prototype);
     seen.set(value, copy);
     for (const v of value.values()) {
-      copy.add(cloneValue(v, seen));
+      copy.add(cloneValue(v, seen, preserveReplayables));
     }
     copyOwnProperties(value, copy, cloneChild);
     return copy as unknown as T;
@@ -518,7 +592,7 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
     // Read native storage slots even if a subclass exposes different public getters.
     const intrinsic = <R>(key: PropertyKey): R =>
       Object.getOwnPropertyDescriptor(viewPrototype, key)!.get!.call(value) as R;
-    const bufferCopy = cloneValue(intrinsic<ArrayBufferLike>("buffer"), seen);
+    const bufferCopy = cloneValue(intrinsic<ArrayBufferLike>("buffer"), seen, preserveReplayables);
     // The backing buffer's own properties may have already cloned this view through a cycle.
     if (seen.has(value)) return seen.get(value) as T;
     const byteOffset = intrinsic<number>("byteOffset");
@@ -569,6 +643,14 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
     return copy as unknown as T;
   }
 
+  const boxed = cloneBoxedPrimitive(value);
+  if (boxed) {
+    restorePrototype(value, boxed.copy, boxed.baseProto);
+    seen.set(value, boxed.copy);
+    copyOwnProperties(value, boxed.copy, cloneChild);
+    return boxed.copy as T;
+  }
+
   const copy = Object.create(Object.getPrototypeOf(value) as object | null) as object;
   seen.set(value, copy);
   copyOwnProperties(value, copy, cloneChild);
@@ -578,7 +660,7 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
 export const deepClone = <T>(value: T): T => cloneValue(value, new WeakMap<object, unknown>());
 
 export const prepareCase = <X>(input: X, want: (value: X) => unknown) => {
-  const sample = deepClone(input);
+  const sample = cloneValue(input, new WeakMap<object, unknown>(), true);
   const expectedInput = deepClone(input);
   return {
     sample,

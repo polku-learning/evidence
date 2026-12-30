@@ -38,7 +38,7 @@ npm install -D @playwright/test
 |---|---|---|
 | `@polku/evidence` | `property`, `scenario`, `arb`, `createDialect` | `property`: synchronous only, requires `arb` or `cases` (`>= 2`). `scenario`: injects `world` into `run(world, x)` only, lazily enters its boundary on the first executed scenario and registers Vitest `afterAll` cleanup, and supports single run, `cases` (`>= 1`), or `arb`. |
 | `@polku/evidence/harness` | `mintRuntimeBoundary` | Runner-agnostic (no Vitest import); mints a sealed `RuntimeBoundary` token from `{ kind, open, close? }` with lazy file-scoped `open()` on first executed scenario and an optional `close(world)` callback. |
-| `@polku/evidence/playwright` | `walk`, `createPlaywrightDialect` | Injects `{ page, dom, testInfo }` (`WalkContext`) where `dom` (`DomExpect`) narrows Playwright's Web-First `expect` strictly to `Locator \| Page`; supports single run or `cases` (`>= 1`), with final evidence verified by `{ run, want }`. |
+| `@polku/evidence/playwright` | `walk`, `createPlaywrightDialect` | Injects `{ page, dom, testInfo }` (`WalkContext`) where `dom` (`DomExpect`) narrows Playwright's Web-First `expect` strictly to `Locator \| Page` and `testInfo` (`WalkTestInfo`) exposes reporting/metadata without outcome-control methods (`fail`, `skip`, `fixme`, `slow`, `setTimeout`); supports single run or `cases` (`>= 1`), with final evidence verified by `{ run, want }`. |
 
 ## Usage
 
@@ -216,4 +216,4 @@ export {};
 
 - `@polku/evidence`: `Arb`, `Arbitrary`, `AsyncUnionScenarioOptions`, `Dialect`, `Evidence`, `Immutable`, `NoExtraKeys`, `NonEmptySpec`, `PropertyOptions`, `RuntimeBoundary`, `ScenarioOptions`, `SpecId`, `SpecRegistry`, `SyncOnly`, `ValidSpec`, `ValidSpecArgs`, `WantBase`
 - `@polku/evidence/harness`: `AsyncUnionBoundaryOptions`, `BoundaryOptions`, `RuntimeBoundary`, `ValidSpec`
-- `@polku/evidence/playwright`: `AsyncUnionWalkOptions`, `DomExpect`, `DomMatchers`, `Evidence`, `Immutable`, `NoExtraKeys`, `NonEmptySpec`, `PlaywrightDialect`, `SyncOnly`, `WalkContext`, `WalkOptions`, `WantBase`
+- `@polku/evidence/playwright`: `AsyncUnionWalkOptions`, `DomExpect`, `DomMatchers`, `Evidence`, `Immutable`, `NoExtraKeys`, `NonEmptySpec`, `PlaywrightDialect`, `SyncOnly`, `WalkContext`, `WalkOptions`, `WalkTestInfo`, `WantBase`
