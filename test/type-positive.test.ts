@@ -584,6 +584,24 @@ const POSITIVE_CASES: readonly [PositiveCase, PositiveCase, ...PositiveCase[]] =
       "property({ cases: ['a', 'b'], name: 'readonly-params-want', run: (k) => new URLSearchParams([[k, '1']]), spec: ['ok'], want: (k): Immutable<URLSearchParams> => new URLSearchParams([[k, '1']]) });",
     ].join("\n"),
   },
+  {
+    id: "byte-reader-and-array-subclass-preserved",
+    source: [
+      `import { property } from ${INDEX_PATH};`,
+      `import type { Immutable } from ${INDEX_PATH};`,
+      "type ByteReader = { readonly BYTES_PER_ELEMENT: number; readonly byteLength: number; readonly byteOffset: number; readonly length: number; readonly [i: number]: number; readUInt8(offset?: number): number };",
+      "declare const reader: ByteReader;",
+      "const readerImm: Immutable<ByteReader> = reader;",
+      "const readerByte: number = readerImm.readUInt8(0);",
+      "class NamedRows extends Array<number> { readonly name = 'book'; }",
+      "declare const named: NamedRows;",
+      "const namedImm: Immutable<NamedRows> = named;",
+      "const namedName: string = namedImm.name;",
+      "const namedBack: NamedRows = namedImm;",
+      "void namedBack;",
+      "void readerByte; void namedName;",
+    ].join("\n"),
+  },
 ];
 
 property({

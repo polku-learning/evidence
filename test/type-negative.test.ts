@@ -173,6 +173,9 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2322", fixture: "extra-key-nested-object.ts" },
   { expectedCode: "TS2322", fixture: "extra-key-array-element.ts" },
   { expectedCode: "TS2322", fixture: "extra-key-union-branch.ts" },
+  { expectedCode: "TS2322", fixture: "tuple-union-missing-required-element.ts" },
+  { expectedCode: "TS2322", fixture: "nested-empty-record-extra-key.ts" },
+  { expectedCode: "TS2322", fixture: "deep-nest-extra-key.ts" },
   { expectedCode: "TS2769", fixture: "extra-key-scenario.ts" },
   { expectedCode: "TS2769", fixture: "extra-key-walk.ts" },
   { expectedCode: "TS2769", fixture: "extra-key-inline-scenario.ts" },
@@ -207,6 +210,9 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2769", fixture: "boundary-tab-newline-kind.ts" },
   { expectedCode: "TS2769", fixture: "boundary-union-empty-kind.ts" },
   { expectedCode: "TS2769", fixture: "boundary-async-union-empty-kind.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-recursive-tree.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-recursive-list.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-recursive-json-wrapper.ts" },
 ];
 
 let batchedResult: TscResult | undefined;

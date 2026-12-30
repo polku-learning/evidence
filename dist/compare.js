@@ -452,37 +452,41 @@ const cloneValue = (value, seen) => {
         copyOwnProperties(value, copy, cloneChild);
         return copy;
     }
-    if (value instanceof ArrayBuffer) {
-        const copy = value.slice(0);
-        restorePrototype(value, copy, ArrayBuffer.prototype);
-        seen.set(value, copy);
-        copyOwnProperties(value, copy, cloneChild);
-        return copy;
-    }
-    if (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer) {
-        const copy = value.slice(0);
-        restorePrototype(value, copy, SharedArrayBuffer.prototype);
+    if (value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer)) {
+        // ArrayBuffer.slice invokes subclass species constructors. Copy native bytes into the base brand instead.
+        const length = new Uint8Array(value).byteLength;
+        const copy = value instanceof ArrayBuffer ? new ArrayBuffer(length) : new SharedArrayBuffer(length);
+        new Uint8Array(copy).set(new Uint8Array(value, 0, length));
+        restorePrototype(value, copy, Object.getPrototypeOf(copy));
         seen.set(value, copy);
         copyOwnProperties(value, copy, cloneChild);
         return copy;
     }
     if (ArrayBuffer.isView(value)) {
-        const bufferCopy = cloneValue(value.buffer, seen);
-        if (value instanceof DataView) {
-            const copy = new DataView(bufferCopy, value.byteOffset, value.byteLength);
+        const dataView = value instanceof DataView;
+        const viewPrototype = dataView ? DataView.prototype : Object.getPrototypeOf(Uint8Array.prototype);
+        // Read native storage slots even if a subclass exposes different public getters.
+        const intrinsic = (key) => Object.getOwnPropertyDescriptor(viewPrototype, key).get.call(value);
+        const bufferCopy = cloneValue(intrinsic("buffer"), seen);
+        // The backing buffer's own properties may have already cloned this view through a cycle.
+        if (seen.has(value))
+            return seen.get(value);
+        const byteOffset = intrinsic("byteOffset");
+        if (dataView) {
+            const copy = new DataView(bufferCopy, byteOffset, intrinsic("byteLength"));
             restorePrototype(value, copy, DataView.prototype);
             seen.set(value, copy);
             copyOwnProperties(value, copy, cloneChild);
             return copy;
         }
-        if (typeof Buffer !== "undefined" && Buffer.isBuffer(value)) {
-            const copy = Buffer.from(bufferCopy, value.byteOffset, value.byteLength);
-            seen.set(value, copy);
-            copyOwnProperties(value, copy, cloneChild);
-            return copy;
-        }
-        const typed = value;
-        const copy = new typed.constructor(bufferCopy, typed.byteOffset, typed.length);
+        // Use the intrinsic typed-array brand, not a subclass constructor that may take unrelated arguments.
+        const tag = intrinsic(Symbol.toStringTag);
+        const nativeConstructor = typeof tag === "string" ? Reflect.get(globalThis, tag) : undefined;
+        if (typeof nativeConstructor !== "function")
+            throw new TypeError("Cannot clone typed array without its native constructor");
+        const TypedArray = nativeConstructor;
+        const copy = new TypedArray(bufferCopy, byteOffset, intrinsic("length"));
+        restorePrototype(value, copy, Object.getPrototypeOf(copy));
         seen.set(value, copy);
         copyOwnProperties(value, copy, cloneChild);
         return copy;
