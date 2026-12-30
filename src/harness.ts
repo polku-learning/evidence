@@ -28,6 +28,7 @@ export function mintRuntimeBoundary<K extends string, W>(
   registerBoundary(token, {
     close,
     closing: undefined,
+    closingBarriers: new Set(),
     open: (signal: AbortSignal) => Promise.resolve<W>(open(signal)),
     span: undefined,
   });

@@ -260,7 +260,7 @@ export type ScenarioOptions<Spec extends string, W, X, R, E extends WantBase<R>>
     readonly seed?: DisallowSeed<NoInfer<R>>;
     readonly want: () => WantResult<R, E>;
 }) & ScenarioBaseOptions<Spec, W> & RejectNever<R, E> & RejectAnyRun<R>;
-export type AsyncUnionScenarioOptions<Spec extends string, W, X, R, E extends ExactWantBase<Awaited<R>>> = ({
+export type AsyncUnionScenarioOptions<Spec extends string, W, X, R, E extends ExactWantBase<Awaited<R>> & NoExtraKeys<Awaited<R>, E>> = ({
     readonly arb: Arbitrary<X>;
     readonly cases?: never;
     readonly run: (world: W, x: X, signal: AbortSignal) => R & Evidence<Awaited<R>>;

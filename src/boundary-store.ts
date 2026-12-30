@@ -4,6 +4,7 @@ export interface BoundarySpan<W = unknown> {
   readonly abortController: AbortController;
   activeCount: number;
   abandoned: boolean;
+  closeRequested: boolean;
   readonly opening: Promise<W>;
   state: "opening" | "queued" | "rejected" | "resolved";
 }
@@ -19,11 +20,20 @@ export interface BoundaryLease<W = unknown> {
 export interface BoundaryController<W = unknown> {
   readonly close: ((world: W) => void | PromiseLike<void>) | undefined;
   closing: Promise<void> | undefined;
+  readonly closingBarriers: Set<Promise<void>>;
   readonly open: (signal: AbortSignal) => W | PromiseLike<W>;
   span: BoundarySpan<W> | undefined;
 }
 
 const CONTROLLERS = new WeakMap<object, BoundaryController>();
+
+const syncClosing = <W>(ctrl: BoundaryController<W>): void => {
+  if (ctrl.closingBarriers.size === 0) {
+    ctrl.closing = undefined;
+    return;
+  }
+  ctrl.closing = Promise.all([...ctrl.closingBarriers]).then(() => undefined);
+};
 
 export const registerBoundary = <K extends string, W>(token: RuntimeBoundary<K, W>, ctrl: BoundaryController<W>): void => {
   CONTROLLERS.set(token, ctrl as BoundaryController);
@@ -60,6 +70,7 @@ const ensureSpan = <W>(ctrl: BoundaryController<W>): BoundarySpan<W> => {
       abortController,
       abandoned: false,
       activeCount: 0,
+      closeRequested: false,
       opening,
       state: closing ? "queued" : "opening",
     };
@@ -113,19 +124,29 @@ export const leaveBoundary = async <W>(ctrl: BoundaryController<W>, lease: Bound
   const close = ctrl.close;
   if (!isLast || !close || lease.span.abandoned) return;
   if (lease.span.state === "opening") {
-    const resolved = await lease.span.opening.then(
-      (value) => ({ ok: true as const, value }),
-      () => ({ ok: false as const })
+    const span = lease.span;
+    span.closeRequested = true;
+    const completion = span.opening.then(
+      (value) => {
+        if (!span.closeRequested) return undefined;
+        const teardown = Promise.resolve().then(() => close(value));
+        const barrier = teardown.then(() => undefined, () => undefined);
+        ctrl.closingBarriers.add(barrier);
+        syncClosing(ctrl);
+        return teardown.then(
+          () => {
+            ctrl.closingBarriers.delete(barrier);
+            syncClosing(ctrl);
+          },
+          () => {
+            ctrl.closingBarriers.delete(barrier);
+            syncClosing(ctrl);
+          }
+        );
+      },
+      () => undefined
     );
-    if (!resolved.ok) return;
-    const teardown = Promise.resolve().then(() => close(resolved.value));
-    const barrier = teardown.then(() => undefined, () => undefined);
-    ctrl.closing = barrier;
-    try {
-      await teardown;
-    } finally {
-      if (ctrl.closing === barrier) ctrl.closing = undefined;
-    }
+    await completion;
     return;
   }
   const teardown = lease.span.opening
@@ -138,10 +159,12 @@ export const leaveBoundary = async <W>(ctrl: BoundaryController<W>, lease: Bound
     () => undefined,
     () => undefined
   );
-  ctrl.closing = barrier;
+  ctrl.closingBarriers.add(barrier);
+  syncClosing(ctrl);
   try {
     await teardown;
   } finally {
-    if (ctrl.closing === barrier) ctrl.closing = undefined;
+    ctrl.closingBarriers.delete(barrier);
+    syncClosing(ctrl);
   }
 };
