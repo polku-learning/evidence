@@ -58,7 +58,7 @@ type CheckAgainstUnionR<R, E> = [HasValidMatch<R, E>] extends [never] ? [R exten
 type NoExtraKeysCheck<R, E> = [E] extends [never] ? never : true extends IsLeaf<E> ? CheckAgainstUnionR<R, E> : E extends unknown ? CheckAgainstUnionR<R, E> : never;
 type HasNeverFailure<C> = C extends readonly [infer F] ? ([F] extends [never] ? true : never) : never;
 export type NoExtraKeys<R, E> = [unknown] extends [R] ? unknown : [NoExtraKeysCheck<R, E>] extends [never] ? unknown : [HasNeverFailure<NoExtraKeysCheck<R, E>>] extends [never] ? UnionToIntersection<NoExtraKeysCheck<R, E> extends readonly [infer F] ? F : never> : never;
-type HasCallableThen<R> = R extends object ? "then" extends keyof R ? [unknown] extends [R["then"]] ? true : [Extract<R["then"], Function>] extends [never] ? false : true : false : false;
+type HasCallableThen<R> = R extends object ? "then" extends keyof R ? [unknown] extends [R["then"]] ? true : [Function] extends [R["then"]] ? true : [Extract<R["then"], Function>] extends [never] ? false : true : false : false;
 export type SyncOnly<R> = [unknown] extends [R] ? never : true extends HasCallableThen<R> ? never : unknown;
 declare const BOUNDARY_BRAND: unique symbol;
 declare const BOUNDARY_WORLD: unique symbol;

@@ -153,6 +153,28 @@ const POSITIVE_CASES: readonly [PositiveCase, PositiveCase, ...PositiveCase[]] =
       'p3.walk({ name: "p3", run: async ({ page }) => ({ url: page.url() }), spec: ["spec.b"], want: () => ({ url: "x" }) });',
     ].join("\n"),
   },
+  {
+    id: "non-callable-then-shapes-allowed-by-sync-only",
+    source: [
+      `import { property } from ${INDEX_PATH};`,
+      "",
+      "const withStringThen = (n: number): { readonly then: string; readonly value: number } => ({",
+      '  then: `step-${n}`,',
+      "  value: n,",
+      "});",
+      "const withLabeledObjectThen = (n: number): { readonly then: { readonly label: string }; readonly value: number } => ({",
+      '  then: { label: `step-${n}` },',
+      "  value: n,",
+      "});",
+      "const withOptionalNeverThen = (n: number): { readonly then?: never; readonly value: number } => ({",
+      "  value: n,",
+      "});",
+      "",
+      'property({ cases: [1, 2], name: "string then", run: withStringThen, spec: ["pos.then.string"], want: withStringThen });',
+      'property({ cases: [1, 2], name: "object label then", run: withLabeledObjectThen, spec: ["pos.then.label"], want: withLabeledObjectThen });',
+      'property({ cases: [1, 2], name: "optional never then", run: withOptionalNeverThen, spec: ["pos.then.optional-never"], want: withOptionalNeverThen });',
+    ].join("\n"),
+  },
 ];
 
 property({

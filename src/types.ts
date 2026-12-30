@@ -195,9 +195,11 @@ type HasCallableThen<R> = R extends object
   ? "then" extends keyof R
     ? [unknown] extends [R["then"]]
       ? true
-      : [Extract<R["then"], Function>] extends [never]
-        ? false
-        : true
+      : [Function] extends [R["then"]]
+        ? true
+        : [Extract<R["then"], Function>] extends [never]
+          ? false
+          : true
     : false
   : false;
 
