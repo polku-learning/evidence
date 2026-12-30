@@ -64,9 +64,200 @@ export type RejectNever<R, E> = ([R] extends [never] ? { readonly run: never } :
 
 export type RejectAnyRun<R> = 0 extends 1 & R ? { readonly run: never } : unknown;
 
-type Leaf =
-  | string | number | boolean | bigint | symbol | null | undefined | Function
-  | Date | RegExp | Uint8Array;
+type PrimitiveLeaf =
+  | string | number | boolean | bigint | symbol | null | undefined | Function;
+
+type URLSearchParamsMutatorKeys = "append" | "delete" | "set" | "sort";
+
+type ReadonlyURLSearchParamsBase = Readonly<Omit<URLSearchParams, URLSearchParamsMutatorKeys | "forEach">>;
+
+export interface ReadonlyURLSearchParams extends ReadonlyURLSearchParamsBase {
+  forEach(
+    callbackfn: (value: string, key: string, parent: ReadonlyURLSearchParams) => void,
+    thisArg?: any,
+  ): void;
+}
+
+type ReadonlyURLBase = {
+  readonly [K in keyof URL]: K extends "searchParams" ? ReadonlyURLSearchParams : URL[K];
+};
+
+export interface ReadonlyURL extends ReadonlyURLBase {}
+
+type DateMutatorKeys = Extract<keyof Date, `set${string}`>;
+
+type ReadonlyDateBase = Readonly<Omit<Date, DateMutatorKeys>>;
+
+export interface ReadonlyDate extends ReadonlyDateBase {}
+
+type ReadonlyRegExpBase = Readonly<Omit<RegExp, "compile">>;
+
+export interface ReadonlyRegExp extends ReadonlyRegExpBase {}
+
+type ArrayBufferMutatorKeys = Extract<keyof ArrayBuffer, "resize" | "transfer" | "transferToFixedLength">;
+
+type ReadonlyArrayBufferBase = Readonly<Omit<ArrayBuffer, ArrayBufferMutatorKeys>>;
+
+export interface ReadonlyArrayBuffer extends ReadonlyArrayBufferBase {}
+
+type SharedArrayBufferMutatorKeys = Extract<keyof SharedArrayBuffer, "grow">;
+
+type ReadonlySharedArrayBufferBase = Readonly<Omit<SharedArrayBuffer, SharedArrayBufferMutatorKeys>>;
+
+export interface ReadonlySharedArrayBuffer extends ReadonlySharedArrayBufferBase {}
+
+type ReadonlyArrayBufferLike = ReadonlyArrayBuffer | ReadonlySharedArrayBuffer;
+
+type DataViewMutatorKeys = Extract<keyof DataView, `set${string}`>;
+
+type ReadonlyDataViewBase = {
+  readonly [K in Exclude<keyof DataView, DataViewMutatorKeys>]: K extends "buffer"
+    ? ReadonlyArrayBufferLike
+    : DataView[K];
+};
+
+export interface ReadonlyDataView extends ReadonlyDataViewBase {}
+
+type TypedArrayMutatorKeys = "copyWithin" | "fill" | "reverse" | "set" | "sort" | `setFrom${string}`;
+
+type ReadonlyTypedArrayBase<T> = {
+  readonly [K in Exclude<keyof T, TypedArrayMutatorKeys | "subarray">]: K extends "buffer"
+    ? ReadonlyArrayBufferLike
+    : T[K];
+};
+
+export interface ReadonlyInt8Array extends ReadonlyTypedArrayBase<Int8Array> {
+  subarray(begin?: number, end?: number): ReadonlyInt8Array;
+}
+
+export interface ReadonlyUint8Array extends ReadonlyTypedArrayBase<Uint8Array> {
+  subarray(begin?: number, end?: number): ReadonlyUint8Array;
+}
+
+export interface ReadonlyUint8ClampedArray extends ReadonlyTypedArrayBase<Uint8ClampedArray> {
+  subarray(begin?: number, end?: number): ReadonlyUint8ClampedArray;
+}
+
+export interface ReadonlyInt16Array extends ReadonlyTypedArrayBase<Int16Array> {
+  subarray(begin?: number, end?: number): ReadonlyInt16Array;
+}
+
+export interface ReadonlyUint16Array extends ReadonlyTypedArrayBase<Uint16Array> {
+  subarray(begin?: number, end?: number): ReadonlyUint16Array;
+}
+
+export interface ReadonlyInt32Array extends ReadonlyTypedArrayBase<Int32Array> {
+  subarray(begin?: number, end?: number): ReadonlyInt32Array;
+}
+
+export interface ReadonlyUint32Array extends ReadonlyTypedArrayBase<Uint32Array> {
+  subarray(begin?: number, end?: number): ReadonlyUint32Array;
+}
+
+export interface ReadonlyFloat32Array extends ReadonlyTypedArrayBase<Float32Array> {
+  subarray(begin?: number, end?: number): ReadonlyFloat32Array;
+}
+
+export interface ReadonlyFloat64Array extends ReadonlyTypedArrayBase<Float64Array> {
+  subarray(begin?: number, end?: number): ReadonlyFloat64Array;
+}
+
+export interface ReadonlyBigInt64Array extends ReadonlyTypedArrayBase<BigInt64Array> {
+  subarray(begin?: number, end?: number): ReadonlyBigInt64Array;
+}
+
+export interface ReadonlyBigUint64Array extends ReadonlyTypedArrayBase<BigUint64Array> {
+  subarray(begin?: number, end?: number): ReadonlyBigUint64Array;
+}
+
+type BufferMutatorKeys = Extract<keyof Buffer, TypedArrayMutatorKeys | `write${string}` | `swap${string}`>;
+
+type ReadonlyBufferBase = {
+  readonly [K in Exclude<keyof Buffer, BufferMutatorKeys | "subarray">]: K extends "buffer"
+    ? ReadonlyArrayBufferLike
+    : Buffer[K];
+};
+
+export interface ReadonlyBuffer extends ReadonlyBufferBase {
+  subarray(start?: number, end?: number): ReadonlyBuffer;
+}
+
+export interface ReadonlyWeakMap<K = WeakKey, V = unknown> {
+  get(key: K): V | undefined;
+  has(key: K): boolean;
+  readonly [Symbol.toStringTag]: string;
+}
+
+export interface ReadonlyWeakSet<T = WeakKey> {
+  has(value: T): boolean;
+  readonly [Symbol.toStringTag]: string;
+}
+
+type ReadonlyTypedArray =
+  | ReadonlyInt8Array
+  | ReadonlyUint8Array
+  | ReadonlyUint8ClampedArray
+  | ReadonlyInt16Array
+  | ReadonlyUint16Array
+  | ReadonlyInt32Array
+  | ReadonlyUint32Array
+  | ReadonlyFloat32Array
+  | ReadonlyFloat64Array
+  | ReadonlyBigInt64Array
+  | ReadonlyBigUint64Array;
+
+type BuiltinLeaf =
+  | ReadonlyURLSearchParams
+  | ReadonlyURL
+  | ReadonlyDate
+  | ReadonlyRegExp
+  | ReadonlyBuffer
+  | ReadonlyTypedArray
+  | ReadonlyDataView
+  | ReadonlyArrayBuffer
+  | ReadonlySharedArrayBuffer;
+
+type ToReadonlyBuiltin<T> = T extends ReadonlyURLSearchParams
+  ? ReadonlyURLSearchParams
+  : T extends ReadonlyURL
+    ? ReadonlyURL
+    : T extends ReadonlyDate
+      ? ReadonlyDate
+      : T extends ReadonlyRegExp
+        ? ReadonlyRegExp
+        : T extends ReadonlyBuffer
+          ? ReadonlyBuffer
+          : T extends ReadonlyInt8Array
+            ? ReadonlyInt8Array
+            : T extends ReadonlyUint8Array
+              ? ReadonlyUint8Array
+              : T extends ReadonlyUint8ClampedArray
+                ? ReadonlyUint8ClampedArray
+                : T extends ReadonlyInt16Array
+                  ? ReadonlyInt16Array
+                  : T extends ReadonlyUint16Array
+                    ? ReadonlyUint16Array
+                    : T extends ReadonlyInt32Array
+                      ? ReadonlyInt32Array
+                      : T extends ReadonlyUint32Array
+                        ? ReadonlyUint32Array
+                        : T extends ReadonlyFloat32Array
+                          ? ReadonlyFloat32Array
+                          : T extends ReadonlyFloat64Array
+                            ? ReadonlyFloat64Array
+                            : T extends ReadonlyBigInt64Array
+                              ? ReadonlyBigInt64Array
+                              : T extends ReadonlyBigUint64Array
+                                ? ReadonlyBigUint64Array
+                                : T extends ReadonlyDataView
+                                  ? ReadonlyDataView
+                                  : T extends ReadonlyArrayBuffer
+                                    ? ReadonlyArrayBuffer
+                                    : T extends ReadonlySharedArrayBuffer
+                                      ? ReadonlySharedArrayBuffer
+                                      : never;
+
+type Leaf = PrimitiveLeaf | BuiltinLeaf;
 
 type IsLeaf<T> = [T] extends [Leaf]
   ? true
@@ -74,21 +265,29 @@ type IsLeaf<T> = [T] extends [Leaf]
     ? true
     : [T] extends [ReadonlySet<infer _V>]
       ? true
-      : false;
+      : [T] extends [ReadonlyWeakMap<infer _K, infer _V>]
+        ? true
+        : [T] extends [ReadonlyWeakSet<infer _V>]
+          ? true
+          : false;
 
-export type Immutable<T> = T extends
-  | string | number | boolean | bigint | symbol | null | undefined | Function
-  | Date | RegExp | Uint8Array
+export type Immutable<T> = T extends PrimitiveLeaf
   ? T
-  : T extends ReadonlyMap<infer K, infer V>
-    ? ReadonlyMap<Immutable<K>, Immutable<V>>
-    : T extends ReadonlySet<infer V>
-      ? ReadonlySet<Immutable<V>>
-      : T extends object
-        ? [{ [K in keyof T]: T[K] }] extends [T]
-          ? { readonly [K in keyof T]: Immutable<T[K]> }
-          : T
-        : T;
+  : T extends BuiltinLeaf
+    ? ToReadonlyBuiltin<T>
+    : T extends ReadonlyMap<infer K, infer V>
+      ? ReadonlyMap<Immutable<K>, Immutable<V>>
+      : T extends ReadonlySet<infer V>
+        ? ReadonlySet<Immutable<V>>
+        : T extends ReadonlyWeakMap<infer K, infer V>
+          ? ReadonlyWeakMap<Immutable<K>, Immutable<V>>
+          : T extends ReadonlyWeakSet<infer V>
+            ? ReadonlyWeakSet<Immutable<V>>
+            : T extends object
+              ? [{ [K in keyof T]: T[K] }] extends [T]
+                ? { readonly [K in keyof T]: Immutable<T[K]> }
+                : T
+              : T;
 
 type IsUnion<T, Copy = T> = T extends unknown
   ? ([Copy] extends [T] ? false : true)
@@ -104,19 +303,23 @@ type WidenPrimitive<T> = T extends string
         ? ([keyof T] extends [keyof boolean] ? boolean : T)
         : T;
 
-type WidenImmutable<T> = T extends
-  | string | number | boolean | bigint | symbol | null | undefined | Function
-  | Date | RegExp | Uint8Array
+type WidenImmutable<T> = T extends PrimitiveLeaf
   ? WidenPrimitive<T>
-  : T extends ReadonlyMap<infer K, infer V>
-    ? ReadonlyMap<WidenImmutable<K>, WidenImmutable<V>>
-    : T extends ReadonlySet<infer V>
-      ? ReadonlySet<WidenImmutable<V>>
-      : T extends object
-        ? [{ [K in keyof T]: T[K] }] extends [T]
-          ? { readonly [K in keyof T]: WidenImmutable<T[K]> }
-          : T
-        : T;
+  : T extends BuiltinLeaf
+    ? ToReadonlyBuiltin<T>
+    : T extends ReadonlyMap<infer K, infer V>
+      ? ReadonlyMap<WidenImmutable<K>, WidenImmutable<V>>
+      : T extends ReadonlySet<infer V>
+        ? ReadonlySet<WidenImmutable<V>>
+        : T extends ReadonlyWeakMap<infer K, infer V>
+          ? ReadonlyWeakMap<WidenImmutable<K>, WidenImmutable<V>>
+          : T extends ReadonlyWeakSet<infer V>
+            ? ReadonlyWeakSet<WidenImmutable<V>>
+            : T extends object
+              ? [{ [K in keyof T]: T[K] }] extends [T]
+                ? { readonly [K in keyof T]: WidenImmutable<T[K]> }
+                : T
+              : T;
 
 export type WantBase<R> = true extends IsUnion<R> ? Immutable<R> : WidenImmutable<R>;
 
