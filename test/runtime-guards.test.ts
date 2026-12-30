@@ -3,7 +3,7 @@ import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { beforeAll, describe } from "vitest";
 
-import { enterBoundary, getBoundarySignal, getController, leaveBoundary } from "../src/boundary-store.js";
+import { enterBoundary, getController, leaveBoundary } from "../src/boundary-store.js";
 import { assertEvidenceEqual, assertValidEvidence, stableKey } from "../src/compare.js";
 import { mintRuntimeBoundary } from "../src/harness.js";
 import { arb, property, scenario } from "../src/index.js";
@@ -596,13 +596,13 @@ scenario({
     const ctrl = getController(target, "signal-lifecycle");
     const lease1 = enterBoundary(ctrl);
     await lease1.ready;
-    firstSignal = getBoundarySignal(ctrl, lease1);
+    firstSignal = lease1.signal;
     const abortedBeforeLeave = firstSignal.aborted;
     await leaveBoundary(ctrl, lease1);
     const abortedAfterLeave = firstSignal.aborted;
     const lease2 = enterBoundary(ctrl);
     await lease2.ready;
-    const secondSignal = getBoundarySignal(ctrl, lease2);
+    const secondSignal = lease2.signal;
     const secondAborted = secondSignal.aborted;
     const distinctSignals = firstSignal !== secondSignal;
     await leaveBoundary(ctrl, lease2);
@@ -621,6 +621,50 @@ scenario({
     abortedInsideClose: true,
     distinctSignals: true,
     secondAborted: false,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "aborts released lease signal without aborting sibling lease until final teardown",
+  run: async () => {
+    const state = { lease2AbortedInsideClose: false, spanAbortedInsideClose: false };
+    let lease2Ref: ReturnType<typeof enterBoundary> | undefined;
+    const target = mintRuntimeBoundary({
+      close: async () => {
+        state.lease2AbortedInsideClose = lease2Ref?.signal.aborted ?? false;
+        state.spanAbortedInsideClose = lease2Ref?.span.abortController.signal.aborted ?? false;
+      },
+      kind: "shared-signal-lifecycle",
+      open: async () => ({ id: 1 }),
+    });
+    const ctrl = getController(target, "shared-signal-lifecycle");
+    const lease1 = enterBoundary(ctrl);
+    const lease2 = enterBoundary(ctrl);
+    lease2Ref = lease2;
+    await Promise.all([lease1.ready, lease2.ready]);
+    await leaveBoundary(ctrl, lease1);
+    const lease1AbortedAfterFirstLeave = lease1.signal.aborted;
+    const lease2AbortedAfterFirstLeave = lease2.signal.aborted;
+    const spanAbortedAfterFirstLeave = lease2.span.abortController.signal.aborted;
+    await leaveBoundary(ctrl, lease2);
+    return {
+      lease1AbortedAfterFirstLeave,
+      lease2AbortedAfterFirstLeave,
+      lease2AbortedAfterSecondLeave: lease2.signal.aborted,
+      lease2AbortedInsideClose: state.lease2AbortedInsideClose,
+      spanAbortedAfterFirstLeave,
+      spanAbortedInsideClose: state.spanAbortedInsideClose,
+    };
+  },
+  spec: ["evidence.runtime.boundary-signal"],
+  want: () => ({
+    lease1AbortedAfterFirstLeave: true,
+    lease2AbortedAfterFirstLeave: false,
+    lease2AbortedAfterSecondLeave: true,
+    lease2AbortedInsideClose: true,
+    spanAbortedAfterFirstLeave: false,
+    spanAbortedInsideClose: true,
   }),
 });
 
@@ -700,6 +744,65 @@ property({
     hasMinDistinctError: false,
     postCloseCalls: 0,
     ranAtLeastOnce: true,
+  }),
+});
+
+property({
+  cases: [
+    {
+      expectedCloseCalls: 1,
+      label: "slow-open-timeout",
+      testName: "slow open exceeding timeout does not open orphan span",
+    },
+    {
+      expectedCloseCalls: 0,
+      label: "slow-open-reject-timeout",
+      testName: "slow rejecting open exceeding timeout finishes without unhandled rejection",
+    },
+  ],
+  name: "does not open orphan spans or emit unhandled rejections when scenario times out during pending open",
+  run: (entry) => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const res = spawnSync(
+      vitestBin,
+      [
+        "run",
+        "--config",
+        "test/fixtures/negative/vitest.fixture.config.ts",
+        "test/fixtures/negative/timeout-cancellation.spec.ts",
+        "-t",
+        entry.testName,
+      ],
+      { cwd: root, encoding: "utf8" }
+    );
+    const output = `${res.stdout ?? ""}${res.stderr ?? ""}`;
+    const marker = `PROBE_RESULT:${entry.label}:`;
+    const markerLine = output.split("\n").find((line) => line.includes(marker));
+    const parsed = markerLine
+      ? (JSON.parse(markerLine.slice(markerLine.indexOf(marker) + marker.length)) as {
+          closeCalls: number;
+          openCalls: number;
+          runCalls: number;
+        })
+      : { closeCalls: -1, openCalls: -1, runCalls: -1 };
+    return {
+      closeCalls: parsed.closeCalls,
+      exitZero: res.status === 0,
+      hasUnhandledRejection:
+        output.includes("Unhandled Rejection") || output.includes("Unhandled Errors"),
+      openCalls: parsed.openCalls,
+      runCalls: parsed.runCalls,
+    };
+  },
+  spec: ["evidence.runtime.timeout-open-orphan"],
+  timeout: 30_000,
+  want: (entry) => ({
+    closeCalls: entry.expectedCloseCalls,
+    exitZero: false,
+    hasUnhandledRejection: false,
+    openCalls: 1,
+    runCalls: 0,
   }),
 });
 
