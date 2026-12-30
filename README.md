@@ -6,6 +6,7 @@ Zero-assertion `run`/`want` test dialect for TypeScript.
 - **Structural separation**: `run` returns concrete evidence; `want(x)` computes expected evidence from input `x` alone and cannot observe `world` or SUT output.
 - **Compile-time sealing**: `Evidence<T>` rejects `undefined`, `void`, `null`, `boolean`, `symbol`, functions, `{}`, and `[]` at `tsc` time (`if (!r.ok) return;` and missing `want` fields fail to compile) when `strictNullChecks: true` is enabled.
 - **Input isolation**: `property`, `scenario`, and `walk` deep-clone inputs for `run` and `want` while preserving prototypes, symbol keys, built-in containers, cyclic references, functions, symbols, and `fast-check`'s `[fc.cloneMethod]()` protocol. Generated `arb.commands()` and `arb.scheduler()` samples retain fast-check's execution/replay metadata for `run`; finite `cases` and the `want` input remain isolated. Class instances that rely on ES `#private` fields or exotic native internal slots cannot be cloned via `Object.create` and `Reflect.ownKeys`; implement `[fc.cloneMethod]()` on such classes or pass plain data.
+- **Readonly built-in views**: `Immutable<T>` projects known Date, RegExp, URL and binary-view mutators out of its public observation type, including nominal subclasses of those built-ins; custom methods are not made pure by a TypeScript projection. Expected evidence still requires the actual nominal output type, including asynchronous union expectations.
 
 ## Setup
 

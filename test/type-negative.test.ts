@@ -1376,6 +1376,32 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
     fixture: "immutable-uint8array-subarray-write.ts",
   },
   {
+    expectedCode: "TS2551",
+    expectedLine: 25,
+    expectedMessage: "Property 'setTime' does not exist on type",
+    extraDiagnostics: [
+      { code: "TS2540", line: 26, message: "Cannot assign to 'label' because it is a read-only property." },
+      { code: "TS2540", line: 27, message: "Cannot assign to 'lastIndex' because it is a read-only property." },
+      { code: "TS2339", line: 28, message: "Property 'test' does not exist on type" },
+      { code: "TS2542", line: 29, message: "Index signature in type" },
+      { code: "TS2339", line: 30, message: "Property 'fill' does not exist on type" },
+      { code: "TS2542", line: 31, message: "Index signature in type" },
+      { code: "TS2540", line: 32, message: "Cannot assign to 'pathname' because it is a read-only property." },
+      { code: "TS2339", line: 33, message: "Property 'set' does not exist on type 'ReadonlyURLSearchParams'." },
+    ],
+    fixture: "immutable-nominal-builtin-mutation.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 8,
+    expectedMessage: "Property '#secret' is missing in type 'Date' but required in type 'SecretDate'.",
+    extraDiagnostics: [
+      { code: "TS2344", line: 9, message: "Property '#secret' is missing in type 'Date' but required in type 'SecretDate'." },
+      { code: "TS2344", line: 10, message: "Property '#secret' is missing in type 'Date' but required in type 'SecretDate'." },
+    ],
+    fixture: "nominal-builtin-expected-union.ts",
+  },
+  {
     expectedCode: "TS2554",
     expectedLine: 3,
     expectedMessage: "Expected 1 arguments, but got 0.",

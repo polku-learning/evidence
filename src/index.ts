@@ -6,7 +6,7 @@ import { type BoundaryLease, enterBoundary, getController, leaveBoundary } from 
 import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.js";
 import { validateHeader } from "./types.js";
 import type {
-  AsyncUnionScenarioOptions, Evidence, Immutable, NoExtraKeys, NonBlankSpec, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, ValidSpec, ValidSpecArgs, WantBase,
+  AsyncUnionScenarioOptions, Evidence, ExactWantBase, Immutable, NoExtraKeys, NonBlankSpec, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, ValidSpec, ValidSpecArgs, WantBase,
 } from "./types.js";
 
 export interface SpecRegistry {}
@@ -209,7 +209,7 @@ const runProperty = <Spec extends string, X, R, E extends WantBase<R>>(
   );
 };
 
-const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> & Immutable<Awaited<R>>, X = void>(
+const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> & ExactWantBase<Awaited<R>>, X = void>(
   options: ScenarioOptions<Spec, W, X, Awaited<R>, E> | AsyncUnionScenarioOptions<Spec, W, X, R, E>
 ): void => {
   const title = validateHeader(options.spec, options.name, "scenario");
@@ -316,7 +316,7 @@ export interface Dialect<Spec extends string = SpecId> {
   scenario<W, const R, const E extends WantBase<R>, X = void>(
     options: ScenarioOptions<Spec, W, X, R, E>
   ): void;
-  scenario<W, const R, const E extends Immutable<Awaited<R>>, X = void>(
+  scenario<W, const R, const E extends ExactWantBase<Awaited<R>>, X = void>(
     options: AsyncUnionScenarioOptions<Spec, W, X, R, E>
   ): void;
 }
@@ -327,10 +327,10 @@ export function createDialect<Spec extends string = SpecId>(
   function dialectScenario<W, const R, const E extends WantBase<R>, X = void>(
     options: ScenarioOptions<Spec, W, X, R, E>
   ): void;
-  function dialectScenario<W, const R, const E extends Immutable<Awaited<R>>, X = void>(
+  function dialectScenario<W, const R, const E extends ExactWantBase<Awaited<R>>, X = void>(
     options: AsyncUnionScenarioOptions<Spec, W, X, R, E>
   ): void;
-  function dialectScenario<W, R, E extends WantBase<Awaited<R>> & Immutable<Awaited<R>>, X = void>(
+  function dialectScenario<W, R, E extends WantBase<Awaited<R>> & ExactWantBase<Awaited<R>>, X = void>(
     options: ScenarioOptions<Spec, W, X, Awaited<R>, E> | AsyncUnionScenarioOptions<Spec, W, X, R, E>
   ): void {
     runScenario<Spec, W, R, E, X>(options);
@@ -351,10 +351,10 @@ export function property<X, const R, const E extends WantBase<R>>(
 export function scenario<W, const R, const E extends WantBase<R>, X = void>(
   options: ScenarioOptions<SpecId, W, X, R, E>
 ): void;
-export function scenario<W, const R, const E extends Immutable<Awaited<R>>, X = void>(
+export function scenario<W, const R, const E extends ExactWantBase<Awaited<R>>, X = void>(
   options: AsyncUnionScenarioOptions<SpecId, W, X, R, E>
 ): void;
-export function scenario<W, R, E extends WantBase<Awaited<R>> & Immutable<Awaited<R>>, X = void>(
+export function scenario<W, R, E extends WantBase<Awaited<R>> & ExactWantBase<Awaited<R>>, X = void>(
   options: ScenarioOptions<SpecId, W, X, Awaited<R>, E> | AsyncUnionScenarioOptions<SpecId, W, X, R, E>
 ): void {
   runScenario<SpecId, W, R, E, X>(options);
