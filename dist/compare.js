@@ -847,6 +847,217 @@ const buildUrlOwners = (root) => {
     return owners;
 };
 export const deepClone = (value) => cloneValue(value, new WeakMap(), false, buildUrlOwners(value));
+const bytesEqual = (a, b) => {
+    if (a.byteLength !== b.byteLength)
+        return false;
+    for (let i = 0; i < a.byteLength; i += 1) {
+        if (a[i] !== b[i])
+            return false;
+    }
+    return true;
+};
+const readBoxedPrimitive = (value) => {
+    try {
+        if (types.isNumberObject(value))
+            return { kind: "number", value: Number.prototype.valueOf.call(value) };
+        if (types.isStringObject(value))
+            return { kind: "string", value: String.prototype.valueOf.call(value) };
+        if (types.isBooleanObject(value))
+            return { kind: "boolean", value: Boolean.prototype.valueOf.call(value) };
+        if (types.isSymbolObject(value))
+            return { kind: "symbol", value: Symbol.prototype.valueOf.call(value) };
+        if (types.isBigIntObject(value))
+            return { kind: "bigint", value: BigInt.prototype.valueOf.call(value) };
+    }
+    catch {
+        return undefined;
+    }
+    return undefined;
+};
+const sameDescriptor = (a, b, state) => {
+    if (!a || !b)
+        return false;
+    if (a.configurable !== b.configurable || a.enumerable !== b.enumerable)
+        return false;
+    const aData = "value" in a;
+    const bData = "value" in b;
+    if (aData !== bData)
+        return false;
+    if (aData)
+        return a.writable === b.writable && sameInputNode(a.value, b.value, state);
+    return Object.is(a.get, b.get) && Object.is(a.set, b.set);
+};
+const sameOwnDescriptors = (a, b, state) => {
+    const keysA = Reflect.ownKeys(a);
+    const keysB = Reflect.ownKeys(b);
+    if (keysA.length !== keysB.length)
+        return false;
+    for (const key of keysA) {
+        if (!Object.hasOwn(b, key))
+            return false;
+        if (!sameDescriptor(Object.getOwnPropertyDescriptor(a, key), Object.getOwnPropertyDescriptor(b, key), state)) {
+            return false;
+        }
+    }
+    return true;
+};
+const sameInputNode = (a, b, state) => {
+    if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) {
+        return Object.is(a, b);
+    }
+    const hasA = state.idsA.has(a);
+    const hasB = state.idsB.has(b);
+    if (hasA || hasB)
+        return hasA && hasB && state.idsA.get(a) === state.idsB.get(b);
+    const id = state.nextId;
+    state.nextId += 1;
+    state.idsA.set(a, id);
+    state.idsB.set(b, id);
+    if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b))
+        return false;
+    if (Object.isExtensible(a) !== Object.isExtensible(b))
+        return false;
+    const customCloneA = fc.hasCloneMethod(a) && !Array.isArray(a) && !isPlainObject(a);
+    const customCloneB = fc.hasCloneMethod(b) && !Array.isArray(b) && !isPlainObject(b);
+    if (customCloneA || customCloneB)
+        return a === b;
+    if (types.isWeakMap(a) || types.isWeakMap(b) || types.isWeakSet(a) || types.isWeakSet(b))
+        return a === b;
+    if (Array.isArray(a) !== Array.isArray(b))
+        return false;
+    if (Array.isArray(a) && Array.isArray(b)) {
+        return a.length === b.length && sameOwnDescriptors(a, b, state);
+    }
+    if (types.isDate(a) !== types.isDate(b))
+        return false;
+    if (types.isDate(a) && types.isDate(b)) {
+        return Object.is(Date.prototype.getTime.call(a), Date.prototype.getTime.call(b)) && sameOwnDescriptors(a, b, state);
+    }
+    if (types.isRegExp(a) !== types.isRegExp(b))
+        return false;
+    if (types.isRegExp(a) && types.isRegExp(b)) {
+        return readRegExpSource(a) === readRegExpSource(b) && readRegExpFlags(a) === readRegExpFlags(b) && sameOwnDescriptors(a, b, state);
+    }
+    if (types.isMap(a) !== types.isMap(b))
+        return false;
+    if (types.isMap(a) && types.isMap(b)) {
+        const entriesA = Array.from(Map.prototype.entries.call(a));
+        const entriesB = Array.from(Map.prototype.entries.call(b));
+        if (entriesA.length !== entriesB.length)
+            return false;
+        for (let i = 0; i < entriesA.length; i += 1) {
+            if (!sameInputNode(entriesA[i][0], entriesB[i][0], state))
+                return false;
+            if (!sameInputNode(entriesA[i][1], entriesB[i][1], state))
+                return false;
+        }
+        return sameOwnDescriptors(a, b, state);
+    }
+    if (types.isSet(a) !== types.isSet(b))
+        return false;
+    if (types.isSet(a) && types.isSet(b)) {
+        const valuesA = Array.from(Set.prototype.values.call(a));
+        const valuesB = Array.from(Set.prototype.values.call(b));
+        if (valuesA.length !== valuesB.length)
+            return false;
+        for (let i = 0; i < valuesA.length; i += 1) {
+            if (!sameInputNode(valuesA[i], valuesB[i], state))
+                return false;
+        }
+        return sameOwnDescriptors(a, b, state);
+    }
+    if (types.isArrayBuffer(a) !== types.isArrayBuffer(b))
+        return false;
+    if (types.isArrayBuffer(a) && types.isArrayBuffer(b)) {
+        const detachedA = isDetachedArrayBuffer(a);
+        if (detachedA !== isDetachedArrayBuffer(b))
+            return false;
+        if (detachedA)
+            return a === b;
+        const resizableA = isResizableArrayBuffer(a);
+        if (resizableA !== isResizableArrayBuffer(b))
+            return false;
+        if (resizableA && readIntrinsic(ArrayBuffer.prototype, "maxByteLength", a) !== readIntrinsic(ArrayBuffer.prototype, "maxByteLength", b)) {
+            return false;
+        }
+        return bytesEqual(new Uint8Array(a), new Uint8Array(b)) && sameOwnDescriptors(a, b, state);
+    }
+    if (types.isSharedArrayBuffer(a) !== types.isSharedArrayBuffer(b))
+        return false;
+    if (types.isSharedArrayBuffer(a) && types.isSharedArrayBuffer(b)) {
+        const growableA = isGrowableSharedArrayBuffer(a);
+        if (growableA !== isGrowableSharedArrayBuffer(b))
+            return false;
+        if (growableA && readIntrinsic(SharedArrayBuffer.prototype, "maxByteLength", a) !== readIntrinsic(SharedArrayBuffer.prototype, "maxByteLength", b)) {
+            return false;
+        }
+        return bytesEqual(new Uint8Array(a), new Uint8Array(b)) && sameOwnDescriptors(a, b, state);
+    }
+    if (ArrayBuffer.isView(a) !== ArrayBuffer.isView(b))
+        return false;
+    if (ArrayBuffer.isView(a) && ArrayBuffer.isView(b)) {
+        const dataViewA = types.isDataView(a);
+        if (dataViewA !== types.isDataView(b))
+            return false;
+        if (readViewIntrinsic(a, "byteOffset") !== readViewIntrinsic(b, "byteOffset"))
+            return false;
+        const bufA = readViewIntrinsic(a, "buffer");
+        const bufB = readViewIntrinsic(b, "buffer");
+        const detachedA = types.isArrayBuffer(bufA) && isDetachedArrayBuffer(bufA);
+        const detachedB = types.isArrayBuffer(bufB) && isDetachedArrayBuffer(bufB);
+        if (detachedA !== detachedB)
+            return false;
+        if (detachedA)
+            return a === b;
+        const sharedLenA = types.isSharedArrayBuffer(bufA) && isGrowableSharedArrayBuffer(bufA) && isSharedViewLengthTracking(a);
+        const sharedLenB = types.isSharedArrayBuffer(bufB) && isGrowableSharedArrayBuffer(bufB) && isSharedViewLengthTracking(b);
+        if (sharedLenA !== sharedLenB)
+            return false;
+        if (!dataViewA) {
+            if (readViewIntrinsic(a, Symbol.toStringTag) !== readViewIntrinsic(b, Symbol.toStringTag))
+                return false;
+            if (readViewIntrinsic(a, "length") !== readViewIntrinsic(b, "length"))
+                return false;
+        }
+        else if (readViewIntrinsic(a, "byteLength") !== readViewIntrinsic(b, "byteLength")) {
+            return false;
+        }
+        return sameInputNode(bufA, bufB, state) && sameOwnDescriptors(a, b, state);
+    }
+    if ((a instanceof URL) !== (b instanceof URL))
+        return false;
+    if (a instanceof URL && b instanceof URL) {
+        return a.href === b.href && sameInputNode(a.searchParams, b.searchParams, state) && sameOwnDescriptors(a, b, state);
+    }
+    if ((a instanceof URLSearchParams) !== (b instanceof URLSearchParams))
+        return false;
+    if (a instanceof URLSearchParams && b instanceof URLSearchParams) {
+        const entriesA = Array.from(URLSearchParams.prototype.entries.call(a));
+        const entriesB = Array.from(URLSearchParams.prototype.entries.call(b));
+        if (entriesA.length !== entriesB.length)
+            return false;
+        for (let i = 0; i < entriesA.length; i += 1) {
+            if (entriesA[i][0] !== entriesB[i][0] || entriesA[i][1] !== entriesB[i][1])
+                return false;
+        }
+        return sameOwnDescriptors(a, b, state);
+    }
+    const boxedA = readBoxedPrimitive(a);
+    const boxedB = readBoxedPrimitive(b);
+    if (boxedA !== undefined || boxedB !== undefined) {
+        if (!boxedA || !boxedB || boxedA.kind !== boxedB.kind)
+            return false;
+        return Object.is(boxedA.value, boxedB.value) && sameOwnDescriptors(a, b, state);
+    }
+    if (!isPlainObject(a) && !isBuiltinObservable(a) && enumerableOwnKeys(a).length === 0)
+        return a === b;
+    return sameOwnDescriptors(a, b, state);
+};
+export const sameFiniteInput = (a, b) => {
+    if (Object.is(a, b))
+        return true;
+    return sameInputNode(a, b, { idsA: new WeakMap(), idsB: new WeakMap(), nextId: 0 });
+};
 export const prepareCase = (input, want, source) => {
     const owners = buildUrlOwners(input);
     const sample = cloneValue(input, new WeakMap(), source === "arb", owners);

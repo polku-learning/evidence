@@ -3,8 +3,7 @@ import { afterAll, test } from "vitest";
 import type { TestContext } from "vitest";
 import { arb, type Arb } from "./arb.js";
 import { type BoundaryLease, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
-import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.js";
-import { isDeepStrictEqual } from "node:util";
+import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, prepareCase, sameFiniteInput, stableKey, suppressRejection } from "./compare.js";
 import { validateHeader } from "./types.js";
 import type {
   AsyncUnionScenarioOptions, Evidence, ExactWantBase, Immutable, NoExtraKeys, NonBlankSpec, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, ValidSpec, ValidSpecArgs, WantBase,
@@ -171,13 +170,8 @@ const runProperty = <Spec extends string, X, R, E extends WantBase<R>>(
   if ("cases" in options && options.cases !== undefined) {
     const cases = Array.from(options.cases);
     if (cases.length < 2) throw new RangeError("property() cases requires at least 2 items");
-    for (let i = 0; i < cases.length; i += 1) {
-      for (let j = i + 1; j < cases.length; j += 1) {
-        const a = cases[i] as object | null;
-        const b = cases[j] as object | null;
-        const opaquePair = typeof a === "object" && typeof b === "object" && a !== null && b !== null && a !== b && Reflect.ownKeys(a).filter((k) => Object.getOwnPropertyDescriptor(a, k)?.enumerable).length === 0 && Reflect.ownKeys(b).filter((k) => Object.getOwnPropertyDescriptor(b, k)?.enumerable).length === 0 && Object.getPrototypeOf(a) !== Object.prototype && Object.getPrototypeOf(b) !== Object.prototype;
-        if (!opaquePair && isDeepStrictEqual(cases[i], cases[j])) throw new RangeError("property() cases requires at least 2 distinct inputs");
-      }
+    if (!cases.some((item) => !sameFiniteInput(cases[0], item))) {
+      throw new RangeError("property() cases requires at least 2 distinct inputs");
     }
     addTest(
       title,

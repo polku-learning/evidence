@@ -2629,11 +2629,63 @@ property({
 property({
   cases: [1, 2],
   name: "rejects duplicate-only finite cases",
-  run: () => ({
-    message: captureMessage(() => property({ cases: ["same", "same"], name: "duplicate-only", run: (x) => ({ value: x }), spec: ["evidence.runtime.duplicate-cases"], want: (x) => ({ value: x }) })),
-  }),
+  run: () => {
+    class Hidden {
+      #secret: number;
+      constructor(secret: number) { this.#secret = secret; }
+      readSecret(): number { return this.#secret; }
+    }
+    const taggedMap = (tag: number) =>
+      Object.defineProperty(new Map([["x", 3]]), "tag", { value: tag, enumerable: false });
+    const taggedEntryMap = (tag: number) =>
+      new Map([["x", Object.defineProperty({ n: 3 }, "tag", { value: tag, enumerable: false })]]);
+    const sharedDate = new Date(0);
+    const sharedHidden = new Hidden(1);
+    const cyclicA = (): { self?: unknown } => { const obj: { self?: unknown } = {}; obj.self = obj; return obj; };
+    const sameRefAliased = () => { const leaf = { v: 1 }; return { left: leaf, right: leaf }; };
+    const duplicate = "property() cases requires at least 2 distinct inputs";
+    const expectRejected = (cases: readonly [unknown, unknown, ...unknown[]]) =>
+      captureMessage(() => property({ cases, name: "dup-check", run: (x) => ({ ok: x === x }), spec: ["evidence.runtime.duplicate-cases"], want: () => ({ ok: true }) })) === duplicate;
+    const sharedCyclic = cyclicA();
+    const sharedAliased = sameRefAliased();
+    return {
+      primitive: expectRejected(["same", "same"]),
+      date: expectRejected([new Date(0), new Date(0)]),
+      map: expectRejected([new Map([["x", 3]]), new Map([["x", 3]])]),
+      set: expectRejected([new Set([3]), new Set([3])]),
+      regex: expectRejected([/abc/g, /abc/g]),
+      url: expectRejected([new URL("https://example.test/?q=1"), new URL("https://example.test/?q=1")]),
+      params: expectRejected([new URLSearchParams("q=1"), new URLSearchParams("q=1")]),
+      typedArray: expectRejected([new Uint8Array([1, 2]), new Uint8Array([1, 2])]),
+      sharedDateRef: expectRejected([sharedDate, sharedDate]),
+      sharedHiddenRef: expectRejected([sharedHidden, sharedHidden]),
+      sameMapOwnTag: expectRejected([taggedMap(1), taggedMap(1)]),
+      sameMapEntryTag: expectRejected([taggedEntryMap(1), taggedEntryMap(1)]),
+      sameCycles: expectRejected([cyclicA(), cyclicA()]),
+      sameSharedCycle: expectRejected([sharedCyclic, sharedCyclic]),
+      sameAliasing: expectRejected([sameRefAliased(), sameRefAliased()]),
+      sameSharedAlias: expectRejected([sharedAliased, sharedAliased]),
+    };
+  },
   spec: ["evidence.runtime.duplicate-only"],
-  want: () => ({ message: 'property() cases requires at least 2 distinct inputs' }),
+  want: () => ({
+    primitive: true,
+    date: true,
+    map: true,
+    set: true,
+    regex: true,
+    url: true,
+    params: true,
+    typedArray: true,
+    sharedDateRef: true,
+    sharedHiddenRef: true,
+    sameMapOwnTag: true,
+    sameMapEntryTag: true,
+    sameCycles: true,
+    sameSharedCycle: true,
+    sameAliasing: true,
+    sameSharedAlias: true,
+  }),
 });
 
 scenario({

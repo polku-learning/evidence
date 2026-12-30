@@ -727,3 +727,107 @@ property({
   timeout: 0,
   want: (n) => ({ doubled: n * 2 }),
 });
+
+class SecretInputMap<K, V> extends Map<K, V> {
+  #secret: number;
+  constructor(entries: Iterable<readonly [K, V]>, secret: number) {
+    super(entries);
+    this.#secret = secret;
+  }
+  readSecret(): number { return this.#secret; }
+  [fc.cloneMethod](): SecretInputMap<K, V> { return new SecretInputMap(this, this.#secret); }
+}
+
+class OpaqueInputBox {
+  #secret: number;
+  constructor(secret: number) { this.#secret = secret; }
+  readSecret(): number { return this.#secret; }
+}
+
+const makeTaggedMap = (tag: number) =>
+  Object.defineProperty(new Map([["x", 3]]), "tag", { value: tag, enumerable: false });
+
+const makeTaggedEntryMap = (tag: number) =>
+  new Map([["x", Object.defineProperty({ n: 3 }, "tag", { value: tag, enumerable: false })]]);
+
+const makeOneCycle = (): { self?: unknown } => {
+  const obj: { self?: unknown } = {};
+  obj.self = obj;
+  return obj;
+};
+
+const makeTwoCycle = (): { self?: unknown } => {
+  const inner: { self?: unknown } = {};
+  const outer: { self?: unknown } = { self: inner };
+  inner.self = outer;
+  return outer;
+};
+
+const makeLinkedUrlCase = (linked: boolean) => {
+  const url = new URL("https://example.test/?q=1");
+  return { linked, url, params: linked ? url.searchParams : new URLSearchParams(url.searchParams) };
+};
+
+property({
+  cases: [1, 1, 2],
+  name: "accepts finite cases containing duplicates when at least 2 distinct inputs exist",
+  run: (n) => ({ value: n }),
+  spec: ["evidence.property.finite-mixed-duplicates"],
+  want: (n) => ({ value: n }),
+});
+
+property({
+  cases: [new SecretInputMap([["x", 3]], 1), new SecretInputMap([["x", 3]], 2)],
+  name: "accepts Map subclasses with equal entries and distinct private values via cloneMethod",
+  run: (m) => ({ value: m.get("x"), secret: m.readSecret() }),
+  spec: ["evidence.property.finite-clone-method-map"],
+  want: (m) => ({ value: 3, secret: m.readSecret() }),
+});
+
+property({
+  cases: [makeTaggedMap(1), makeTaggedMap(2)],
+  name: "accepts Maps with equal entries and distinct non-enumerable own tags",
+  run: (m) => ({ value: m.get("x"), tag: (m as unknown as { tag: number }).tag }),
+  spec: ["evidence.property.finite-map-own-tag"],
+  want: (m) => ({ value: 3, tag: (m as unknown as { tag: number }).tag }),
+});
+
+property({
+  cases: [makeTaggedEntryMap(1), makeTaggedEntryMap(2)],
+  name: "accepts Maps with equal visible entries and distinct non-enumerable entry tags",
+  run: (m) => ({ tag: (m.get("x") as unknown as { tag: number }).tag }),
+  spec: ["evidence.property.finite-map-entry-tag"],
+  want: (m) => ({ tag: (m.get("x") as unknown as { tag: number }).tag }),
+});
+
+property({
+  cases: [new OpaqueInputBox(1), new OpaqueInputBox(2)],
+  name: "accepts distinct opaque custom class instances",
+  run: (box) => ({ isOpaque: box instanceof OpaqueInputBox }),
+  spec: ["evidence.property.finite-opaque-custom"],
+  want: () => ({ isOpaque: true }),
+});
+
+property({
+  cases: [makeOneCycle(), makeTwoCycle()],
+  name: "accepts cyclic graphs with different cycle lengths",
+  run: (node) => ({ selfCycle: node.self === node }),
+  spec: ["evidence.property.finite-cycles"],
+  want: (node) => ({ selfCycle: node.self === node }),
+});
+
+property({
+  cases: [(() => { const leaf = { v: 1 }; return { left: leaf, right: leaf }; })(), { left: { v: 1 }, right: { v: 1 } }],
+  name: "accepts objects differing only by internal aliasing",
+  run: (pair) => ({ aliased: pair.left === pair.right }),
+  spec: ["evidence.property.finite-aliasing"],
+  want: (pair) => ({ aliased: pair.left === pair.right }),
+});
+
+property({
+  cases: [makeLinkedUrlCase(true), makeLinkedUrlCase(false)],
+  name: "accepts URL pairs differing only by searchParams linkage",
+  run: (entry) => ({ linked: entry.params === entry.url.searchParams }),
+  spec: ["evidence.property.finite-url-link"],
+  want: (entry) => ({ linked: entry.linked }),
+});
