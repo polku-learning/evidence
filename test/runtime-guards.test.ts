@@ -2536,6 +2536,83 @@ property({
   want: () => ({ forwardLinked: true, reverseLinked: true, originalUntouched: true, standalone: true }),
 });
 
+const linkedCollectionOwner = (kind: "map" | "set", paramsFirst: boolean) => {
+  const url = new URL("https://example.test/?q=old");
+  const container = Object.assign(
+    kind === "map" ? new Map([["x", 3]]) : new Set([3]),
+    { url }
+  );
+  return paramsFirst
+    ? { kind, paramsFirst, params: url.searchParams, container }
+    : { kind, paramsFirst, container, params: url.searchParams };
+};
+
+property({
+  cases: [
+    linkedCollectionOwner("map", true),
+    linkedCollectionOwner("map", false),
+    linkedCollectionOwner("set", true),
+    linkedCollectionOwner("set", false),
+  ],
+  name: "preserves linked URL owners in added Map and Set fields regardless of discovery order",
+  run: (input) => {
+    input.params.set("q", "new");
+    return {
+      same: input.params === input.container.url.searchParams,
+      query: input.container.url.searchParams.get("q"),
+    };
+  },
+  spec: ["evidence.runtime.url-params-link"],
+  want: () => ({ same: true, query: "new" }),
+});
+
+property({
+  cases: [true, false],
+  name: "preserves linked URL owners on intrinsic typed-view backing buffers in both discovery orders",
+  run: (paramsFirst) => {
+    const observations = [];
+    for (const shared of [false, true]) {
+      for (const dataView of [false, true]) {
+        for (const shadow of [false, true]) {
+          const url = new URL("https://example.test/?q=old");
+          const backing = Object.assign(shared ? new SharedArrayBuffer(4) : new ArrayBuffer(4), { url });
+          const view = dataView ? new DataView(backing) : new Uint8Array(backing);
+          if (shadow) Object.defineProperty(view, "buffer", {
+            configurable: true,
+            value: Object.assign(new ArrayBuffer(1), { marker: "shadow" }),
+          });
+          const cloned = deepClone(paramsFirst
+            ? { params: url.searchParams, view }
+            : { view, params: url.searchParams });
+          const proto = dataView ? DataView.prototype : Object.getPrototypeOf(Uint8Array.prototype) as object;
+          const nativeBacking = Object.getOwnPropertyDescriptor(proto, "buffer")!.get!.call(cloned.view) as ArrayBufferLike & { url: URL };
+          cloned.params.set("q", "new");
+          observations.push({
+            linked: cloned.params === nativeBacking.url.searchParams,
+            changed: nativeBacking.url.searchParams.get("q"),
+            original: url.searchParams.get("q"),
+            backingDistinct: nativeBacking !== backing,
+            publicBufferCorrect: shadow
+              ? (cloned.view.buffer as ArrayBuffer & { marker?: string }).marker === "shadow" && cloned.view.buffer !== view.buffer
+              : cloned.view.buffer === nativeBacking,
+          });
+        }
+      }
+    }
+    return { observations };
+  },
+  spec: ["evidence.runtime.url-params-link"],
+  want: () => ({
+    observations: Array.from({ length: 8 }, () => ({
+      linked: true,
+      changed: "new",
+      original: "old",
+      backingDistinct: true,
+      publicBufferCorrect: true,
+    })),
+  }),
+});
+
 property({
   cases: [1, 2],
   name: "evaluates want before run so shared mutation cannot change expected",
