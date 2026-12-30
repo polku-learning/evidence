@@ -157,6 +157,17 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2769", fixture: "extra-key-walk.ts" },
   { expectedCode: "TS2322", fixture: "extra-key-dialect.ts" },
   { expectedCode: "TS2322", fixture: "disjoint-literal-want.ts" },
+  { expectedCode: "TS2769", fixture: "sync-any-scenario.ts" },
+  { expectedCode: "TS2769", fixture: "sync-any-scenario-cases.ts" },
+  { expectedCode: "TS2769", fixture: "sync-any-scenario-arb.ts" },
+  { expectedCode: "TS2769", fixture: "sync-any-dialect-scenario.ts" },
+  { expectedCode: "TS2769", fixture: "sync-any-dialect-scenario-cases.ts" },
+  { expectedCode: "TS2769", fixture: "sync-any-dialect-scenario-arb.ts" },
+  { expectedCode: "TS2769", fixture: "sync-any-walk.ts" },
+  { expectedCode: "TS2769", fixture: "sync-any-walk-cases.ts" },
+  { expectedCode: "TS2769", fixture: "sync-any-playwright-dialect-walk.ts" },
+  { expectedCode: "TS2769", fixture: "sync-any-playwright-dialect-walk-cases.ts" },
+  { expectedCode: "TS2322", fixture: "sync-any-property.ts" },
 ];
 
 let batchedResult: TscResult | undefined;
