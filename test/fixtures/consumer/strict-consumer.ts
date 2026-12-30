@@ -16,6 +16,7 @@ import {
   mintRuntimeBoundary,
   type BoundaryOptions,
   type RuntimeBoundary as HarnessRuntimeBoundary,
+  type ValidSpec,
 } from "@polku/evidence/harness";
 import {
   walk,
@@ -42,7 +43,7 @@ export type CheckHelperExports = {
 };
 
 export const createOptionalBoundary = <K extends string, W>(
-  kind: K,
+  kind: K & ValidSpec<K>,
   open: () => W | Promise<W>,
   close?: ((world: W) => void | Promise<void>) | undefined
 ): RuntimeBoundary<K, W> => {

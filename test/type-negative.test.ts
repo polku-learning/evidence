@@ -176,6 +176,11 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2769", fixture: "sync-any-playwright-dialect-walk.ts" },
   { expectedCode: "TS2769", fixture: "sync-any-playwright-dialect-walk-cases.ts" },
   { expectedCode: "TS2322", fixture: "sync-any-property.ts" },
+  { expectedCode: "TS2769", fixture: "boundary-empty-kind.ts" },
+  { expectedCode: "TS2769", fixture: "boundary-whitespace-kind.ts" },
+  { expectedCode: "TS2769", fixture: "boundary-tab-newline-kind.ts" },
+  { expectedCode: "TS2769", fixture: "boundary-union-empty-kind.ts" },
+  { expectedCode: "TS2769", fixture: "boundary-async-union-empty-kind.ts" },
 ];
 
 let batchedResult: TscResult | undefined;
