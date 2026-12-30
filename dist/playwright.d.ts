@@ -33,7 +33,7 @@ export type WalkOptions<R, E extends WantBase<R>, X = void, Spec extends string 
     readonly run: (ctx: WalkContext) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
     readonly want: () => WantResult<R, E>;
 }) & WalkBaseOptions<Spec> & RejectNever<R, E> & RejectAnyRun<R>;
-export type AsyncUnionWalkOptions<R, E extends ExactWantBase<Awaited<R>>, X = void, Spec extends string = SpecId> = ({
+export type AsyncUnionWalkOptions<R, E extends ExactWantBase<Awaited<R>> & NoExtraKeys<Awaited<R>, E>, X = void, Spec extends string = SpecId> = ({
     readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
     readonly run: (ctx: WalkContext, x: X) => R & Evidence<Awaited<R>>;
     readonly want: (x: X) => WantResult<Awaited<R>, E>;
@@ -44,9 +44,9 @@ export type AsyncUnionWalkOptions<R, E extends ExactWantBase<Awaited<R>>, X = vo
 }) & WalkBaseOptions<Spec> & RejectNever<Awaited<R>, E>;
 export interface PlaywrightDialect<Spec extends string = SpecId> {
     walk<const R, const E extends WantBase<R>, X = void>(options: WalkOptions<R, E, X, Spec>): void;
-    walk<const R, const E extends ExactWantBase<Awaited<R>>, X = void>(options: AsyncUnionWalkOptions<R, E, X, Spec>): void;
+    walk<const R, const E extends ExactWantBase<Awaited<R>> & NoExtraKeys<Awaited<R>, E>, X = void>(options: AsyncUnionWalkOptions<R, E, X, Spec>): void;
 }
 export declare function createPlaywrightDialect<Spec extends string = SpecId>(..._guard: ValidSpecArgs<Spec>): PlaywrightDialect<Spec>;
 export declare function walk<const R, const E extends WantBase<R>, X = void>(options: WalkOptions<R, E, X, SpecId>): void;
-export declare function walk<const R, const E extends ExactWantBase<Awaited<R>>, X = void>(options: AsyncUnionWalkOptions<R, E, X, SpecId>): void;
+export declare function walk<const R, const E extends ExactWantBase<Awaited<R>> & NoExtraKeys<Awaited<R>, E>, X = void>(options: AsyncUnionWalkOptions<R, E, X, SpecId>): void;
 export type { Evidence, Immutable, NoExtraKeys, NonEmptySpec, SyncOnly, WantBase };

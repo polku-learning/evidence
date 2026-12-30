@@ -1,4 +1,11 @@
 const CONTROLLERS = new WeakMap();
+const syncClosing = (ctrl) => {
+    if (ctrl.closingBarriers.size === 0) {
+        ctrl.closing = undefined;
+        return;
+    }
+    ctrl.closing = Promise.all([...ctrl.closingBarriers]).then(() => undefined);
+};
 export const registerBoundary = (token, ctrl) => {
     CONTROLLERS.set(token, ctrl);
 };
@@ -34,6 +41,7 @@ const ensureSpan = (ctrl) => {
             abortController,
             abandoned: false,
             activeCount: 0,
+            closeRequested: false,
             opening,
             state: closing ? "queued" : "opening",
         };
@@ -87,31 +95,37 @@ export const leaveBoundary = async (ctrl, lease) => {
     if (!isLast || !close || lease.span.abandoned)
         return;
     if (lease.span.state === "opening") {
-        const resolved = await lease.span.opening.then((value) => ({ ok: true, value }), () => ({ ok: false }));
-        if (!resolved.ok)
-            return;
-        const teardown = Promise.resolve().then(() => close(resolved.value));
-        const barrier = teardown.then(() => undefined, () => undefined);
-        ctrl.closing = barrier;
-        try {
-            await teardown;
-        }
-        finally {
-            if (ctrl.closing === barrier)
-                ctrl.closing = undefined;
-        }
+        const span = lease.span;
+        span.closeRequested = true;
+        const completion = span.opening.then((value) => {
+            if (!span.closeRequested)
+                return undefined;
+            const teardown = Promise.resolve().then(() => close(value));
+            const barrier = teardown.then(() => undefined, () => undefined);
+            ctrl.closingBarriers.add(barrier);
+            syncClosing(ctrl);
+            return teardown.then(() => {
+                ctrl.closingBarriers.delete(barrier);
+                syncClosing(ctrl);
+            }, () => {
+                ctrl.closingBarriers.delete(barrier);
+                syncClosing(ctrl);
+            });
+        }, () => undefined);
+        await completion;
         return;
     }
     const teardown = lease.span.opening
         .then((value) => ({ ok: true, value }), () => ({ ok: false }))
         .then((resolved) => (resolved.ok ? close(resolved.value) : undefined));
     const barrier = teardown.then(() => undefined, () => undefined);
-    ctrl.closing = barrier;
+    ctrl.closingBarriers.add(barrier);
+    syncClosing(ctrl);
     try {
         await teardown;
     }
     finally {
-        if (ctrl.closing === barrier)
-            ctrl.closing = undefined;
+        ctrl.closingBarriers.delete(barrier);
+        syncClosing(ctrl);
     }
 };

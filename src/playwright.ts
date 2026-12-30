@@ -280,7 +280,7 @@ export type WalkOptions<R, E extends WantBase<R>, X = void, Spec extends string 
     }
 ) & WalkBaseOptions<Spec> & RejectNever<R, E> & RejectAnyRun<R>;
 
-export type AsyncUnionWalkOptions<R, E extends ExactWantBase<Awaited<R>>, X = void, Spec extends string = SpecId> = (
+export type AsyncUnionWalkOptions<R, E extends ExactWantBase<Awaited<R>> & NoExtraKeys<Awaited<R>, E>, X = void, Spec extends string = SpecId> = (
   | {
       readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
       readonly run: (ctx: WalkContext, x: X) => R & Evidence<Awaited<R>>;
@@ -295,7 +295,7 @@ export type AsyncUnionWalkOptions<R, E extends ExactWantBase<Awaited<R>>, X = vo
 
 export interface PlaywrightDialect<Spec extends string = SpecId> {
   walk<const R, const E extends WantBase<R>, X = void>(options: WalkOptions<R, E, X, Spec>): void;
-  walk<const R, const E extends ExactWantBase<Awaited<R>>, X = void>(options: AsyncUnionWalkOptions<R, E, X, Spec>): void;
+  walk<const R, const E extends ExactWantBase<Awaited<R>> & NoExtraKeys<Awaited<R>, E>, X = void>(options: AsyncUnionWalkOptions<R, E, X, Spec>): void;
 }
 
 function registerPlaywrightTest(
@@ -360,7 +360,7 @@ function registerPlaywrightTest(
   }
 }
 
-function runWalk<Spec extends string, R, E extends WantBase<Awaited<R>> & ExactWantBase<Awaited<R>>, X = void>(
+function runWalk<Spec extends string, R, E extends WantBase<Awaited<R>> & ExactWantBase<Awaited<R>> & NoExtraKeys<Awaited<R>, E>, X = void>(
   options: WalkOptions<Awaited<R>, E, X, Spec> | AsyncUnionWalkOptions<R, E, X, Spec>,
   defaultCaller?: Function | undefined
 ): void {
@@ -417,10 +417,10 @@ export function createPlaywrightDialect<Spec extends string = SpecId>(
   function dialectWalk<const R, const E extends WantBase<R>, X = void>(
     options: WalkOptions<R, E, X, Spec>
   ): void;
-  function dialectWalk<const R, const E extends ExactWantBase<Awaited<R>>, X = void>(
+  function dialectWalk<const R, const E extends ExactWantBase<Awaited<R>> & NoExtraKeys<Awaited<R>, E>, X = void>(
     options: AsyncUnionWalkOptions<R, E, X, Spec>
   ): void;
-  function dialectWalk<R, E extends WantBase<Awaited<R>> & ExactWantBase<Awaited<R>>, X = void>(
+  function dialectWalk<R, E extends WantBase<Awaited<R>> & ExactWantBase<Awaited<R>> & NoExtraKeys<Awaited<R>, E>, X = void>(
     options: WalkOptions<Awaited<R>, E, X, Spec> | AsyncUnionWalkOptions<R, E, X, Spec>
   ): void {
     runWalk<Spec, R, E, X>(options, dialectWalk);
@@ -433,10 +433,10 @@ export function createPlaywrightDialect<Spec extends string = SpecId>(
 export function walk<const R, const E extends WantBase<R>, X = void>(
   options: WalkOptions<R, E, X, SpecId>
 ): void;
-export function walk<const R, const E extends ExactWantBase<Awaited<R>>, X = void>(
+export function walk<const R, const E extends ExactWantBase<Awaited<R>> & NoExtraKeys<Awaited<R>, E>, X = void>(
   options: AsyncUnionWalkOptions<R, E, X, SpecId>
 ): void;
-export function walk<R, E extends WantBase<Awaited<R>> & ExactWantBase<Awaited<R>>, X = void>(
+export function walk<R, E extends WantBase<Awaited<R>> & ExactWantBase<Awaited<R>> & NoExtraKeys<Awaited<R>, E>, X = void>(
   options: WalkOptions<Awaited<R>, E, X, SpecId> | AsyncUnionWalkOptions<R, E, X, SpecId>
 ): void {
   runWalk<SpecId, R, E, X>(options);

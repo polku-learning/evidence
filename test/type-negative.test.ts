@@ -229,18 +229,18 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   {
     expectedCode: "TS2769",
     expectedLine: 9,
-    expectedMessage: "Type 'Promise<void>' is not assignable to type 'never'.",
+    expectedMessage: "No overload matches this call.",
     extraDiagnostics: [
-      { code: "TS2769", line: 11, message: "Type '{ readonly ok: 1; }' is not assignable to type 'never'." },
+      { code: "TS2769", line: 11, message: "No overload matches this call." },
     ],
     fixture: "promise-void.ts",
   },
   {
     expectedCode: "TS2769",
     expectedLine: 9,
-    expectedMessage: "Type 'Promise<true>' is not assignable to type 'never'.",
+    expectedMessage: "No overload matches this call.",
     extraDiagnostics: [
-      { code: "TS2769", line: 11, message: "Type '{ readonly ok: 1; }' is not assignable to type 'never'." },
+      { code: "TS2769", line: 11, message: "No overload matches this call." },
     ],
     fixture: "promise-boolean.ts",
   },
@@ -268,7 +268,7 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   {
     expectedCode: "TS2769",
     expectedLine: 11,
-    expectedMessage: "Type '\"ghost\"' is not assignable to type '\"returned\"'.",
+    expectedMessage: "No overload matches this call.",
     fixture: "async-unknown-tag-scenario.ts",
   },
   {
@@ -283,7 +283,7 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   {
     expectedCode: "TS2769",
     expectedLine: 7,
-    expectedMessage: "Type '\"ghost\"' is not assignable to type '\"returned\"'.",
+    expectedMessage: "No overload matches this call.",
     fixture: "async-unknown-tag-walk.ts",
   },
   {
@@ -1164,7 +1164,7 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   {
     expectedCode: "TS2769",
     expectedLine: 12,
-    expectedMessage: "Type 'Map<string, { count: number; extra: string; }>' is not assignable to type 'never'.",
+    expectedMessage: "No overload matches this call.",
     fixture: "extra-key-map-scenario.ts",
   },
   {

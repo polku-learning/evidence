@@ -3,6 +3,7 @@ export interface BoundarySpan<W = unknown> {
     readonly abortController: AbortController;
     activeCount: number;
     abandoned: boolean;
+    closeRequested: boolean;
     readonly opening: Promise<W>;
     state: "opening" | "queued" | "rejected" | "resolved";
 }
@@ -16,6 +17,7 @@ export interface BoundaryLease<W = unknown> {
 export interface BoundaryController<W = unknown> {
     readonly close: ((world: W) => void | PromiseLike<void>) | undefined;
     closing: Promise<void> | undefined;
+    readonly closingBarriers: Set<Promise<void>>;
     readonly open: (signal: AbortSignal) => W | PromiseLike<W>;
     span: BoundarySpan<W> | undefined;
 }
