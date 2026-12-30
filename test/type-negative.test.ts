@@ -141,6 +141,12 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2769", fixture: "extra-key-walk.ts" },
   { expectedCode: "TS2322", fixture: "extra-key-dialect.ts" },
   { expectedCode: "TS2322", fixture: "disjoint-literal-want.ts" },
+  { expectedCode: "TS2322", fixture: "widened-union-cross-branch-mismatch-property.ts" },
+  { expectedCode: "TS2769", fixture: "widened-union-cross-branch-mismatch-scenario.ts" },
+  { expectedCode: "TS2769", fixture: "widened-union-cross-branch-mismatch-walk.ts" },
+  { expectedCode: "TS2322", fixture: "widened-union-unknown-tag-computed-property.ts" },
+  { expectedCode: "TS2769", fixture: "widened-union-unknown-tag-computed-scenario.ts" },
+  { expectedCode: "TS2769", fixture: "widened-union-unknown-tag-computed-walk.ts" },
 ];
 
 let batchedResult: TscResult | undefined;
