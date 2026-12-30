@@ -440,19 +440,26 @@ type CheckObjectPair<R, E, AllR = R> = true extends IsEmptyRecordShape<R>
                   }]
               : [never];
 
-type CheckSinglePair<R, E, AllR = R> = true extends IsLeaf<E>
-  ? ([Extract<R, E> | Extract<E, R>] extends [never] ? [never] : never)
-  : E extends readonly unknown[]
-    ? CheckArrayPair<R, E>
-    : E extends ReadonlyMap<infer EK, infer EV>
-      ? CheckMapPair<R, EK, EV>
-      : E extends ReadonlySet<infer EV>
-        ? CheckSetPair<R, EV>
-        : E extends object
-          ? [{ [K in keyof E]: E[K] }] extends [E]
-            ? CheckObjectPair<R, E, AllR>
-            : ([Extract<R, E> | Extract<E, R>] extends [never] ? [never] : CheckObjectPair<R, E, AllR>)
-          : [never];
+type IsExact<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2)
+    ? true
+    : false;
+
+type CheckSinglePair<R, E, AllR = R> = true extends IsExact<R, E>
+  ? never
+  : true extends IsLeaf<E>
+    ? ([Extract<R, E> | Extract<E, R>] extends [never] ? [never] : never)
+    : E extends readonly unknown[]
+      ? CheckArrayPair<R, E>
+      : E extends ReadonlyMap<infer EK, infer EV>
+        ? CheckMapPair<R, EK, EV>
+        : E extends ReadonlySet<infer EV>
+          ? CheckSetPair<R, EV>
+          : E extends object
+            ? [{ [K in keyof E]: E[K] }] extends [E]
+              ? CheckObjectPair<R, E, AllR>
+              : ([Extract<R, E> | Extract<E, R>] extends [never] ? [never] : CheckObjectPair<R, E, AllR>)
+            : [never];
 
 type HasValidMatch<R, E, AllR = R> = R extends unknown
   ? ([CheckSinglePair<R, E, AllR>] extends [never] ? true : never)
@@ -466,11 +473,13 @@ type NoExtraKeysCheck<R, E> = [unknown] extends [R]
   ? never
   : [E] extends [never]
     ? never
-    : true extends IsLeaf<E>
-      ? CheckAgainstUnionR<R, E>
-      : E extends unknown
+    : true extends IsExact<R, E>
+      ? never
+      : true extends IsLeaf<E>
         ? CheckAgainstUnionR<R, E>
-        : never;
+        : E extends unknown
+          ? CheckAgainstUnionR<R, E>
+          : never;
 
 type HasNeverFailure<C> = C extends readonly [infer F]
   ? ([F] extends [never] ? true : never)

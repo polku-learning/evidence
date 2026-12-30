@@ -217,6 +217,8 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2322", fixture: "extra-key-recursive-tree.ts" },
   { expectedCode: "TS2322", fixture: "extra-key-recursive-list.ts" },
   { expectedCode: "TS2322", fixture: "extra-key-recursive-json-wrapper.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-recursive-map.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-recursive-set.ts" },
 ];
 
 let batchedResult: TscResult | undefined;
