@@ -639,3 +639,30 @@ property({
     return { half: n / 2, isEven: true };
   },
 });
+
+type Heading = { label: string };
+type Detail = { label: string; count: number };
+type PositionedRows = {
+  prefix: readonly [Heading, ...Detail[]];
+  suffix: readonly [...Detail[], Heading];
+  both: readonly [Heading, ...Detail[], Heading];
+  optional: readonly [Heading?, ...Detail[]];
+};
+
+property({
+  cases: [1, 2],
+  name: "matches fixed tuple positions, open rest, and optional presence",
+  run: (n): PositionedRows => ({
+    prefix: [{ label: "heading" }, { label: "line", count: n }],
+    suffix: [{ label: "line", count: n }, { label: "footer" }],
+    both: [{ label: "heading" }, { label: "line", count: n }, { label: "footer" }],
+    optional: n === 1 ? [] : [{ label: "heading" }, { label: "line", count: n }],
+  }),
+  spec: ["evidence.prop.arrays.variadic-positions"],
+  want: (n) => ({
+    prefix: [{ label: "heading" }, { label: "line", count: n }],
+    suffix: [{ label: "line", count: n }, { label: "footer" }],
+    both: [{ label: "heading" }, { label: "line", count: n }, { label: "footer" }],
+    optional: n === 1 ? [] as const : [{ label: "heading" }, { label: "line", count: n }] as const,
+  } as const),
+});
