@@ -334,6 +334,14 @@ type TupleFailure<R extends readonly unknown[], E extends readonly unknown[]> = 
     : K;
 }[number];
 
+type TupleMissingRequiredKeys<R extends readonly unknown[], E extends readonly unknown[]> = {
+  [K in keyof R]-?: K extends keyof E
+    ? never
+    : {} extends Pick<R, K>
+      ? never
+      : K;
+}[number];
+
 type IsUnconstrainedObject<R> = [unknown] extends [R]
   ? true
   : [object] extends [R]
@@ -354,8 +362,10 @@ type CheckArrayPair<R, E extends readonly unknown[]> = true extends IsUnconstrai
       : number extends R["length"]
         ? CheckArrayElement<R[number], E[number]>
         : [TupleFailure<R, E>] extends [never]
-          ? never
-          : [{ readonly [K in keyof E]: K extends keyof R ? NoExtraKeys<R[K], E[K]> : never }]
+          ? [TupleMissingRequiredKeys<R, E>] extends [never]
+            ? [{ readonly [K in keyof E]: K extends keyof R ? NoExtraKeys<R[K], E[K]> : never }]
+            : [never]
+          : [never]
     : [never];
 
 type FailingObjectKeys<R, E> = {
@@ -366,9 +376,21 @@ type FailingObjectKeys<R, E> = {
       : K;
 }[keyof E];
 
-type CheckObjectPair<R, E> = true extends IsUnconstrainedObject<R>
-  ? never
-  : true extends IsLeaf<R> ? [never] : R extends readonly unknown[]
+type IsEmptyRecordShape<R> = [keyof R] extends [never]
+  ? [R] extends [Record<string, unknown>] ? true : false
+  : false;
+
+type CheckObjectPair<R, E> = true extends IsEmptyRecordShape<R>
+  ? [FailingObjectKeys<R, E>] extends [never]
+    ? never
+    : [{
+        readonly [K in FailingObjectKeys<R, E>]?: K extends keyof R
+          ? NoExtraKeys<R[K], E[K]>
+          : never;
+      }]
+  : true extends IsUnconstrainedObject<R>
+    ? never
+    : true extends IsLeaf<R> ? [never] : R extends readonly unknown[]
     ? [never]
     : R extends object
       ? [FailingObjectKeys<R, E>] extends [never]
