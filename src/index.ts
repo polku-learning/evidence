@@ -111,10 +111,25 @@ const addTest = (title: string, fn: (ctx: TestContext) => void | Promise<void>, 
   else test(title, fn);
 };
 
+const validateInputOptions = (
+  options: { readonly arb?: unknown; readonly cases?: unknown; readonly seed?: unknown },
+  kind: "property" | "scenario"
+): void => {
+  const hasArb = "arb" in options && options.arb !== undefined;
+  const hasCases = "cases" in options && options.cases !== undefined;
+  if (hasArb && hasCases) {
+    throw new TypeError(`${kind}() cannot specify both arb and cases`);
+  }
+  if (!hasArb && "seed" in options && options.seed !== undefined) {
+    throw new TypeError(`${kind}() seed requires arb`);
+  }
+};
+
 const runProperty = <Spec extends string, X, R, E extends WantBase<R>>(
   options: PropertyOptions<Spec, X, R, E>
 ): void => {
   const title = validateHeader(options.spec, options.name, "property");
+  validateInputOptions(options, "property");
   const check = (input: X): void => {
     const { sample, check: compare } = prepareCase(input, options.want);
     const actual = options.run(sample);
@@ -198,6 +213,7 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>>, 
   options: ScenarioOptions<Spec, W, X, Awaited<R>, E> | AsyncUnionScenarioOptions<Spec, W, X, R, E>
 ): void => {
   const title = validateHeader(options.spec, options.name, "scenario");
+  validateInputOptions(options, "scenario");
   if ("cases" in options && options.cases !== undefined && options.cases.length === 0) {
     throw new RangeError("scenario() cases requires at least 1 item");
   }

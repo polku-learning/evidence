@@ -11,10 +11,12 @@ export type DomMatchers<T extends Locator | Page> = {
 export type DomExpect = <T extends Locator | Page>(target: T, messageOrOptions?: string | {
     readonly message?: string | undefined;
 } | undefined) => DomMatchers<T>;
+type OmittedTestInfoKeys = "duration" | "error" | "errors" | "expectedStatus" | "fail" | "fixme" | "fn" | "setTimeout" | "skip" | "slow" | "snapshotSuffix" | "status";
+export type WalkTestInfo = Readonly<Omit<TestInfo, OmittedTestInfoKeys>>;
 export interface WalkContext {
     readonly dom: DomExpect;
     readonly page: Page;
-    readonly testInfo: TestInfo;
+    readonly testInfo: WalkTestInfo;
 }
 type WalkBaseOptions<Spec extends string = SpecId> = {
     readonly caller?: Function | undefined;
