@@ -1772,6 +1772,81 @@ property({
 
 property({
   cases: [
+    "record", "array", "map-key", "map-value", "set-value", "cycle",
+    "foreign-map-key", "foreign-map-value", "foreign-set-value", "callable", "callable-data",
+  ] as const,
+  name: "rejects nested thenables in concrete evidence across native containers and realms",
+  run: (kind) => {
+    const pending = new Promise<number>(() => {});
+    const callable = () => 1;
+    const thenable = Object.assign(() => 1, { then() {} });
+    const pendingCallable = Object.assign(function () { return 1; }, { observation: { nested: pending } });
+    const concreteCallable = Object.assign(function () { return 1; }, { observation: { nested: 7 } });
+    const ctx = vm.createContext({});
+    const observation = (invalid: boolean): unknown => {
+      const value = invalid ? pending : 1;
+      switch (kind) {
+        case "record": return { value };
+        case "array": return [value];
+        case "map-key": return new Map([[value, "entry"]]);
+        case "map-value": return new Map([["entry", value]]);
+        case "set-value": return new Set([value]);
+        case "cycle": {
+          const cycle: { value: unknown; self?: unknown } = { value };
+          cycle.self = cycle;
+          return cycle;
+        }
+        case "foreign-map-key":
+        case "foreign-map-value":
+        case "foreign-set-value": {
+          ctx.value = value;
+          const expression = kind === "foreign-map-key"
+            ? 'new Map([[value, "entry"]])'
+            : kind === "foreign-map-value"
+              ? 'new Map([["entry", value]])'
+              : "new Set([value])";
+          return vm.runInContext(expression, ctx);
+        }
+        case "callable": return invalid ? thenable : callable;
+        case "callable-data": return invalid ? pendingCallable : concreteCallable;
+      }
+    };
+    const bad = () => ({ value: observation(true) });
+    const good = () => ({ value: observation(false) });
+    return {
+      concreteError: captureMessage(() => assertEvidenceEqual(good(), good())),
+      runError: captureMessage(() => assertEvidenceEqual(bad(), bad())),
+      wantError: captureMessage(() => assertEvidenceEqual(good(), bad())),
+    };
+  },
+  spec: ["evidence.runtime.sync-only"],
+  want: () => ({
+    concreteError: "",
+    runError: "run() must be synchronous",
+    wantError: "want() must be synchronous",
+  }),
+});
+
+property({
+  cases: ["run", "want"] as const,
+  name: "inspects the root then method once when validating concrete nested evidence",
+  run: (phase) => {
+    let reads = 0;
+    const evidence = {
+      value: 1,
+      get then() {
+        reads += 1;
+        return undefined;
+      },
+    };
+    return { message: captureMessage(() => assertValidEvidence(evidence, phase)), reads };
+  },
+  spec: ["evidence.runtime.sync-only"],
+  want: () => ({ message: "", reads: 1 }),
+});
+
+property({
+  cases: [
     { actual: { value: 1 }, expectWantSyncError: true, label: "valid-actual" },
     { actual: undefined, expectWantSyncError: false, label: "missing-actual" },
   ] as const,
