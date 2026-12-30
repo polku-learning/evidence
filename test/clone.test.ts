@@ -428,6 +428,116 @@ property({
   }),
 });
 
+property({
+  cases: ["array-buffer", "shared-array-buffer"],
+  name: "clones backing-buffer subclasses without selecting their custom species constructors",
+  run: (kind) => {
+    let constructorCalls = 0;
+    class LabelledBuffer extends ArrayBuffer {
+      public label: string;
+      public constructor(size: number, label: string) {
+        super(size);
+        if (!label) throw new Error("label required");
+        this.label = label;
+        constructorCalls += 1;
+      }
+    }
+    class LabelledSharedBuffer extends SharedArrayBuffer {
+      public label: string;
+      public constructor(size: number, label: string) {
+        super(size);
+        if (!label) throw new Error("label required");
+        this.label = label;
+        constructorCalls += 1;
+      }
+    }
+    const backing = kind === "array-buffer" ? new LabelledBuffer(8, "source") : new LabelledSharedBuffer(8, "source");
+    const view = new Uint8Array(backing, 2, 3);
+    view.set([7, 8, 9]);
+    const copy = deepClone({ view, backing });
+    Object.defineProperty(backing, "view", { value: view });
+    const cyclic = deepClone(view);
+    copy.view[2] = 11;
+    copy.backing.label = "copy";
+
+    return {
+      alias: copy.view.buffer === copy.backing,
+      backingBytes: Array.from(new Uint8Array(copy.backing)),
+      constructors: constructorCalls,
+      cyclicAlias: cyclic === Reflect.get(cyclic.buffer, "view"),
+      original: view[2],
+      originalLabel: backing.label,
+      prototype: kind === "array-buffer" ? copy.backing instanceof LabelledBuffer : copy.backing instanceof LabelledSharedBuffer,
+    };
+  },
+  spec: ["evidence.clone.binary-and-weak"],
+  want: () => ({
+    alias: true,
+    backingBytes: [0, 0, 7, 8, 11, 0, 0, 0],
+    constructors: 1,
+    cyclicAlias: true,
+    original: 9,
+    originalLabel: "source",
+    prototype: true,
+  }),
+});
+
+property({
+  cases: ["typed-array", "data-view"],
+  name: "clones native view storage while preserving overridden public getter behavior",
+  run: (kind) => {
+    class LogicalArray extends Uint8Array {
+      public displayedBuffer = new ArrayBuffer(1);
+    }
+    class LogicalDataView extends DataView {
+      public displayedBuffer = new ArrayBuffer(1);
+    }
+    Object.defineProperties(LogicalArray.prototype, {
+      buffer: { get(this: LogicalArray) { return this.displayedBuffer; } },
+      byteOffset: { get() { return 1; } },
+      byteLength: { get() { return 2; } },
+      length: { get() { return 2; } },
+    });
+    Object.defineProperties(LogicalDataView.prototype, {
+      buffer: { get(this: LogicalDataView) { return this.displayedBuffer; } },
+      byteOffset: { get() { return 1; } },
+      byteLength: { get() { return 2; } },
+    });
+    const backing = new ArrayBuffer(8);
+    const view = kind === "typed-array" ? new LogicalArray(backing, 2, 3) : new LogicalDataView(backing, 2, 3);
+    if (view instanceof DataView) view.setUint8(2, 9);
+    else view[2] = 9;
+    const copy = deepClone({ view, backing });
+    const last = copy.view instanceof DataView ? copy.view.getUint8(2) : copy.view[2];
+    if (copy.view instanceof DataView) copy.view.setUint8(2, 11);
+    else copy.view[2] = 11;
+
+    return {
+      actualLastByte: last,
+      publicBuffer: copy.view.buffer === copy.view.displayedBuffer && copy.view.buffer !== copy.backing,
+      publicByteLength: copy.view.byteLength,
+      publicLength: copy.view instanceof DataView ? copy.view.byteLength : copy.view.length,
+      publicOffset: copy.view.byteOffset,
+      displayedBufferIsolated: copy.view.displayedBuffer !== view.displayedBuffer,
+      copiedBackingByte: new Uint8Array(copy.backing)[4],
+      originalBackingByte: new Uint8Array(backing)[4],
+      prototype: kind === "typed-array" ? copy.view instanceof LogicalArray : copy.view instanceof LogicalDataView,
+    };
+  },
+  spec: ["evidence.clone.binary-and-weak"],
+  want: () => ({
+    actualLastByte: 9,
+    publicBuffer: true,
+    publicByteLength: 2,
+    publicLength: 2,
+    publicOffset: 1,
+    displayedBufferIsolated: true,
+    copiedBackingByte: 11,
+    originalBackingByte: 9,
+    prototype: true,
+  }),
+});
+
 // 13. Cyclic object graphs
 property({
   cases: [1, 2],
