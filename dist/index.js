@@ -136,7 +136,9 @@ const runProperty = (options) => {
                         fatalError = error;
                         return;
                     }
-                    failed = true;
+                    if (!fc.PreconditionFailure.isFailure(error)) {
+                        failed = true;
+                    }
                     throw error;
                 }
             };
@@ -220,7 +222,9 @@ const runScenario = (options) => {
                             fatalError = error;
                             return;
                         }
-                        failed = true;
+                        if (!fc.PreconditionFailure.isFailure(error)) {
+                            failed = true;
+                        }
                         throw error;
                     }
                 };
