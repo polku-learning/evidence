@@ -937,13 +937,13 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   {
     expectedCode: "TS2322",
     expectedLine: 10,
-    expectedMessage: "property 'extra' has conflicting types",
+    expectedMessage: "Types of property 'extra' are incompatible.",
     fixture: "extra-key-variable-property.ts",
   },
   {
     expectedCode: "TS2322",
     expectedLine: 13,
-    expectedMessage: "property 'extra' has conflicting types",
+    expectedMessage: "Types of property 'extra' are incompatible.",
     fixture: "extra-key-helper-property.ts",
   },
   {
@@ -997,49 +997,37 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   {
     expectedCode: "TS2769",
     expectedLine: 12,
-    expectedMessage: "property 'extra' has conflicting types",
+    expectedMessage: "Types of property 'extra' are incompatible.",
     fixture: "extra-key-scenario.ts",
   },
   {
     expectedCode: "TS2769",
     expectedLine: 9,
-    expectedMessage: "property 'extra' has conflicting types",
+    expectedMessage: "Types of property 'extra' are incompatible.",
     fixture: "extra-key-walk.ts",
   },
   {
     expectedCode: "TS2769",
     expectedLine: 11,
     expectedMessage: "Type '\"nope\"' is not assignable to type 'never'.",
-    extraDiagnostics: [
-      { code: "TS2769", line: 11, message: "Type '1' is not assignable to type 'never'." },
-    ],
     fixture: "extra-key-inline-scenario.ts",
   },
   {
     expectedCode: "TS2769",
     expectedLine: 7,
     expectedMessage: "Type '\"nope\"' is not assignable to type 'never'.",
-    extraDiagnostics: [
-      { code: "TS2769", line: 7, message: "Type '\"/home\"' is not assignable to type 'never'." },
-    ],
     fixture: "extra-key-inline-walk.ts",
   },
   {
     expectedCode: "TS2769",
     expectedLine: 12,
     expectedMessage: "Type '\"nope\"' is not assignable to type 'never'.",
-    extraDiagnostics: [
-      { code: "TS2769", line: 12, message: "Type '1' is not assignable to type 'never'." },
-    ],
     fixture: "extra-key-dialect-scenario.ts",
   },
   {
     expectedCode: "TS2769",
     expectedLine: 9,
     expectedMessage: "Type '\"nope\"' is not assignable to type 'never'.",
-    extraDiagnostics: [
-      { code: "TS2769", line: 9, message: "Type '\"/home\"' is not assignable to type 'never'." },
-    ],
     fixture: "extra-key-playwright-dialect-walk.ts",
   },
   {
@@ -1069,16 +1057,73 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   {
     expectedCode: "TS2322",
     expectedLine: 14,
-    expectedMessage: "property 'extra' has conflicting types",
+    expectedMessage: "Types of property 'extra' are incompatible.",
     fixture: "extra-key-dialect.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 11,
+    expectedMessage: "Type 'Map<{ extra: boolean; id: number; }, { count: number; }>' is not assignable to type 'never'.",
+    fixture: "extra-key-map-key.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 10,
+    expectedMessage: "Type 'Map<string, { count: number; extra: boolean; }>' is not assignable to type 'never'.",
+    fixture: "extra-key-map-value.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 12,
+    expectedMessage: "Type 'ReadonlyMap<string, { readonly count: number; readonly extra: boolean; }>' is not assignable to type 'never'.",
+    fixture: "extra-key-readonly-map.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 10,
+    expectedMessage: "Type 'Set<{ count: number; extra: boolean; }>' is not assignable to type 'never'.",
+    fixture: "extra-key-set.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 12,
+    expectedMessage: "Type 'ReadonlySet<{ readonly count: number; readonly extra: boolean; }>' is not assignable to type 'never'.",
+    fixture: "extra-key-readonly-set.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 25,
+    expectedMessage: "Types of property 'tag' are incompatible.",
+    fixture: "extra-key-nominal-subclass.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 10,
+    expectedMessage: "Types of property 'extra' are incompatible.",
+    fixture: "extra-key-optional-undefined.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 17,
+    expectedMessage: "Types of property 'bogus' are incompatible.",
+    fixture: "extra-key-optional-undefined-union.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 12,
+    expectedMessage: "Type 'Map<string, { count: number; extra: string; }>' is not assignable to type 'never'.",
+    fixture: "extra-key-map-scenario.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 24,
+    expectedMessage: "Types of property 'extra' are incompatible.",
+    fixture: "extra-key-nominal-walk.ts",
   },
   {
     expectedCode: "TS2322",
     expectedLine: 8,
     expectedMessage: "Type '\"err\"' is not assignable to type 'never'.",
-    extraDiagnostics: [
-      { code: "TS2322", line: 8, message: "Type 'number' is not assignable to type 'never'." },
-    ],
     fixture: "disjoint-literal-want.ts",
   },
   {
@@ -1192,8 +1237,20 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   {
     expectedCode: "TS2322",
     expectedLine: 25,
-    expectedMessage: "property 'extra' has conflicting types",
+    expectedMessage: "Types of property 'extra' are incompatible.",
     fixture: "extra-key-recursive-json-wrapper.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 19,
+    expectedMessage: "Type 'Map<string, { value: number; children: { value: number; children: never[]; extra: number; }[]; }>' is not assignable to type 'never'.",
+    fixture: "extra-key-recursive-map.ts",
+  },
+  {
+    expectedCode: "TS2322",
+    expectedLine: 19,
+    expectedMessage: "Type 'Set<{ value: number; children: { value: number; children: never[]; extra: number; }[]; }>' is not assignable to type 'never'.",
+    fixture: "extra-key-recursive-set.ts",
   },
 ];
 

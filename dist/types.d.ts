@@ -115,7 +115,7 @@ type ReadonlyTypedArray = ReadonlyInt8Array | ReadonlyUint8Array | ReadonlyUint8
 type BuiltinLeaf = ReadonlyURLSearchParams | ReadonlyURL | ReadonlyDate | ReadonlyRegExp | ReadonlyBuffer | ReadonlyTypedArray | ReadonlyDataView | ReadonlyArrayBuffer | ReadonlySharedArrayBuffer;
 type ToReadonlyBuiltin<T> = T extends ReadonlyURLSearchParams ? ReadonlyURLSearchParams : T extends ReadonlyURL ? ReadonlyURL : T extends ReadonlyDate ? ReadonlyDate : T extends ReadonlyRegExp ? ReadonlyRegExp : T extends ReadonlyBuffer ? ReadonlyBuffer : T extends ReadonlyInt8Array ? ReadonlyInt8Array : T extends ReadonlyUint8Array ? ReadonlyUint8Array : T extends ReadonlyUint8ClampedArray ? ReadonlyUint8ClampedArray : T extends ReadonlyInt16Array ? ReadonlyInt16Array : T extends ReadonlyUint16Array ? ReadonlyUint16Array : T extends ReadonlyInt32Array ? ReadonlyInt32Array : T extends ReadonlyUint32Array ? ReadonlyUint32Array : T extends ReadonlyFloat32Array ? ReadonlyFloat32Array : T extends ReadonlyFloat64Array ? ReadonlyFloat64Array : T extends ReadonlyBigInt64Array ? ReadonlyBigInt64Array : T extends ReadonlyBigUint64Array ? ReadonlyBigUint64Array : T extends ReadonlyDataView ? ReadonlyDataView : T extends ReadonlyArrayBuffer ? ReadonlyArrayBuffer : T extends ReadonlySharedArrayBuffer ? ReadonlySharedArrayBuffer : never;
 type Leaf = PrimitiveLeaf | BuiltinLeaf;
-type IsLeaf<T> = [T] extends [Leaf] ? true : [T] extends [ReadonlyMap<infer _K, infer _V>] ? true : [T] extends [ReadonlySet<infer _V>] ? true : [T] extends [ReadonlyWeakMap<infer _K, infer _V>] ? true : [T] extends [ReadonlyWeakSet<infer _V>] ? true : false;
+type IsLeaf<T> = [T] extends [Leaf] ? true : [T] extends [ReadonlyMap<infer _K, infer _V>] ? false : [T] extends [ReadonlySet<infer _V>] ? false : [T] extends [ReadonlyWeakMap<infer _K, infer _V>] ? true : [T] extends [ReadonlyWeakSet<infer _V>] ? true : false;
 export type Immutable<T> = T extends PrimitiveLeaf ? T : T extends BuiltinLeaf ? ToReadonlyBuiltin<T> : T extends ReadonlyMap<infer K, infer V> ? ReadonlyMap<Immutable<K>, Immutable<V>> : T extends ReadonlySet<infer V> ? ReadonlySet<Immutable<V>> : T extends ReadonlyWeakMap<infer K, infer V> ? ReadonlyWeakMap<Immutable<K>, Immutable<V>> : T extends ReadonlyWeakSet<infer V> ? ReadonlyWeakSet<Immutable<V>> : T extends readonly (infer U)[] ? [U[]] extends [T] ? readonly Immutable<U>[] : [{
     [K in keyof T]: T[K];
 }] extends [T] ? {
@@ -147,28 +147,31 @@ type TupleMissingRequiredKeys<R extends readonly unknown[], E extends readonly u
     [K in keyof R]-?: K extends keyof E ? never : {} extends Pick<R, K> ? never : K;
 }[number];
 type IsUnconstrainedObject<R> = [unknown] extends [R] ? true : [object] extends [R] ? ([keyof R] extends [never] ? true : false) : false;
-type CheckArrayElement<R, E, Seen> = [NoExtraKeysCheck<R, E, Seen>] extends [never] ? never : NoExtraKeysCheck<R, E, Seen> extends readonly [infer F] ? [readonly F[]] : never;
+type CheckArrayElement<R, E, Seen> = [NoExtraKeysCheck<R, E, Seen>] extends [never] ? never : NoExtraKeysCheck<R, E, Seen> extends readonly [infer F] ? [readonly F[]] : [never];
 type CheckArrayPair<R, E extends readonly unknown[], Seen> = true extends IsUnconstrainedObject<R> ? never : R extends readonly unknown[] ? number extends E["length"] ? CheckArrayElement<R[number], E[number], Seen> : number extends R["length"] ? CheckArrayElement<R[number], E[number], Seen> : [TupleFailure<R, E, Seen>] extends [never] ? [TupleMissingRequiredKeys<R, E>] extends [never] ? never : [never] : [{
     readonly [K in keyof E]: K extends keyof R ? NoExtraKeysImpl<R[K], E[K], Seen> : never;
 }] : [never];
-type FailingObjectKeys<R, E, Seen> = {
-    [K in keyof E]-?: K extends keyof R ? ([NoExtraKeysCheck<R[K], E[K], Seen>] extends [never] ? never : K) : {} extends Pick<E, K> ? ([Exclude<E[K], undefined>] extends [never] ? never : K) : K;
+type CheckMapPair<R, EK, EV, Seen> = true extends IsUnconstrainedObject<R> ? never : R extends ReadonlyMap<infer RK, infer RV> ? [NoExtraKeysCheck<RK, EK, Seen> | NoExtraKeysCheck<RV, EV, Seen>] extends [never] ? never : [never] : [never];
+type CheckSetPair<R, EV, Seen> = true extends IsUnconstrainedObject<R> ? never : R extends ReadonlySet<infer RV> ? [NoExtraKeysCheck<RV, EV, Seen>] extends [never] ? never : [never] : [never];
+type ObjectBranchKeys<T> = T extends unknown ? true extends IsLeaf<T> ? never : T extends readonly unknown[] ? never : T extends ReadonlyMap<infer _K, infer _V> ? never : T extends ReadonlySet<infer _V> ? never : T extends object ? keyof T : never : never;
+type FailingObjectKeys<R, E, Seen, AllR = R> = {
+    [K in keyof E]-?: K extends keyof R ? ([NoExtraKeysCheck<R[K], E[K], Seen>] extends [never] ? never : K) : {} extends Pick<E, K> ? ([Exclude<E[K], undefined>] extends [never] ? (K extends ObjectBranchKeys<AllR> ? never : K) : K) : K;
 }[keyof E];
 type IsEmptyRecordShape<R> = [keyof R] extends [never] ? [R] extends [Record<string, unknown>] ? true : false : false;
-type CheckObjectPair<R, E, Seen> = true extends IsEmptyRecordShape<R> ? [FailingObjectKeys<R, E, Seen>] extends [never] ? never : [
+type CheckObjectPair<R, E, Seen, AllR = R> = true extends IsEmptyRecordShape<R> ? [FailingObjectKeys<R, E, Seen, AllR>] extends [never] ? never : [
     {
-        readonly [K in FailingObjectKeys<R, E, Seen>]?: K extends keyof R ? NoExtraKeysImpl<R[K], E[K], Seen> : never;
+        readonly [K in FailingObjectKeys<R, E, Seen, AllR>]: K extends keyof R ? NoExtraKeysImpl<R[K], E[K], Seen> : never;
     }
-] : true extends IsUnconstrainedObject<R> ? never : true extends IsLeaf<R> ? [never] : R extends readonly unknown[] ? [never] : R extends object ? [FailingObjectKeys<R, E, Seen>] extends [never] ? never : [
+] : true extends IsUnconstrainedObject<R> ? never : true extends IsLeaf<R> ? [never] : R extends readonly unknown[] ? [never] : R extends ReadonlyMap<infer _K, infer _V> ? [never] : R extends ReadonlySet<infer _V> ? [never] : R extends object ? [FailingObjectKeys<R, E, Seen, AllR>] extends [never] ? never : [
     {
-        readonly [K in FailingObjectKeys<R, E, Seen>]?: K extends keyof R ? NoExtraKeysImpl<R[K], E[K], Seen> : never;
+        readonly [K in FailingObjectKeys<R, E, Seen, AllR>]: K extends keyof R ? NoExtraKeysImpl<R[K], E[K], Seen> : never;
     }
 ] : [never];
-type CheckSinglePair<R, E, Seen> = true extends HasSeenPair<R, E, Seen> ? never : true extends IsLeaf<E> ? ([Extract<R, E> | Extract<E, R>] extends [never] ? [never] : never) : E extends readonly unknown[] ? CheckArrayPair<R, E, Seen | readonly [R, E]> : E extends object ? [{
+type CheckSinglePair<R, E, Seen, AllR = R> = true extends IsExactEqual<R, E> ? never : true extends HasSeenPair<R, E, Seen> ? never : true extends IsLeaf<E> ? ([Extract<R, E> | Extract<E, R>] extends [never] ? [never] : never) : E extends readonly unknown[] ? CheckArrayPair<R, E, Seen | readonly [R, E]> : E extends ReadonlyMap<infer EK, infer EV> ? CheckMapPair<R, EK, EV, Seen | readonly [R, E]> : E extends ReadonlySet<infer EV> ? CheckSetPair<R, EV, Seen | readonly [R, E]> : E extends object ? [{
     [K in keyof E]: E[K];
-}] extends [E] ? CheckObjectPair<R, E, Seen | readonly [R, E]> : ([Extract<R, E> | Extract<E, R>] extends [never] ? [never] : never) : [never];
-type HasValidMatch<R, E, Seen> = R extends unknown ? ([CheckSinglePair<R, E, Seen>] extends [never] ? true : never) : never;
-type CheckAgainstUnionR<R, E, Seen> = [HasValidMatch<R, E, Seen>] extends [never] ? [R extends unknown ? (CheckSinglePair<R, E, Seen> extends readonly [infer F] ? F : never) : never] : never;
+}] extends [E] ? CheckObjectPair<R, E, Seen | readonly [R, E], AllR> : ([Extract<R, E> | Extract<E, R>] extends [never] ? [never] : CheckObjectPair<R, E, Seen | readonly [R, E], AllR>) : [never];
+type HasValidMatch<R, E, Seen, AllR = R> = R extends unknown ? ([CheckSinglePair<R, E, Seen, AllR>] extends [never] ? true : never) : never;
+type CheckAgainstUnionR<R, E, Seen, AllR = R> = [HasValidMatch<R, E, Seen, AllR>] extends [never] ? [R extends unknown ? (CheckSinglePair<R, E, Seen, AllR> extends readonly [infer F] ? F : never) : never] : never;
 type NoExtraKeysCheck<R, E, Seen = never> = [unknown] extends [R] ? never : [E] extends [never] ? never : true extends IsExactEqual<R, E> ? never : true extends IsLeaf<E> ? CheckAgainstUnionR<R, E, Seen> : E extends unknown ? CheckAgainstUnionR<R, E, Seen> : never;
 type HasNeverFailure<C> = C extends readonly [infer F] ? ([F] extends [never] ? true : never) : never;
 type NoExtraKeysImpl<R, E, Seen = never> = [unknown] extends [R] ? unknown : [NoExtraKeysCheck<R, E, Seen>] extends [never] ? unknown : [HasNeverFailure<NoExtraKeysCheck<R, E, Seen>>] extends [never] ? UnionToIntersection<NoExtraKeysCheck<R, E, Seen> extends readonly [infer F] ? F : never> : never;

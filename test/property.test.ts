@@ -552,6 +552,68 @@ custom.property({
   want: (n) => widerStringHelper(n),
 });
 
+class Box<T> {
+  readonly value: T;
+  private readonly brand = "box";
+  constructor(value: T) {
+    this.value = value;
+  }
+}
+
+property({
+  cases: ["alpha", "beta"],
+  name: "accepts generic nominal class narrowing in want",
+  run: (label): Box<number | string> => new Box(label),
+  spec: ["evidence.prop.nominal-generic-narrow"],
+  want: (label): Box<string> => new Box(label),
+});
+
+property({
+  cases: [1, 2],
+  name: "accepts ReadonlyMap with structured object keys and ReadonlySet elements",
+  run: (id): {
+    readonly byKey: Map<{ id: number }, MutableEntry>;
+    readonly items: Set<MutableEntry>;
+  } => ({
+    byKey: new Map([[{ id }, { tags: [String(id)] }]]),
+    items: new Set([{ tags: [String(id)] }]),
+  }),
+  spec: ["evidence.prop.collections-structured-keys"],
+  want: (id): {
+    readonly byKey: ReadonlyMap<{ readonly id: number }, ReadonlyEntry>;
+    readonly items: ReadonlySet<ReadonlyEntry>;
+  } => ({
+    byKey: new Map([[{ id }, { tags: [String(id)] } as const]]),
+    items: new Set([{ tags: [String(id)] } as const]),
+  }),
+});
+
+type DiscriminatedOutcome =
+  | { readonly kind: "ok"; readonly value: number }
+  | { readonly kind: "err"; readonly message: string };
+
+property({
+  cases: [0, 1],
+  name: "accepts unannotated discriminated-union ternary in want",
+  run: (n): DiscriminatedOutcome =>
+    n > 0 ? { kind: "ok", value: n } : { kind: "err", message: "zero" },
+  spec: ["evidence.prop.discriminated-union-ternary"],
+  want: (n) =>
+    n > 0 ? { kind: "ok" as const, value: n } : { kind: "err" as const, message: "zero" },
+});
+
+type BranchPair =
+  | { readonly a: number }
+  | { readonly b: string };
+
+property({
+  cases: [0, 1],
+  name: "accepts unannotated union ternary with disjoint keys in want",
+  run: (n): BranchPair => (n > 0 ? { a: n } : { b: "zero" }),
+  spec: ["evidence.prop.disjoint-union-ternary"],
+  want: (n) => (n > 0 ? { a: n } : { b: "zero" }),
+});
+
 const pre: (expectTruthy: boolean) => asserts expectTruthy = arb.pre;
 
 property({
