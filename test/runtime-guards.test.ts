@@ -508,6 +508,7 @@ scenario({
         "test/fixtures/negative/vitest.fixture.config.ts",
         "--hookTimeout",
         "200",
+        "--reporter=verbose",
         "test/fixtures/negative/boundary-timeout-race.spec.ts",
       ],
       { cwd: root, encoding: "utf8" }
