@@ -232,9 +232,6 @@ const cloneBoxedPrimitive = (value: object): { readonly baseProto: object; reado
   return undefined;
 };
 
-const ARRAY_SKIP_KEYS = new Set<PropertyKey>(["length"]);
-const REGEXP_SKIP_KEYS = new Set<PropertyKey>(["lastIndex"]);
-
 const preserveIntegrity = (source: object, target: object): void => {
   if (Object.isFrozen(source)) {
     Object.freeze(target);
@@ -255,13 +252,11 @@ const restorePrototype = (source: object, target: object, baseProto: object): vo
 const copyOwnProperties = (
   source: object,
   target: object,
-  transform: (value: unknown) => unknown,
-  skip?: ReadonlySet<PropertyKey>
+  transform: (value: unknown) => unknown
 ): void => {
   for (const key of Reflect.ownKeys(source)) {
-    if (skip?.has(key)) continue;
     const existing = Object.getOwnPropertyDescriptor(target, key);
-    if (existing && !existing.configurable) continue;
+    if (existing && !existing.configurable && !("value" in existing && existing.writable)) continue;
     const desc = Object.getOwnPropertyDescriptor(source, key);
     if (!desc) continue;
     if ("value" in desc) {
@@ -403,7 +398,7 @@ const shadowValue = (
     const shadow: unknown[] = new Array(value.length);
     restorePrototype(value, shadow, Array.prototype);
     seen.set(value, shadow);
-    copyOwnProperties(value, shadow, transform, ARRAY_SKIP_KEYS);
+    copyOwnProperties(value, shadow, transform);
     return shadow;
   }
 
@@ -439,10 +434,9 @@ const shadowValue = (
 
   if (types.isRegExp(value)) {
     const shadow = new RegExp(readRegExpSource(value), readRegExpFlags(value));
-    shadow.lastIndex = (value as RegExp).lastIndex;
     restorePrototype(value, shadow, RegExp.prototype);
     seen.set(value, shadow);
-    copyOwnProperties(value, shadow, transform, REGEXP_SKIP_KEYS);
+    copyOwnProperties(value, shadow, transform);
     return shadow;
   }
 
@@ -627,7 +621,7 @@ const cloneValue = <T>(
     const copy: unknown[] = new Array(value.length);
     restorePrototype(value, copy, Array.prototype);
     seen.set(value, copy);
-    copyOwnProperties(value, copy, cloneChild, ARRAY_SKIP_KEYS);
+    copyOwnProperties(value, copy, cloneChild);
     preserveIntegrity(value, copy);
     return copy as unknown as T;
   }
@@ -643,10 +637,9 @@ const cloneValue = <T>(
 
   if (types.isRegExp(value)) {
     const copy = new RegExp(readRegExpSource(value), readRegExpFlags(value));
-    copy.lastIndex = (value as RegExp).lastIndex;
     restorePrototype(value, copy, RegExp.prototype);
     seen.set(value, copy);
-    copyOwnProperties(value, copy, cloneChild, REGEXP_SKIP_KEYS);
+    copyOwnProperties(value, copy, cloneChild);
     preserveIntegrity(value, copy);
     return copy as unknown as T;
   }
@@ -691,6 +684,7 @@ const cloneValue = <T>(
     restorePrototype(value, copy, ArrayBuffer.prototype);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
+    preserveIntegrity(value, copy);
     return copy as unknown as T;
   }
 
@@ -724,6 +718,7 @@ const cloneValue = <T>(
       restorePrototype(value, copy, Object.getPrototypeOf(copy) as object);
       seen.set(value, copy);
       copyOwnProperties(value, copy, cloneChild);
+      preserveIntegrity(value, copy);
       return copy as unknown as T;
     }
     const byteOffset = intrinsic<number>("byteOffset");

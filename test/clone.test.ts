@@ -1281,3 +1281,117 @@ property({
     sharedBacking: true,
   }),
 });
+
+const integrityArrays = [
+  { kind: "readonly", value: Object.defineProperty([1, 2], "length", { writable: false }) },
+  { kind: "nonextensible", value: Object.preventExtensions(Object.defineProperty([1, 2], "length", { writable: false })) },
+  { kind: "sealed", value: Object.seal(Object.defineProperty([1, 2], "length", { writable: false })) },
+  { kind: "frozen", value: Object.freeze([1, 2]) },
+  { kind: "mutable", value: [1, 2] },
+] as const;
+
+property({
+  cases: integrityArrays,
+  name: "preserves the native array length descriptor independently of integrity level",
+  run: ({ kind, value }) => {
+    const result = {
+      extensible: Object.isExtensible(value),
+      sealed: Object.isSealed(value),
+      frozen: Object.isFrozen(value),
+      lengthWritable: Object.getOwnPropertyDescriptor(value, "length")?.writable,
+    };
+    const shrunk = Reflect.defineProperty(value, "length", { value: 1 });
+    return { ...result, shrunk, length: value.length, originalLength: integrityArrays.find(f => f.kind === kind)?.value.length ?? -1 };
+  },
+  spec: ["evidence.clone.integrity"],
+  want: ({ kind }) => ({
+    extensible: kind === "readonly" || kind === "mutable",
+    sealed: kind === "sealed" || kind === "frozen",
+    frozen: kind === "frozen",
+    lengthWritable: kind === "mutable",
+    shrunk: kind === "mutable",
+    length: kind === "mutable" ? 1 : 2,
+    originalLength: 2,
+  }),
+});
+
+const binaryIntegrityInput = (
+  kind: "fixed" | "resizable" | "shared",
+  integrity: "frozen" | "sealed" | "nonextensible" | "mutable" = "frozen",
+  cycle = false
+) => {
+  const NativeArrayBuffer = ArrayBuffer as new (length: number, options?: { readonly maxByteLength?: number }) => ArrayBuffer;
+  const buffer = kind === "shared" ? new SharedArrayBuffer(4) : kind === "resizable" ? new NativeArrayBuffer(4, { maxByteLength: 8 }) : new ArrayBuffer(4);
+  const view = new DataView(buffer);
+  view.setUint8(0, 7);
+  if (cycle) {
+    Object.defineProperty(buffer, "viewOwner", { value: view, writable: true, configurable: true });
+    Object.defineProperty(view, "backingOwner", { value: buffer, writable: true, configurable: true });
+  }
+  for (const value of [buffer, view]) {
+    if (integrity === "frozen") Object.freeze(value);
+    else if (integrity === "sealed") Object.seal(value);
+    else if (integrity === "nonextensible") Object.preventExtensions(value);
+  }
+  return { kind, integrity, cycle, buffer, view };
+};
+const binaryIntegrityInputs = [
+  binaryIntegrityInput("fixed"),
+  binaryIntegrityInput("resizable"),
+  binaryIntegrityInput("shared"),
+  binaryIntegrityInput("resizable", "sealed", true),
+  binaryIntegrityInput("resizable", "nonextensible", true),
+  binaryIntegrityInput("resizable", "mutable", true),
+  binaryIntegrityInput("resizable", "frozen", true),
+] as const;
+
+property({
+  cases: binaryIntegrityInputs,
+  name: "preserves binary backing and view integrity and cycle aliases without freezing the underlying bytes",
+  run: ({ kind, integrity, cycle, buffer, view }) => {
+    const original = binaryIntegrityInputs.find(f => f.kind === kind && f.integrity === integrity && f.cycle === cycle);
+    const result = {
+      bufferFrozen: Object.isFrozen(buffer),
+      viewFrozen: Object.isFrozen(view),
+      bufferSealed: Object.isSealed(buffer),
+      viewSealed: Object.isSealed(view),
+      bufferNewProperty: Reflect.defineProperty(buffer, "extra", { value: 3 }),
+      viewNewProperty: Reflect.defineProperty(view, "extra", { value: 3 }),
+      alias: view.buffer === buffer,
+      cycleAlias: Object.getOwnPropertyDescriptor(buffer, "viewOwner")?.value === view && Object.getOwnPropertyDescriptor(view, "backingOwner")?.value === buffer,
+    };
+    view.setUint8(0, 11);
+    return { ...result, clonedByte: new Uint8Array(buffer)[0] ?? -1, originalByte: original?.view.getUint8(0) ?? -1 };
+  },
+  spec: ["evidence.clone.integrity"],
+  want: ({ integrity, cycle }) => ({
+    bufferFrozen: integrity === "frozen",
+    viewFrozen: integrity === "frozen",
+    bufferSealed: integrity === "frozen" || integrity === "sealed",
+    viewSealed: integrity === "frozen" || integrity === "sealed",
+    bufferNewProperty: integrity === "mutable",
+    viewNewProperty: integrity === "mutable",
+    alias: true,
+    cycleAlias: cycle,
+    clonedByte: 11,
+    originalByte: 7,
+  }),
+});
+
+const integrityRegexps = [
+  { kind: "readonly", value: Object.defineProperty(/x/g, "lastIndex", { value: 2, writable: false }) },
+  { kind: "nonextensible", value: Object.preventExtensions(Object.defineProperties(/x/g, { lastIndex: { value: 2, writable: false }, extra: { value: 1, configurable: true } })) },
+  { kind: "mutable", value: Object.assign(/x/g, { lastIndex: 2 }) },
+] as const;
+
+property({
+  cases: integrityRegexps,
+  name: "preserves the RegExp lastIndex descriptor through the same native descriptor owner",
+  run: ({ kind, value }) => {
+    const writable = Object.getOwnPropertyDescriptor(value, "lastIndex")?.writable;
+    const changed = Reflect.defineProperty(value, "lastIndex", { value: 3 });
+    return { writable, changed, lastIndex: value.lastIndex, originalLastIndex: integrityRegexps.find(f => f.kind === kind)?.value.lastIndex ?? -1 };
+  },
+  spec: ["evidence.clone.integrity"],
+  want: ({ kind }) => ({ writable: kind === "mutable", changed: kind === "mutable", lastIndex: kind === "mutable" ? 3 : 2, originalLastIndex: 2 }),
+});
