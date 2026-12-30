@@ -117,7 +117,15 @@ export const leaveBoundary = async <W>(ctrl: BoundaryController<W>, lease: Bound
       (value) => ({ ok: true as const, value }),
       () => ({ ok: false as const })
     );
-    if (resolved.ok) await close(resolved.value);
+    if (!resolved.ok) return;
+    const teardown = Promise.resolve().then(() => close(resolved.value));
+    const barrier = teardown.then(() => undefined, () => undefined);
+    ctrl.closing = barrier;
+    try {
+      await teardown;
+    } finally {
+      if (ctrl.closing === barrier) ctrl.closing = undefined;
+    }
     return;
   }
   const teardown = lease.span.opening

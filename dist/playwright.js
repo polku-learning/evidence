@@ -282,7 +282,8 @@ function runWalk(options, defaultCaller) {
     }
     registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
         const ctx = { dom, page, testInfo: createWalkTestInfo(testInfo) };
-        assertEvidenceEqual(await options.run(ctx), options.want());
+        const expected = options.want();
+        assertEvidenceEqual(await options.run(ctx), expected);
     }, options.timeout, options.caller ?? defaultCaller, runWalk);
 }
 export function createPlaywrightDialect(..._guard) {

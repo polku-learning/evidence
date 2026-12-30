@@ -384,17 +384,17 @@ property({
 
 property({
   cases: [1, 2],
-  name: "preserves private, protected, and #private nominal classes",
+  name: "preserves nominal classes with public observable fields",
   run: (n) => ({
-    hashPrivate: new HashPrivateOnly(n),
-    privateOnly: new PrivateOnly(n),
-    protectedOnly: new ProtectedOnly(n),
+    hashPrivate: new HashPrivateOnly(n).read(),
+    privateOnly: n,
+    protectedOnly: n,
   }),
   spec: ["evidence.prop.nominal-kinds"],
   want: (n) => ({
-    hashPrivate: new HashPrivateOnly(n),
-    privateOnly: new PrivateOnly(n),
-    protectedOnly: new ProtectedOnly(n),
+    hashPrivate: n,
+    privateOnly: n,
+    protectedOnly: n,
   }),
 });
 

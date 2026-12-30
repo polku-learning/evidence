@@ -4,6 +4,7 @@ import type { TestContext } from "vitest";
 import { arb, type Arb } from "./arb.js";
 import { type BoundaryLease, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
 import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.js";
+import { isDeepStrictEqual } from "node:util";
 import { validateHeader } from "./types.js";
 import type {
   AsyncUnionScenarioOptions, Evidence, ExactWantBase, Immutable, NoExtraKeys, NonBlankSpec, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, ValidSpec, ValidSpecArgs, WantBase,
@@ -170,6 +171,14 @@ const runProperty = <Spec extends string, X, R, E extends WantBase<R>>(
   if ("cases" in options && options.cases !== undefined) {
     const cases = Array.from(options.cases);
     if (cases.length < 2) throw new RangeError("property() cases requires at least 2 items");
+    for (let i = 0; i < cases.length; i += 1) {
+      for (let j = i + 1; j < cases.length; j += 1) {
+        const a = cases[i] as object | null;
+        const b = cases[j] as object | null;
+        const opaquePair = typeof a === "object" && typeof b === "object" && a !== null && b !== null && a !== b && Reflect.ownKeys(a).filter((k) => Object.getOwnPropertyDescriptor(a, k)?.enumerable).length === 0 && Reflect.ownKeys(b).filter((k) => Object.getOwnPropertyDescriptor(b, k)?.enumerable).length === 0 && Object.getPrototypeOf(a) !== Object.prototype && Object.getPrototypeOf(b) !== Object.prototype;
+        if (!opaquePair && isDeepStrictEqual(cases[i], cases[j])) throw new RangeError("property() cases requires at least 2 distinct inputs");
+      }
+    }
     addTest(
       title,
       (ctx) => {
@@ -356,7 +365,8 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
         }
         const singleRun = options.run as (w: W, s: AbortSignal) => Awaited<R> | PromiseLike<Awaited<R>>;
         const singleWant = options.want as () => unknown;
-        assertEvidenceEqual(await awaitWithSignal(singleRun(world, signal), signal), singleWant());
+        const expected = singleWant();
+        assertEvidenceEqual(await awaitWithSignal(singleRun(world, signal), signal), expected);
       } finally {
         if (timer !== undefined) clearTimeout(timer);
         if (!runAbort.signal.aborted) {
