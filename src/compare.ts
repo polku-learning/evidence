@@ -519,6 +519,8 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
 
   if (ArrayBuffer.isView(value)) {
     const bufferCopy = cloneValue(value.buffer, seen);
+    // The backing buffer's own properties may have already cloned this view through a cycle.
+    if (seen.has(value)) return seen.get(value) as T;
     if (value instanceof DataView) {
       const copy = new DataView(bufferCopy, value.byteOffset, value.byteLength);
       restorePrototype(value, copy, DataView.prototype);
@@ -532,11 +534,21 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
       copyOwnProperties(value, copy, cloneChild);
       return copy as unknown as T;
     }
-    const typed = value as unknown as ArrayBufferView & {
-      readonly length: number;
-      readonly constructor: new (buffer: ArrayBufferLike, byteOffset: number, length: number) => ArrayBufferView;
-    };
-    const copy = new typed.constructor(bufferCopy, typed.byteOffset, typed.length);
+    const typed = value as ArrayBufferView & { readonly length: number };
+    // Use the intrinsic typed-array brand, not a subclass constructor that may take unrelated arguments.
+    const tag: unknown = Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(Uint8Array.prototype),
+      Symbol.toStringTag
+    )?.get?.call(typed);
+    const nativeConstructor: unknown = typeof tag === "string" ? Reflect.get(globalThis, tag) : undefined;
+    if (typeof nativeConstructor !== "function") throw new TypeError("Cannot clone typed array without its native constructor");
+    const TypedArray = nativeConstructor as new (
+      buffer: ArrayBufferLike,
+      byteOffset: number,
+      length: number
+    ) => ArrayBufferView;
+    const copy = new TypedArray(bufferCopy, typed.byteOffset, typed.length);
+    restorePrototype(value, copy, Object.getPrototypeOf(copy) as object);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
     return copy as unknown as T;

@@ -328,6 +328,106 @@ property({
   }),
 });
 
+// Backing buffers and views can refer to each other through ordinary own properties.
+property({
+  cases: ["typed-array", "data-view", "buffer"],
+  name: "clones cyclic binary views once regardless of the traversal root",
+  run: (kind) => {
+    const buffer = new ArrayBuffer(8);
+    const view = kind === "data-view" ? new DataView(buffer) : kind === "buffer" ? Buffer.from(buffer) : new Uint8Array(buffer);
+    new Uint8Array(buffer)[0] = 3;
+    Object.defineProperty(buffer, "view", {
+      configurable: true,
+      enumerable: true,
+      value: view,
+      writable: true,
+    });
+
+    const fromView = deepClone(view);
+    const fromBuffer = deepClone(buffer);
+    const bufferView: unknown = Reflect.get(fromBuffer, "view");
+    const viewFirst = deepClone({ view, buffer });
+    const bufferFirst = deepClone({ buffer, view });
+    const sampleCase = prepareCase(view, () => ({ sameView: true }));
+    sampleCase.check({ sameView: sampleCase.sample === Reflect.get(sampleCase.sample.buffer, "view") });
+
+    new Uint8Array(viewFirst.view.buffer)[0] = 8;
+    return {
+      bufferFirst: bufferFirst.view === Reflect.get(bufferFirst.buffer, "view") && bufferFirst.view.buffer === bufferFirst.buffer,
+      bufferRoot: ArrayBuffer.isView(bufferView) && bufferView.buffer === fromBuffer,
+      copyMutation: new Uint8Array(viewFirst.buffer)[0],
+      otherCopyUnchanged: new Uint8Array(bufferFirst.buffer)[0],
+      sourceUnchanged: new Uint8Array(buffer)[0],
+      viewFirst: viewFirst.view === Reflect.get(viewFirst.buffer, "view") && viewFirst.view.buffer === viewFirst.buffer,
+      viewRoot: fromView === Reflect.get(fromView.buffer, "view"),
+    };
+  },
+  spec: ["evidence.clone.cyclic"],
+  want: () => ({
+    bufferFirst: true,
+    bufferRoot: true,
+    copyMutation: 8,
+    otherCopyUnchanged: 3,
+    sourceUnchanged: 3,
+    viewFirst: true,
+    viewRoot: true,
+  }),
+});
+
+property({
+  cases: [1, 2],
+  name: "clones typed-array subclasses without re-running their constructors or detaching their copied backing buffers",
+  run: (seed) => {
+    let constructorCalls = 0;
+    class Pair extends Uint8Array {
+      public metadata = { label: "pair" };
+      public constructor(a: number, b: number) {
+        super([a, b]);
+        constructorCalls += 1;
+      }
+    }
+    const view = new Pair(seed, 9);
+    const copy = deepClone({ view, buffer: view.buffer });
+    copy.view[0] = 11;
+    copy.view.metadata.label = "copy";
+    Object.defineProperty(view.buffer, "view", { value: view });
+    const cyclic = deepClone(view);
+    const plain = new Uint8Array([seed, 9]);
+    const plainCopy = deepClone({ view: plain, buffer: plain.buffer });
+    plainCopy.view[0] = 11;
+
+    return {
+      alias: copy.view.buffer === copy.buffer,
+      backing: new Uint8Array(copy.buffer)[0],
+      constructorCalls,
+      cyclicAlias: cyclic === Reflect.get(cyclic.buffer, "view"),
+      cyclicPrototype: cyclic instanceof Pair,
+      original: view[0],
+      originalMetadata: view.metadata.label,
+      plainAlias: plainCopy.view.buffer === plainCopy.buffer,
+      plainBacking: new Uint8Array(plainCopy.buffer)[0],
+      plainOriginal: plain[0],
+      prototype: copy.view instanceof Pair,
+      secondByte: copy.view[1],
+    };
+  },
+  spec: ["evidence.clone.binary-and-weak"],
+  want: (seed) => ({
+    alias: true,
+    backing: 11,
+    constructorCalls: 1,
+    cyclicAlias: true,
+    cyclicPrototype: true,
+    original: seed,
+    originalMetadata: "pair",
+    plainAlias: true,
+    plainBacking: 11,
+    plainOriginal: seed,
+    prototype: true,
+    secondByte: 9,
+  }),
+});
+
 // 13. Cyclic object graphs
 property({
   cases: [1, 2],
