@@ -63,29 +63,34 @@ const hasObservedElement = (arr: readonly unknown[]): boolean => {
 };
 
 
-const containsThenable = (value: unknown, seen: WeakSet<object> = new WeakSet()): boolean => {
-  if (value === null || typeof value !== "object") return false;
-  if (seen.has(value)) return false;
-  seen.add(value);
-  if (getThenMethod(value) !== undefined) return true;
-  if (value instanceof Map) {
-    for (const [k, v] of Map.prototype.entries.call(value)) {
-      if (containsThenable(k, seen) || containsThenable(v, seen)) return true;
+const containsNestedThenable = (root: unknown): boolean => {
+  const seen = new WeakSet<object>();
+  const contains = (value: unknown): boolean => {
+    if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
+    if (seen.has(value)) return false;
+    seen.add(value);
+    // The caller has already checked the root then method; do not read it again.
+    if (value !== root && getThenMethod(value) !== undefined) return true;
+    if (types.isMap(value)) {
+      for (const [k, v] of Map.prototype.entries.call(value)) {
+        if (contains(k) || contains(v)) return true;
+      }
+    } else if (types.isSet(value)) {
+      for (const item of Set.prototype.values.call(value)) {
+        if (contains(item)) return true;
+      }
     }
-  } else if (value instanceof Set) {
-    for (const item of Set.prototype.values.call(value)) {
-      if (containsThenable(item, seen)) return true;
+    for (const key of Reflect.ownKeys(value)) {
+      const desc = Object.getOwnPropertyDescriptor(value, key);
+      if (desc && "value" in desc && contains(desc.value)) return true;
     }
-  }
-  for (const key of Reflect.ownKeys(value)) {
-    const desc = Object.getOwnPropertyDescriptor(value, key);
-    if (desc && "value" in desc && containsThenable(desc.value, seen)) return true;
-  }
-  return false;
+    return false;
+  };
+  return contains(root);
 };
 
 const assertValidEvidenceShape = (v: unknown, phase: "run" | "want"): void => {
-  if (containsThenable(v)) {
+  if (containsNestedThenable(v)) {
     throw new SyncOnlyError(phase === "want" ? "want() must be synchronous" : "run() must be synchronous");
   }
   const msg = phase === "run" ? MISSING_RUN_EVIDENCE : MISSING_WANT_EVIDENCE;
@@ -106,11 +111,6 @@ export const assertValidEvidence = (v: unknown, phase: "run" | "want"): void => 
   const then = getThenMethod(v);
   if (then !== undefined) {
     suppressRejectionWithThen(v, then);
-    throw new SyncOnlyError(
-      phase === "want" ? "want() must be synchronous" : "run() must be synchronous"
-    );
-  }
-  if (containsThenable(v)) {
     throw new SyncOnlyError(
       phase === "want" ? "want() must be synchronous" : "run() must be synchronous"
     );
