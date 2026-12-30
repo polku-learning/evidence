@@ -123,6 +123,41 @@ const loadPlaywright = (callerFile) => {
     playwrightByContext.set(cacheKey, resolved);
     return resolved;
 };
+const WALK_TEST_INFO_PROPS = [
+    "annotations",
+    "attachments",
+    "column",
+    "config",
+    "file",
+    "line",
+    "outputDir",
+    "parallelIndex",
+    "project",
+    "repeatEachIndex",
+    "retry",
+    "snapshotDir",
+    "tags",
+    "testId",
+    "timeout",
+    "title",
+    "titlePath",
+    "workerIndex",
+];
+const createWalkTestInfo = (testInfo) => {
+    const view = {
+        attach: (...args) => Reflect.apply(testInfo.attach, testInfo, args),
+        outputPath: (...args) => Reflect.apply(testInfo.outputPath, testInfo, args),
+        snapshotPath: (...args) => Reflect.apply(testInfo.snapshotPath, testInfo, args),
+    };
+    for (const prop of WALK_TEST_INFO_PROPS) {
+        Object.defineProperty(view, prop, {
+            configurable: false,
+            enumerable: true,
+            get: () => testInfo[prop],
+        });
+    }
+    return Object.freeze(view);
+};
 function registerPlaywrightTest(pw, title, fn, timeout, caller, fallback = registerPlaywrightTest) {
     const register = () => {
         if (timeout !== undefined) {
@@ -199,7 +234,7 @@ function runWalk(options, defaultCaller) {
         for (const input of options.cases) {
             index += 1;
             registerPlaywrightTest(pw, `${title} [case ${index}]`, async ({ page }, testInfo) => {
-                const ctx = { dom, page, testInfo };
+                const ctx = { dom, page, testInfo: createWalkTestInfo(testInfo) };
                 const { sample, check } = prepareCase(input, want);
                 check(await run(ctx, sample));
             }, options.timeout, options.caller ?? defaultCaller, runWalk);
@@ -207,7 +242,7 @@ function runWalk(options, defaultCaller) {
         return;
     }
     registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
-        const ctx = { dom, page, testInfo };
+        const ctx = { dom, page, testInfo: createWalkTestInfo(testInfo) };
         assertEvidenceEqual(await options.run(ctx), options.want());
     }, options.timeout, options.caller ?? defaultCaller, runWalk);
 }
