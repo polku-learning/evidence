@@ -1808,3 +1808,81 @@ property({
     errorName: "RangeError",
   }),
 });
+
+property({
+  cases: [
+    "failing arb.pre property shrinks counterexample",
+    "failing arb.pre scenario shrinks counterexample",
+  ],
+  name: "shrinks failing property and scenario counterexamples when arb.pre rejects inputs",
+  run: (testName) => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const res = spawnSync(
+      vitestBin,
+      [
+        "run",
+        "--config",
+        "test/fixtures/negative/vitest.fixture.config.ts",
+        "test/fixtures/negative/precondition-runtime.spec.ts",
+        "-t",
+        testName,
+      ],
+      { cwd: root, encoding: "utf8" }
+    );
+    const output = stripVTControlCharacters(`${res.stdout ?? ""}${res.stderr ?? ""}`);
+    return {
+      exitZero: res.status === 0,
+      hasCounterexample40: output.includes("Counterexample: [40]"),
+      hasInput40: output.includes("Input: 40"),
+      hasMinDistinctError: output.includes("distinct arb inputs (minimum 20)"),
+      hasShrunk: output.includes("Shrunk") && output.includes("Property failed after"),
+    };
+  },
+  spec: ["evidence.runtime.pre-shrink"],
+  timeout: 30_000,
+  want: () => ({
+    exitZero: false,
+    hasCounterexample40: true,
+    hasInput40: true,
+    hasMinDistinctError: false,
+    hasShrunk: true,
+  }),
+});
+
+property({
+  cases: [
+    "narrow arb.pre property fails minDistinct",
+    "narrow arb.pre scenario fails minDistinct",
+  ],
+  name: "still enforces minDistinct RangeError when arb.pre leaves fewer than 20 distinct inputs",
+  run: (testName) => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const res = spawnSync(
+      vitestBin,
+      [
+        "run",
+        "--config",
+        "test/fixtures/negative/vitest.fixture.config.ts",
+        "test/fixtures/negative/precondition-runtime.spec.ts",
+        "-t",
+        testName,
+      ],
+      { cwd: root, encoding: "utf8" }
+    );
+    const output = stripVTControlCharacters(`${res.stdout ?? ""}${res.stderr ?? ""}`);
+    return {
+      exitZero: res.status === 0,
+      hasMinDistinctError: /observed only [0-5] distinct arb inputs \(minimum 20\)/.test(output),
+      hasRangeError: output.includes("RangeError"),
+    };
+  },
+  spec: ["evidence.runtime.pre-min-distinct"],
+  timeout: 30_000,
+  want: () => ({
+    exitZero: false,
+    hasMinDistinctError: true,
+    hasRangeError: true,
+  }),
+});

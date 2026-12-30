@@ -163,7 +163,9 @@ const runProperty = <Spec extends string, X, R, E extends WantBase<R>>(
                 fatalError = error;
                 return;
               }
-              failed = true;
+              if (!fc.PreconditionFailure.isFailure(error)) {
+                failed = true;
+              }
               throw error;
             }
           };
@@ -250,7 +252,9 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
                   fatalError = error;
                   return;
                 }
-                failed = true;
+                if (!fc.PreconditionFailure.isFailure(error)) {
+                  failed = true;
+                }
                 throw error;
               }
             };
