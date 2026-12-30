@@ -133,18 +133,26 @@ type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) exten
 type TupleFailure<R extends readonly unknown[], E extends readonly unknown[]> = {
     [K in keyof E]-?: K extends keyof R ? ([NoExtraKeysCheck<R[K], E[K]>] extends [never] ? never : K) : K;
 }[number];
+type TupleMissingRequiredKeys<R extends readonly unknown[], E extends readonly unknown[]> = {
+    [K in keyof R]-?: K extends keyof E ? never : {} extends Pick<R, K> ? never : K;
+}[number];
 type IsUnconstrainedObject<R> = [unknown] extends [R] ? true : [object] extends [R] ? ([keyof R] extends [never] ? true : false) : false;
 type CheckArrayElement<R, E> = [NoExtraKeysCheck<R, E>] extends [never] ? never : NoExtraKeysCheck<R, E> extends readonly [infer F] ? [readonly F[]] : [never];
-type CheckArrayPair<R, E extends readonly unknown[]> = true extends IsUnconstrainedObject<R> ? never : R extends readonly unknown[] ? number extends E["length"] ? CheckArrayElement<R[number], E[number]> : number extends R["length"] ? CheckArrayElement<R[number], E[number]> : [TupleFailure<R, E>] extends [never] ? never : [{
+type CheckArrayPair<R, E extends readonly unknown[]> = true extends IsUnconstrainedObject<R> ? never : R extends readonly unknown[] ? number extends E["length"] ? CheckArrayElement<R[number], E[number]> : number extends R["length"] ? CheckArrayElement<R[number], E[number]> : [TupleFailure<R, E>] extends [never] ? [TupleMissingRequiredKeys<R, E>] extends [never] ? [{
     readonly [K in keyof E]: K extends keyof R ? NoExtraKeys<R[K], E[K]> : never;
-}] : [never];
+}] : [never] : [never] : [never];
 type CheckMapPair<R, EK, EV> = true extends IsUnconstrainedObject<R> ? never : R extends ReadonlyMap<infer RK, infer RV> ? [NoExtraKeysCheck<RK, EK> | NoExtraKeysCheck<RV, EV>] extends [never] ? never : [never] : [never];
 type CheckSetPair<R, EV> = true extends IsUnconstrainedObject<R> ? never : R extends ReadonlySet<infer RV> ? [NoExtraKeysCheck<RV, EV>] extends [never] ? never : [never] : [never];
 type ObjectBranchKeys<T> = T extends unknown ? true extends IsLeaf<T> ? never : T extends readonly unknown[] ? never : T extends ReadonlyMap<infer _K, infer _V> ? never : T extends ReadonlySet<infer _V> ? never : T extends object ? keyof T : never : never;
 type FailingObjectKeys<R, E, AllR = R> = {
     [K in keyof E]-?: K extends keyof R ? ([NoExtraKeysCheck<R[K], E[K]>] extends [never] ? never : K) : {} extends Pick<E, K> ? ([Exclude<E[K], undefined>] extends [never] ? (K extends ObjectBranchKeys<AllR> ? never : K) : K) : K;
 }[keyof E];
-type CheckObjectPair<R, E, AllR = R> = true extends IsUnconstrainedObject<R> ? never : true extends IsLeaf<R> ? [never] : R extends readonly unknown[] ? [never] : R extends ReadonlyMap<infer _K, infer _V> ? [never] : R extends ReadonlySet<infer _V> ? [never] : R extends object ? [FailingObjectKeys<R, E, AllR>] extends [never] ? never : [
+type IsEmptyRecordShape<R> = [keyof R] extends [never] ? [R] extends [Record<string, unknown>] ? true : false : false;
+type CheckObjectPair<R, E, AllR = R> = true extends IsEmptyRecordShape<R> ? [FailingObjectKeys<R, E, AllR>] extends [never] ? never : [
+    {
+        readonly [K in FailingObjectKeys<R, E, AllR>]: K extends keyof R ? NoExtraKeys<R[K], E[K]> : never;
+    }
+] : true extends IsUnconstrainedObject<R> ? never : true extends IsLeaf<R> ? [never] : R extends readonly unknown[] ? [never] : R extends ReadonlyMap<infer _K, infer _V> ? [never] : R extends ReadonlySet<infer _V> ? [never] : R extends object ? [FailingObjectKeys<R, E, AllR>] extends [never] ? never : [
     {
         readonly [K in FailingObjectKeys<R, E, AllR>]: K extends keyof R ? NoExtraKeys<R[K], E[K]> : never;
     }
