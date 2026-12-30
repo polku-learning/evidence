@@ -591,26 +591,71 @@ const collectDiffs = (
   out.push(`  ${path}: expected ${inline(expected)}, received ${inline(actual)}`);
 };
 
+const materializeObserved = (root: unknown): unknown => {
+  const seen = new WeakMap<object, unknown>();
+  const walk = (value: unknown): unknown => {
+    if (value === null || typeof value !== "object") return value;
+    if (seen.has(value)) return seen.get(value);
+    if (Array.isArray(value)) {
+      const copy: unknown[] = new Array(value.length);
+      seen.set(value, copy);
+      for (const key of Reflect.ownKeys(value)) {
+        if (key === "length") continue;
+        const desc = Object.getOwnPropertyDescriptor(value, key);
+        if (!desc) continue;
+        const observed = "value" in desc ? walk(desc.value) : desc.get ? walk(desc.get.call(value)) : undefined;
+        Object.defineProperty(copy, key, { configurable: desc.configurable!, enumerable: desc.enumerable!, value: observed, writable: "value" in desc ? desc.writable! : true });
+      }
+      return copy;
+    }
+    if (types.isMap(value)) {
+      const copy = new Map<unknown, unknown>();
+      seen.set(value, copy);
+      for (const [k, v] of Map.prototype.entries.call(value)) copy.set(walk(k), walk(v));
+      return copy;
+    }
+    if (types.isSet(value)) {
+      const copy = new Set<unknown>();
+      seen.set(value, copy);
+      for (const item of Set.prototype.values.call(value)) copy.add(walk(item));
+      return copy;
+    }
+    if (!isPlainObject(value)) return value;
+    const copy = Object.create(Object.getPrototypeOf(value) as object | null) as Record<PropertyKey, unknown>;
+    seen.set(value, copy);
+    for (const key of Reflect.ownKeys(value)) {
+      const desc = Object.getOwnPropertyDescriptor(value, key);
+      if (!desc) continue;
+      const observed = "value" in desc ? walk(desc.value) : desc.get ? walk(desc.get.call(value)) : undefined;
+      Object.defineProperty(copy, key, { configurable: desc.configurable!, enumerable: desc.enumerable!, value: observed, writable: "value" in desc ? desc.writable! : true });
+    }
+    return copy;
+  };
+  return walk(root);
+};
+
 export const assertEvidenceEqual = (actual: unknown, expected: unknown, input?: unknown): void => {
-  const expectedThen = getThenMethod(expected);
-  if (expectedThen !== undefined) suppressRejectionWithThen(expected, expectedThen);
-  assertValidEvidence(actual, "run");
+  const materializedActual = materializeObserved(actual);
+  const materializedExpected = materializeObserved(expected);
+  const expectedThen = getThenMethod(materializedExpected);
+  if (expectedThen !== undefined) suppressRejectionWithThen(materializedExpected, expectedThen);
+  assertValidEvidence(materializedActual, "run");
   if (expectedThen !== undefined) {
     throw new SyncOnlyError("want() must be synchronous");
   }
-  assertValidEvidenceShape(expected, "want");
-  if (isDeepStrictEqual(actual, expected)) return;
+  assertValidEvidenceShape(materializedExpected, "want");
+  if (isDeepStrictEqual(materializedActual, materializedExpected)) return;
   const diffs: string[] = [];
-  collectDiffs(actual, expected, "$", diffs);
+  collectDiffs(materializedActual, materializedExpected, "$", diffs);
   if (diffs.length === 0) {
-    diffs.push(`  $: expected ${inline(expected)}, received ${inline(actual)}`);
+    diffs.push(`  $: expected ${inline(materializedExpected)}, received ${inline(materializedActual)}`);
   }
   const lines = ["Evidence mismatch:"];
   if (input !== undefined) lines.push(`Input: ${inline(input)}`);
-  lines.push("Diff:", ...diffs, "Expected:", show(expected), "Received:", show(actual));
+  lines.push("Diff:", ...diffs, "Expected:", show(materializedExpected), "Received:", show(materializedActual));
   const err = new Error(lines.join("\n")) as Error & { actual: unknown; expected: unknown; showDiff: boolean };
-  err.actual = actual;
-  err.expected = expected;
+  err.actual = materializedActual;
+  err.expected = materializedExpected;
   err.showDiff = true;
   throw err;
 };
@@ -792,6 +837,9 @@ const cloneValue = <T>(
     restorePrototype(value, copy, URL.prototype);
     seen.set(value, copy);
     seen.set(value.searchParams, copy.searchParams);
+    restorePrototype(value.searchParams, copy.searchParams, URLSearchParams.prototype);
+    copyOwnProperties(value.searchParams, copy.searchParams, cloneChild);
+    preserveIntegrity(value.searchParams, copy.searchParams);
     copyOwnProperties(value, copy, cloneChild);
     preserveIntegrity(value, copy);
     return copy as unknown as T;

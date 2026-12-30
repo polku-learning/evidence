@@ -111,7 +111,7 @@ property({
   spec: ["evidence.runtime.diff.single-pass"],
   want: () => ({
     hasMismatch: true,
-    reads: 2,
+    reads: 1,
     withinLimit: true,
   }),
 });
