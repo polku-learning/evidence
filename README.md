@@ -214,6 +214,6 @@ export {};
 
 ### Exported types
 
-- `@polku/evidence`: `AsyncUnionScenarioOptions`, `Dialect`, `Evidence`, `Immutable`, `NoExtraKeys`, `NonEmptySpec`, `PropertyOptions`, `RuntimeBoundary`, `ScenarioOptions`, `SpecId`, `SpecRegistry`, `SyncOnly`, `ValidSpec`, `ValidSpecArgs`, `WantBase`
+- `@polku/evidence`: `Arb`, `Arbitrary`, `AsyncUnionScenarioOptions`, `Dialect`, `Evidence`, `Immutable`, `NoExtraKeys`, `NonEmptySpec`, `PropertyOptions`, `RuntimeBoundary`, `ScenarioOptions`, `SpecId`, `SpecRegistry`, `SyncOnly`, `ValidSpec`, `ValidSpecArgs`, `WantBase`
 - `@polku/evidence/harness`: `AsyncUnionBoundaryOptions`, `BoundaryOptions`, `RuntimeBoundary`, `ValidSpec`
 - `@polku/evidence/playwright`: `AsyncUnionWalkOptions`, `DomExpect`, `DomMatchers`, `Evidence`, `Immutable`, `NoExtraKeys`, `NonEmptySpec`, `PlaywrightDialect`, `SyncOnly`, `WalkContext`, `WalkOptions`, `WantBase`
