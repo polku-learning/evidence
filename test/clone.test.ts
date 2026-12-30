@@ -538,6 +538,58 @@ property({
   }),
 });
 
+property({
+  cases: ["array-buffer", "shared-array-buffer"],
+  name: "keeps Node Buffer native storage even when the copied backing exposes a logical byteLength",
+  run: (kind) => {
+    class PayloadBacking extends ArrayBuffer {
+      public payloadLength = 8;
+    }
+    class SharedPayloadBacking extends SharedArrayBuffer {
+      public payloadLength = 8;
+    }
+    Object.defineProperty(PayloadBacking.prototype, "byteLength", {
+      get(this: PayloadBacking) { return this.payloadLength; },
+    });
+    Object.defineProperty(SharedPayloadBacking.prototype, "byteLength", {
+      get(this: SharedPayloadBacking) { return this.payloadLength; },
+    });
+    const backing = kind === "array-buffer" ? new PayloadBacking(8) : new SharedPayloadBacking(8);
+    const view = Buffer.from(backing, 4, 4);
+    view.set([1, 2, 3, 4]);
+    backing.payloadLength = 6;
+    const copy = deepClone({ view, backing });
+    const hex = copy.view.toString("hex");
+    const firstWord = copy.view.readUInt16BE(0);
+    copy.view[0] = 9;
+    return {
+      actualBackingLength: new Uint8Array(copy.backing).length,
+      alias: copy.view.buffer === copy.backing,
+      bufferBrand: Buffer.isBuffer(copy.view),
+      bufferLength: copy.view.length,
+      byteOffset: copy.view.byteOffset,
+      copiedBackingByte: new Uint8Array(copy.backing)[4],
+      firstWord,
+      hex,
+      originalBackingByte: new Uint8Array(backing)[4],
+      publicBackingLength: copy.backing.byteLength,
+    };
+  },
+  spec: ["evidence.clone.binary-and-weak"],
+  want: () => ({
+    actualBackingLength: 8,
+    alias: true,
+    bufferBrand: true,
+    bufferLength: 4,
+    byteOffset: 4,
+    copiedBackingByte: 9,
+    firstWord: 258,
+    hex: "01020304",
+    originalBackingByte: 1,
+    publicBackingLength: 6,
+  }),
+});
+
 // 13. Cyclic object graphs
 property({
   cases: [1, 2],

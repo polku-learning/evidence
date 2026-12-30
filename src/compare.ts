@@ -529,13 +529,6 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
       copyOwnProperties(value, copy, cloneChild);
       return copy as unknown as T;
     }
-    if (typeof Buffer !== "undefined" && Buffer.isBuffer(value)) {
-      const copy = Buffer.from(bufferCopy, byteOffset, intrinsic<number>("byteLength"));
-      restorePrototype(value, copy, Buffer.prototype);
-      seen.set(value, copy);
-      copyOwnProperties(value, copy, cloneChild);
-      return copy as unknown as T;
-    }
     // Use the intrinsic typed-array brand, not a subclass constructor that may take unrelated arguments.
     const tag = intrinsic<unknown>(Symbol.toStringTag);
     const nativeConstructor: unknown = typeof tag === "string" ? Reflect.get(globalThis, tag) : undefined;
