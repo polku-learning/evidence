@@ -56,13 +56,7 @@ type Leaf =
   | string | number | boolean | bigint | symbol | null | undefined | Function
   | Date | RegExp | Uint8Array;
 
-type IsLeaf<T> = [T] extends [Leaf]
-  ? true
-  : [T] extends [ReadonlyMap<infer _K, infer _V>]
-    ? true
-    : [T] extends [ReadonlySet<infer _V>]
-      ? true
-      : false;
+type IsLeaf<T> = [T] extends [Leaf] ? true : false;
 
 export type Immutable<T> = T extends
   | string | number | boolean | bigint | symbol | null | undefined | Function
@@ -119,65 +113,117 @@ type TupleFailure<R extends readonly unknown[], E extends readonly unknown[]> = 
     : K;
 }[number];
 
+type CheckArrayElement<R, E> = [NoExtraKeysCheck<R, E>] extends [never]
+  ? never
+  : NoExtraKeysCheck<R, E> extends readonly [infer F]
+    ? [readonly F[]]
+    : [never];
+
 type CheckArrayPair<R, E extends readonly unknown[]> = R extends readonly unknown[]
   ? number extends E["length"]
-    ? NoExtraKeysCheck<R[number], E[number]> extends readonly [infer F]
-      ? [readonly F[]]
-      : never
+    ? CheckArrayElement<R[number], E[number]>
     : number extends R["length"]
-      ? NoExtraKeysCheck<R[number], E[number]> extends readonly [infer F]
-        ? [readonly F[]]
-        : never
+      ? CheckArrayElement<R[number], E[number]>
       : [TupleFailure<R, E>] extends [never]
         ? never
         : [{ readonly [K in keyof E]: K extends keyof R ? NoExtraKeys<R[K], E[K]> : never }]
   : [never];
 
-type FailingObjectKeys<R, E> = {
-  [K in keyof E]: K extends keyof R
+type CheckMapPair<R, EK, EV> = R extends ReadonlyMap<infer RK, infer RV>
+  ? [NoExtraKeysCheck<RK, EK> | NoExtraKeysCheck<RV, EV>] extends [never]
+    ? never
+    : [never]
+  : [never];
+
+type CheckSetPair<R, EV> = R extends ReadonlySet<infer RV>
+  ? [NoExtraKeysCheck<RV, EV>] extends [never]
+    ? never
+    : [never]
+  : [never];
+
+type ObjectBranchKeys<T> = T extends unknown
+  ? true extends IsLeaf<T>
+    ? never
+    : T extends readonly unknown[]
+      ? never
+      : T extends ReadonlyMap<infer _K, infer _V>
+        ? never
+        : T extends ReadonlySet<infer _V>
+          ? never
+          : T extends object
+            ? keyof T
+            : never
+  : never;
+
+type FailingObjectKeys<R, E, AllR = R> = {
+  [K in keyof E]-?: K extends keyof R
     ? ([NoExtraKeysCheck<R[K], E[K]>] extends [never] ? never : K)
     : {} extends Pick<E, K>
-      ? ([Exclude<E[K], undefined>] extends [never] ? never : K)
+      ? ([Exclude<E[K], undefined>] extends [never]
+          ? (K extends ObjectBranchKeys<AllR> ? never : K)
+          : K)
       : K;
 }[keyof E];
 
-type CheckObjectPair<R, E> = true extends IsLeaf<R> ? [never] : R extends readonly unknown[]
+type CheckObjectPair<R, E, AllR = R> = true extends IsLeaf<R>
   ? [never]
-  : R extends object
-    ? [FailingObjectKeys<R, E>] extends [never]
-      ? never
-      : [{
-          readonly [K in FailingObjectKeys<R, E>]?: K extends keyof R
-            ? NoExtraKeys<R[K], E[K]>
-            : never;
-        }]
-    : [never];
+  : R extends readonly unknown[]
+    ? [never]
+    : R extends ReadonlyMap<infer _K, infer _V>
+      ? [never]
+      : R extends ReadonlySet<infer _V>
+        ? [never]
+        : R extends object
+          ? [keyof R] extends [never]
+            ? [{}] extends [R]
+              ? never
+              : [FailingObjectKeys<R, E, AllR>] extends [never]
+                ? never
+                : [{
+                    readonly [K in FailingObjectKeys<R, E, AllR>]: K extends keyof R
+                      ? NoExtraKeys<R[K], E[K]>
+                      : never;
+                  }]
+            : [FailingObjectKeys<R, E, AllR>] extends [never]
+              ? never
+              : [{
+                  readonly [K in FailingObjectKeys<R, E, AllR>]: K extends keyof R
+                    ? NoExtraKeys<R[K], E[K]>
+                    : never;
+                }]
+          : [never];
 
-type CheckSinglePair<R, E> = true extends IsLeaf<E>
+type CheckSinglePair<R, E, AllR = R> = true extends IsLeaf<E>
   ? ([Extract<R, E> | Extract<E, R>] extends [never] ? [never] : never)
   : E extends readonly unknown[]
     ? CheckArrayPair<R, E>
-    : E extends object
-      ? [{ [K in keyof E]: E[K] }] extends [E]
-        ? CheckObjectPair<R, E>
-        : ([Extract<R, E> | Extract<E, R>] extends [never] ? [never] : never)
-      : [never];
+    : E extends ReadonlyMap<infer EK, infer EV>
+      ? CheckMapPair<R, EK, EV>
+      : E extends ReadonlySet<infer EV>
+        ? CheckSetPair<R, EV>
+        : E extends object
+          ? [{ [K in keyof E]: E[K] }] extends [E]
+            ? CheckObjectPair<R, E, AllR>
+            : ([Extract<R, E> | Extract<E, R>] extends [never] ? [never] : CheckObjectPair<R, E, AllR>)
+          : [never];
 
-type HasValidMatch<R, E> = R extends unknown
-  ? ([CheckSinglePair<R, E>] extends [never] ? true : never)
+type HasValidMatch<R, E, AllR = R> = R extends unknown
+  ? ([CheckSinglePair<R, E, AllR>] extends [never] ? true : never)
   : never;
 
-type CheckAgainstUnionR<R, E> = [HasValidMatch<R, E>] extends [never]
-  ? [R extends unknown ? (CheckSinglePair<R, E> extends readonly [infer F] ? F : never) : never]
+type CheckAgainstUnionR<R, E, AllR = R> = [HasValidMatch<R, E, AllR>] extends [never]
+  ? [R extends unknown ? (CheckSinglePair<R, E, AllR> extends readonly [infer F] ? F : never) : never]
   : never;
 
-type NoExtraKeysCheck<R, E> = [E] extends [never]
+type NoExtraKeysCheck<R, E> = [unknown] extends [R]
   ? never
-  : true extends IsLeaf<E>
-    ? CheckAgainstUnionR<R, E>
-    : E extends unknown
+  : [E] extends [never]
+    ? never
+    : true extends IsLeaf<E>
       ? CheckAgainstUnionR<R, E>
-      : never;
+      : E extends unknown
+        ? CheckAgainstUnionR<R, E>
+        : never;
 
 type HasNeverFailure<C> = C extends readonly [infer F]
   ? ([F] extends [never] ? true : never)
@@ -222,7 +268,7 @@ export type PropertyOptions<Spec extends string, X, R, E extends WantBase<R>> = 
   readonly run: (x: X) => R & Evidence<R> & SyncOnly<R>;
   readonly spec: NonEmptySpec<Spec>;
   readonly timeout?: number | undefined;
-  readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
+  readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoInfer<NoExtraKeys<R, E>>;
 } & RejectNever<R, E>;
 
 type ScenarioBaseOptions<Spec extends string, W> = {
@@ -238,21 +284,21 @@ export type ScenarioOptions<Spec extends string, W, X, R, E extends WantBase<R>>
       readonly cases?: never;
       readonly run: (world: W, x: X) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
       readonly seed?: number | undefined;
-      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
+      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoInfer<NoExtraKeys<R, E>>;
     }
   | {
       readonly arb?: never;
       readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
       readonly run: (world: W, x: X) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
       readonly seed?: never;
-      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
+      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoInfer<NoExtraKeys<R, E>>;
     }
   | {
       readonly arb?: never;
       readonly cases?: never;
       readonly run: (world: W) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
       readonly seed?: never;
-      readonly want: () => E & Evidence<E> & SyncOnly<E> & NoExtraKeys<NoInfer<R>, E>;
+      readonly want: () => E & Evidence<E> & SyncOnly<E> & NoInfer<NoExtraKeys<R, E>>;
     }
 ) & ScenarioBaseOptions<Spec, W> & RejectNever<R, E>;
 
@@ -262,21 +308,21 @@ export type AsyncUnionScenarioOptions<Spec extends string, W, X, R, E extends Im
       readonly cases?: never;
       readonly run: (world: W, x: X) => R & Evidence<Awaited<R>>;
       readonly seed?: number | undefined;
-      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
+      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoInfer<NoExtraKeys<Awaited<R>, E>>;
     }
   | {
       readonly arb?: never;
       readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
       readonly run: (world: W, x: X) => R & Evidence<Awaited<R>>;
       readonly seed?: never;
-      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E>;
+      readonly want: (x: X) => E & Evidence<E> & SyncOnly<E> & NoInfer<NoExtraKeys<Awaited<R>, E>>;
     }
   | {
       readonly arb?: never;
       readonly cases?: never;
       readonly run: (world: W) => R & Evidence<Awaited<R>>;
       readonly seed?: never;
-      readonly want: () => E & Evidence<E> & SyncOnly<E>;
+      readonly want: () => E & Evidence<E> & SyncOnly<E> & NoInfer<NoExtraKeys<Awaited<R>, E>>;
     }
 ) & ScenarioBaseOptions<Spec, W> & RejectNever<Awaited<R>, E>;
 

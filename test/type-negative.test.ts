@@ -140,6 +140,16 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   { expectedCode: "TS2769", fixture: "extra-key-scenario.ts" },
   { expectedCode: "TS2769", fixture: "extra-key-walk.ts" },
   { expectedCode: "TS2322", fixture: "extra-key-dialect.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-map-key.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-map-value.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-readonly-map.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-set.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-readonly-set.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-nominal-subclass.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-optional-undefined.ts" },
+  { expectedCode: "TS2322", fixture: "extra-key-optional-undefined-union.ts" },
+  { expectedCode: "TS2769", fixture: "extra-key-map-scenario.ts" },
+  { expectedCode: "TS2769", fixture: "extra-key-nominal-walk.ts" },
   { expectedCode: "TS2322", fixture: "disjoint-literal-want.ts" },
 ];
 
