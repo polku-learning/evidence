@@ -176,8 +176,13 @@ describe("walk() Playwright caller location", () => {
           '        localStorage.setItem("walkLeaked", "dirty");',
           '        document.cookie = "walkLeaked=dirty; path=/";',
           "      });",
-          '      return { cookie: "", globalValue: "none", hasNode: false, storage: "none" };',
-          "    }",
+          "      return await page.evaluate(() => ({",
+          "        cookie: document.cookie,",
+          '        globalValue: String((globalThis as Record<string, unknown>).__walkLeaked ?? "none"),',
+          '        hasNode: document.getElementById("leaked-node") !== null,',
+          '        storage: localStorage.getItem("walkLeaked") ?? "none",',
+          "      }));",
+          "    }", 
           "    return await page.evaluate(() => ({",
           "      cookie: document.cookie,",
           '      globalValue: String((globalThis as Record<string, unknown>).__walkLeaked ?? "none"),',
@@ -186,7 +191,7 @@ describe("walk() Playwright caller location", () => {
           "    }));",
           "  },",
           '  spec: ["demo.spec.isolation"],',
-          '  want: () => ({ cookie: "", globalValue: "none", hasNode: false, storage: "none" }),',
+          '  want: (mode) => mode === "mutate" ? { cookie: "walkLeaked=dirty", globalValue: "dirty", hasNode: true, storage: "dirty" } : { cookie: "", globalValue: "none", hasNode: false, storage: "none" },',
           "});",
           "",
         ].join("\n")
@@ -223,14 +228,23 @@ describe("walk() Playwright caller location", () => {
 
       const failRun = spawnSync(
         PLAYWRIGHT_BIN,
-        ["test", `--config=${configFile}`, "failure.walk.spec.ts", "--reporter=list"],
+        ["test", `--config=${configFile}`, "failure.walk.spec.ts", "--reporter=json"],
         { cwd: ROOT, encoding: "utf8" }
       );
-      const failOutput = `${failRun.stdout}\n${failRun.stderr}`;
       expect(failRun.status).not.toBe(0);
-      expect(failOutput).toContain("[demo.spec.fail] reports failing case index [case 2]");
-      expect(failOutput).toContain("1 passed");
-      expect(failOutput).toContain("1 failed");
+      const failReport = JSON.parse(failRun.stdout ?? "") as {
+        readonly suites: readonly {
+          readonly specs: readonly {
+            readonly title: string;
+            readonly tests: readonly { readonly status: string; readonly results: readonly { readonly status: string }[] }[];
+          }[];
+        }[];
+      };
+      const statuses = failReport.suites.flatMap((suite) => suite.specs.flatMap((spec) => spec.tests.map((test) => ({ title: spec.title, status: test.results[0]?.status }))));
+      expect(statuses).toEqual([
+        { status: "passed", title: "[demo.spec.fail] reports failing case index [case 1]" },
+        { status: "failed", title: "[demo.spec.fail] reports failing case index [case 2]" },
+      ]);
     } finally {
       rmSync(dir, { force: true, recursive: true });
     }

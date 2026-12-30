@@ -2,6 +2,7 @@ import type { RuntimeBoundary } from "./types.js";
 export interface BoundarySpan<W = unknown> {
     readonly abortController: AbortController;
     activeCount: number;
+    abandoned: boolean;
     readonly opening: Promise<W>;
     state: "opening" | "queued" | "rejected" | "resolved";
 }
