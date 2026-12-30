@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -106,5 +106,111 @@ property({
     exitZero: true,
     moduleResolution: mode.moduleResolution,
     output: "",
+  }),
+});
+
+const NON_HOISTED_CONSUMER_SOURCE = `import { arb, createDialect, type Arb, type Arbitrary } from "@polku/evidence";
+
+type CanonId = "spec.a" | "spec.b";
+
+export const gateSpecArb = arb.record({
+  allow: arb.boolean(),
+  count: arb.integer({ min: 0, max: 100 }),
+  tag: arb.constantFrom("alpha", "beta"),
+});
+
+export const explicitGateSpecArb: Arbitrary<{
+  readonly allow: boolean;
+  readonly count: number;
+  readonly tag: "alpha" | "beta";
+}> = gateSpecArb;
+
+const dialect = createDialect<CanonId>();
+export const dialectArb = dialect.arb;
+export const explicitDialectArb: Arb = dialect.arb;
+
+export const { property, scenario, arb: destructuredArb } = createDialect<CanonId>();
+`;
+
+property({
+  cases: RESOLVER_MODES,
+  name: "emits declarations for non-hoisted ESM consumer exporting arb helpers without TS2883",
+  run: (mode) => {
+    const consumerDir = mkdtempSync(path.join(os.tmpdir(), "evidence-non-hoisted-"));
+    try {
+      const srcDir = path.join(consumerDir, "src");
+      const outDir = path.join(consumerDir, "out");
+      const pkgDir = path.join(consumerDir, "node_modules/@polku/evidence");
+      const nestedFastCheckDir = path.join(pkgDir, "node_modules/fast-check");
+
+      mkdirSync(srcDir, { recursive: true });
+      mkdirSync(pkgDir, { recursive: true });
+
+      writeFileSync(
+        path.join(consumerDir, "package.json"),
+        JSON.stringify({ name: "non-hoisted-consumer", private: true, type: "module" }, null, 2),
+        "utf8"
+      );
+      cpSync(path.join(ROOT, "package.json"), path.join(pkgDir, "package.json"));
+      cpSync(DIST_DIR, path.join(pkgDir, "dist"), { dereference: true, recursive: true });
+      cpSync(path.join(ROOT, "node_modules/fast-check"), nestedFastCheckDir, {
+        dereference: true,
+        recursive: true,
+      });
+
+      const consumerFile = path.join(srcDir, "helpers.ts");
+      writeFileSync(consumerFile, NON_HOISTED_CONSUMER_SOURCE, "utf8");
+
+      const res = spawnSync(
+        TSC,
+        [
+          "--ignoreConfig",
+          "--pretty",
+          "false",
+          "--strict",
+          "--declaration",
+          "--emitDeclarationOnly",
+          "--rootDir",
+          srcDir,
+          "--outDir",
+          outDir,
+          "--target",
+          "es2023",
+          "--lib",
+          "es2023,dom",
+          "--module",
+          mode.module,
+          "--moduleResolution",
+          mode.moduleResolution,
+          "--skipLibCheck",
+          consumerFile,
+        ],
+        { cwd: consumerDir, encoding: "utf8" }
+      );
+      const output = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim();
+      const emittedDts = existsSync(path.join(outDir, "helpers.d.ts"));
+      const hasTs2883 = output.includes("TS2883");
+      const rootHasFastCheck = existsSync(path.join(consumerDir, "node_modules/fast-check"));
+      return {
+        emittedDts,
+        exitZero: res.status === 0,
+        hasTs2883,
+        moduleResolution: mode.moduleResolution,
+        output,
+        rootHasFastCheck,
+      };
+    } finally {
+      rmSync(consumerDir, { force: true, recursive: true });
+    }
+  },
+  spec: ["evidence.dist.non-hoisted-declaration-emit"],
+  timeout: 30_000,
+  want: (mode) => ({
+    emittedDts: true,
+    exitZero: true,
+    hasTs2883: false,
+    moduleResolution: mode.moduleResolution,
+    output: "",
+    rootHasFastCheck: false,
   }),
 });

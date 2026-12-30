@@ -131,9 +131,6 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
     expectedCode: "TS2322",
     expectedLine: 8,
     expectedMessage: "Type 'undefined' is not assignable to type 'never'.",
-    extraDiagnostics: [
-      { code: "TS2322", line: 14, message: "Type '{ readonly value: number; }' is not assignable to type 'never'." },
-    ],
     fixture: "bare-return.ts",
   },
   {
@@ -142,7 +139,6 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
     expectedMessage: "Not all code paths return a value.",
     extraDiagnostics: [
       { code: "TS2322", line: 8, message: "Type 'undefined' is not assignable to type 'never'." },
-      { code: "TS2322", line: 15, message: "Type '{ readonly value: number; }' is not assignable to type 'never'." },
     ],
     fixture: "missing-else.ts",
   },
@@ -742,6 +738,126 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
     fixture: "immutable-set-nested-write.ts",
   },
   {
+    expectedCode: "TS2339",
+    expectedLine: 4,
+    expectedMessage: "Property 'set' does not exist on type 'ReadonlyURLSearchParams'.",
+    fixture: "immutable-urlsearchparams-set.ts",
+  },
+  {
+    expectedCode: "TS2339",
+    expectedLine: 4,
+    expectedMessage: "Property 'append' does not exist on type 'ReadonlyURLSearchParams'.",
+    fixture: "immutable-urlsearchparams-append.ts",
+  },
+  {
+    expectedCode: "TS2339",
+    expectedLine: 4,
+    expectedMessage: "Property 'delete' does not exist on type 'ReadonlyURLSearchParams'.",
+    fixture: "immutable-urlsearchparams-delete.ts",
+  },
+  {
+    expectedCode: "TS2339",
+    expectedLine: 4,
+    expectedMessage: "Property 'sort' does not exist on type 'ReadonlyURLSearchParams'.",
+    fixture: "immutable-urlsearchparams-sort.ts",
+  },
+  {
+    expectedCode: "TS2540",
+    expectedLine: 4,
+    expectedMessage: "Cannot assign to 'pathname' because it is a read-only property.",
+    fixture: "immutable-url-pathname-write.ts",
+  },
+  {
+    expectedCode: "TS2339",
+    expectedLine: 4,
+    expectedMessage: "Property 'set' does not exist on type 'ReadonlyURLSearchParams'.",
+    fixture: "immutable-url-searchparams-set.ts",
+  },
+  {
+    expectedCode: "TS2551",
+    expectedLine: 4,
+    expectedMessage: "Property 'setTime' does not exist on type 'ReadonlyDate'.",
+    fixture: "immutable-date-set-time.ts",
+  },
+  {
+    expectedCode: "TS2540",
+    expectedLine: 4,
+    expectedMessage: "Cannot assign to 'lastIndex' because it is a read-only property.",
+    fixture: "immutable-regexp-last-index-write.ts",
+  },
+  {
+    expectedCode: "TS2339",
+    expectedLine: 4,
+    expectedMessage: "Property 'compile' does not exist on type 'ReadonlyRegExp'.",
+    fixture: "immutable-regexp-compile.ts",
+  },
+  {
+    expectedCode: "TS2542",
+    expectedLine: 4,
+    expectedMessage: "Index signature in type 'ReadonlyUint8Array' only permits reading.",
+    fixture: "immutable-uint8array-index-write.ts",
+  },
+  {
+    expectedCode: "TS2339",
+    expectedLine: 4,
+    expectedMessage: "Property 'fill' does not exist on type 'ReadonlyUint8Array'.",
+    fixture: "immutable-uint8array-fill.ts",
+  },
+  {
+    expectedCode: "TS2339",
+    expectedLine: 4,
+    expectedMessage: "Property 'fill' does not exist on type 'ReadonlyInt32Array'.",
+    fixture: "immutable-int32array-fill.ts",
+  },
+  {
+    expectedCode: "TS2542",
+    expectedLine: 4,
+    expectedMessage: "Index signature in type 'ReadonlyInt32Array' only permits reading.",
+    fixture: "immutable-int32array-index-write.ts",
+  },
+  {
+    expectedCode: "TS2339",
+    expectedLine: 4,
+    expectedMessage: "Property 'write' does not exist on type 'ReadonlyBuffer'.",
+    fixture: "immutable-buffer-write.ts",
+  },
+  {
+    expectedCode: "TS2542",
+    expectedLine: 4,
+    expectedMessage: "Index signature in type 'ReadonlyBuffer' only permits reading.",
+    fixture: "immutable-buffer-index-write.ts",
+  },
+  {
+    expectedCode: "TS2339",
+    expectedLine: 4,
+    expectedMessage: "Property 'swap16' does not exist on type 'ReadonlyBuffer'.",
+    fixture: "immutable-buffer-swap16.ts",
+  },
+  {
+    expectedCode: "TS2551",
+    expectedLine: 4,
+    expectedMessage: "Property 'setUint8' does not exist on type 'ReadonlyDataView'.",
+    fixture: "immutable-dataview-set-uint8.ts",
+  },
+  {
+    expectedCode: "TS2339",
+    expectedLine: 4,
+    expectedMessage: "Property 'set' does not exist on type 'ReadonlyWeakMap<object, { readonly count: number; }>'.",
+    fixture: "immutable-weakmap-set.ts",
+  },
+  {
+    expectedCode: "TS2540",
+    expectedLine: 7,
+    expectedMessage: "Cannot assign to 'count' because it is a read-only property.",
+    fixture: "immutable-weakmap-nested-write.ts",
+  },
+  {
+    expectedCode: "TS2339",
+    expectedLine: 4,
+    expectedMessage: "Property 'add' does not exist on type 'ReadonlyWeakSet<object>'.",
+    fixture: "immutable-weakset-add.ts",
+  },
+  {
     expectedCode: "TS2769",
     expectedLine: 8,
     expectedMessage: "Source has 0 element(s) but target requires 1.",
@@ -842,7 +958,7 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
   {
     expectedCode: "TS2322",
     expectedLine: 16,
-    expectedMessage: "{ readonly extra?: never; }",
+    expectedMessage: "readonly extra: string",
     fixture: "extra-key-union-branch.ts",
   },
   {
@@ -856,6 +972,66 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
     expectedLine: 9,
     expectedMessage: "property 'extra' has conflicting types",
     fixture: "extra-key-walk.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 11,
+    expectedMessage: "Type '\"nope\"' is not assignable to type 'never'.",
+    extraDiagnostics: [
+      { code: "TS2769", line: 11, message: "Type '1' is not assignable to type 'never'." },
+    ],
+    fixture: "extra-key-inline-scenario.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 7,
+    expectedMessage: "Type '\"nope\"' is not assignable to type 'never'.",
+    extraDiagnostics: [
+      { code: "TS2769", line: 7, message: "Type '\"/home\"' is not assignable to type 'never'." },
+    ],
+    fixture: "extra-key-inline-walk.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 12,
+    expectedMessage: "Type '\"nope\"' is not assignable to type 'never'.",
+    extraDiagnostics: [
+      { code: "TS2769", line: 12, message: "Type '1' is not assignable to type 'never'." },
+    ],
+    fixture: "extra-key-dialect-scenario.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 9,
+    expectedMessage: "Type '\"nope\"' is not assignable to type 'never'.",
+    extraDiagnostics: [
+      { code: "TS2769", line: 9, message: "Type '\"/home\"' is not assignable to type 'never'." },
+    ],
+    fixture: "extra-key-playwright-dialect-walk.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 16,
+    expectedMessage: "readonly extra: \"nope\"",
+    fixture: "extra-key-promise-union-scenario.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 16,
+    expectedMessage: "readonly extra: \"nope\"",
+    fixture: "extra-key-mixed-union-scenario.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 12,
+    expectedMessage: "readonly extra: \"nope\"",
+    fixture: "extra-key-promise-union-walk.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 12,
+    expectedMessage: "readonly extra: \"nope\"",
+    fixture: "extra-key-mixed-union-walk.ts",
   },
   {
     expectedCode: "TS2322",
@@ -937,6 +1113,36 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
     expectedLine: 8,
     expectedMessage: "Type 'any' is not assignable to type 'never'.",
     fixture: "sync-any-property.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 4,
+    expectedMessage: "Type 'string' is not assignable to type 'never'.",
+    fixture: "boundary-empty-kind.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 4,
+    expectedMessage: "Type 'string' is not assignable to type 'never'.",
+    fixture: "boundary-whitespace-kind.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 4,
+    expectedMessage: "Type 'string' is not assignable to type 'never'.",
+    fixture: "boundary-tab-newline-kind.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 6,
+    expectedMessage: "Type '\"\"' is not assignable to type 'never'.",
+    fixture: "boundary-union-empty-kind.ts",
+  },
+  {
+    expectedCode: "TS2769",
+    expectedLine: 4,
+    expectedMessage: "Type 'string' is not assignable to type 'never'.",
+    fixture: "boundary-async-union-empty-kind.ts",
   },
 ];
 
