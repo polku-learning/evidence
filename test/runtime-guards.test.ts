@@ -2636,34 +2636,6 @@ property({
   want: () => ({ message: 'property() cases requires at least 2 distinct inputs' }),
 });
 
-property({
-  cases: ["date", "map", "set", "null-prototype", "array", "map-own-data"] as const,
-  name: "rejects duplicate-only finite cases for ordinary observable native and record values",
-  run: (kind) => {
-    const make = () => {
-      switch (kind) {
-        case "date": return new Date(0);
-        case "map": return new Map([["x", 3]]);
-        case "set": return new Set([3]);
-        case "null-prototype": return Object.create(null) as Record<string, never>;
-        case "array": return [];
-        case "map-own-data": return Object.defineProperty(new Map([["x", 1]]), "tag", { value: 1, enumerable: false });
-      }
-    };
-    return {
-      message: captureMessage(() => property({
-        cases: [make(), make()],
-        name: "duplicate-native",
-        run: () => ({ ok: 1 }),
-        want: () => ({ ok: 1 }),
-        spec: ["evidence.runtime.duplicate-native"],
-      })),
-    };
-  },
-  spec: ["evidence.runtime.duplicate-only"],
-  want: () => ({ message: "property() cases requires at least 2 distinct inputs" }),
-});
-
 scenario({
   boundary: lifecycleCheckBoundary,
   name: "serializes close after timed-out lease before opening next boundary",

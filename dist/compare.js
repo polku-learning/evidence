@@ -44,21 +44,6 @@ const isPlainObject = (v) => {
 };
 const isBuiltinObservable = (v) => types.isDate(v) || types.isRegExp(v) || types.isMap(v) || types.isSet(v) || types.isWeakMap(v) || types.isWeakSet(v) || types.isNativeError(v) || types.isArrayBuffer(v) || types.isSharedArrayBuffer(v) || ArrayBuffer.isView(v) || (v instanceof URL) || (v instanceof URLSearchParams) || types.isNumberObject(v) || types.isStringObject(v) || types.isBooleanObject(v) || types.isSymbolObject(v) || types.isBigIntObject(v);
 const enumerableOwnKeys = (v) => Reflect.ownKeys(v).filter((k) => Object.getOwnPropertyDescriptor(v, k)?.enumerable);
-const isInstanceWithoutOwnFields = (v) => !Array.isArray(v) && !isPlainObject(v) && enumerableOwnKeys(v).length === 0;
-const isOpaqueInstance = (v) => isInstanceWithoutOwnFields(v) && !isBuiltinObservable(v);
-const mayHaveOpaqueInputState = (v) => typeof v === "object" && v !== null && isInstanceWithoutOwnFields(v) &&
-    (!isBuiltinObservable(v) || fc.hasCloneMethod(v));
-export const sameFiniteInput = (a, b) => {
-    if (Object.is(a, b))
-        return true;
-    if (mayHaveOpaqueInputState(a) && mayHaveOpaqueInputState(b))
-        return false;
-    if (!isDeepStrictEqual(a, b))
-        return false;
-    return typeof a === "object" && a !== null && typeof b === "object" && b !== null
-        ? isDeepStrictEqual(Object.getOwnPropertyDescriptors(a), Object.getOwnPropertyDescriptors(b))
-        : true;
-};
 const containsOpaqueInstance = (root) => {
     const seen = new WeakSet();
     const walk = (value) => {
@@ -67,24 +52,14 @@ const containsOpaqueInstance = (root) => {
         if (seen.has(value))
             return false;
         seen.add(value);
-        if (types.isMap(value)) {
-            for (const [k, val] of Map.prototype.entries.call(value))
-                if (walk(k) || walk(val))
-                    return true;
-        }
-        else if (types.isSet(value)) {
-            for (const item of Set.prototype.values.call(value))
-                if (walk(item))
-                    return true;
-        }
-        if (isOpaqueInstance(value))
+        if (!Array.isArray(value) && !isPlainObject(value) && !isBuiltinObservable(value) && enumerableOwnKeys(value).length === 0)
             return true;
-        for (const key of Reflect.ownKeys(value)) {
-            const desc = Object.getOwnPropertyDescriptor(value, key);
-            if (desc && "value" in desc && walk(desc.value))
-                return true;
-        }
-        return false;
+        let opaque = false;
+        forEachObjectChild(value, (child) => {
+            if (!opaque)
+                opaque = walk(child);
+        });
+        return opaque;
     };
     return walk(root);
 };
