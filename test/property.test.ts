@@ -693,3 +693,37 @@ property({
     bytes: [n, n],
   }),
 });
+
+const mutablePropertyCases: [number, number, ...number[]] = [10, 20, 30];
+const observedMutatedCases: number[] = [];
+
+property({
+  cases: mutablePropertyCases,
+  name: "snapshots finite cases at registration so clearing the caller array cannot drop executions",
+  run: (n) => {
+    observedMutatedCases.push(n);
+    return { count: observedMutatedCases.length, n };
+  },
+  spec: ["evidence.property.cases-snapshot"],
+  want: (n) => ({ count: n / 10, n }),
+});
+
+mutablePropertyCases.splice(0, mutablePropertyCases.length);
+
+property({
+  cases: [1, 2, 3],
+  name: "timeout 0 disables custom deadline in property cases",
+  run: (n) => ({ doubled: n * 2 }),
+  spec: ["evidence.property.timeout-zero-cases"],
+  timeout: 0,
+  want: (n) => ({ doubled: n * 2 }),
+});
+
+property({
+  arb: arb.integer({ max: 1000, min: 1 }),
+  name: "timeout 0 disables custom deadline and fast-check interrupt in property arb",
+  run: (n) => ({ doubled: n * 2 }),
+  spec: ["evidence.property.timeout-zero-arb"],
+  timeout: 0,
+  want: (n) => ({ doubled: n * 2 }),
+});

@@ -18,7 +18,7 @@ export interface BoundaryLease<W = unknown> {
 export interface BoundaryController<W = unknown> {
   readonly close: ((world: W) => void | PromiseLike<void>) | undefined;
   closing: Promise<void> | undefined;
-  readonly open: () => W | PromiseLike<W>;
+  readonly open: (signal: AbortSignal) => W | PromiseLike<W>;
   span: BoundarySpan<W> | undefined;
 }
 
@@ -37,11 +37,12 @@ export const getController = <W>(boundary: RuntimeBoundary<string, W>, name: str
 const ensureSpan = <W>(ctrl: BoundaryController<W>): BoundarySpan<W> => {
   if (!ctrl.span) {
     const closing = ctrl.closing;
+    const abortController = new AbortController();
     let spanRef: BoundarySpan<W> | undefined;
     const opening = (closing ?? Promise.resolve())
       .then(() => {
         if (spanRef) spanRef.state = "opening";
-        return ctrl.open();
+        return ctrl.open(abortController.signal);
       })
       .then(
         (value) => {
@@ -54,7 +55,7 @@ const ensureSpan = <W>(ctrl: BoundaryController<W>): BoundarySpan<W> => {
         }
       );
     spanRef = {
-      abortController: new AbortController(),
+      abortController,
       activeCount: 0,
       opening,
       state: closing ? "queued" : "opening",

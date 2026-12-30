@@ -418,3 +418,45 @@ scenario({
     };
   },
 });
+
+const snapshotBoundary = mintRuntimeBoundary({
+  kind: "scenario-snapshot",
+  open: () => ({ ok: true }),
+});
+
+const mutableScenarioCases: [string, ...string[]] = ["first", "second"];
+const observedScenarioCases: string[] = [];
+
+scenario({
+  boundary: snapshotBoundary,
+  cases: mutableScenarioCases,
+  name: "snapshots finite scenario cases at registration so clearing the caller array cannot drop executions",
+  run: async (_world, label) => {
+    observedScenarioCases.push(label);
+    return { label, seenCount: observedScenarioCases.length };
+  },
+  spec: ["evidence.scenario.cases-snapshot"],
+  want: (label) => ({ label, seenCount: label === "first" ? 1 : 2 }),
+});
+
+mutableScenarioCases.splice(0, mutableScenarioCases.length);
+
+scenario({
+  boundary: snapshotBoundary,
+  cases: [1, 2],
+  name: "timeout 0 disables custom deadline in scenario cases",
+  run: async (_world, n, signal) => ({ aborted: signal.aborted, n }),
+  spec: ["evidence.scenario.timeout-zero-cases"],
+  timeout: 0,
+  want: (n) => ({ aborted: false, n }),
+});
+
+scenario({
+  arb: arb.integer({ max: 1000, min: 1 }),
+  boundary: snapshotBoundary,
+  name: "timeout 0 disables custom deadline and fast-check interrupt in scenario arb",
+  run: async (_world, n, signal) => ({ aborted: signal.aborted, n }),
+  spec: ["evidence.scenario.timeout-zero-arb"],
+  timeout: 0,
+  want: (n) => ({ aborted: false, n }),
+});

@@ -11,12 +11,13 @@ export const getController = (boundary, name) => {
 const ensureSpan = (ctrl) => {
     if (!ctrl.span) {
         const closing = ctrl.closing;
+        const abortController = new AbortController();
         let spanRef;
         const opening = (closing ?? Promise.resolve())
             .then(() => {
             if (spanRef)
                 spanRef.state = "opening";
-            return ctrl.open();
+            return ctrl.open(abortController.signal);
         })
             .then((value) => {
             if (spanRef)
@@ -28,7 +29,7 @@ const ensureSpan = (ctrl) => {
             throw err;
         });
         spanRef = {
-            abortController: new AbortController(),
+            abortController,
             activeCount: 0,
             opening,
             state: closing ? "queued" : "opening",

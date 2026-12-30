@@ -1,4 +1,5 @@
-import { inspect, isDeepStrictEqual } from "node:util";
+import { inspect, isDeepStrictEqual, types } from "node:util";
+import { Deserializer, Serializer } from "node:v8";
 import * as fc from "fast-check";
 
 const MISSING_RUN_EVIDENCE =
@@ -40,8 +41,15 @@ export const suppressRejection = (value: PromiseLike<unknown>): void => {
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> => {
   if (typeof v !== "object" || v === null) return false;
-  const p = Object.getPrototypeOf(v);
-  return p === Object.prototype || p === null;
+  const p: unknown = Object.getPrototypeOf(v);
+  if (p === Object.prototype || p === null) return true;
+  if (Object.getPrototypeOf(p) !== null) return false;
+  const ctor = (p as { constructor?: unknown }).constructor;
+  return (
+    typeof ctor === "function" &&
+    ctor.prototype === p &&
+    Function.prototype.toString.call(ctor) === "function Object() { [native code] }"
+  );
 };
 
 const hasObservedElement = (arr: readonly unknown[]): boolean => {
@@ -108,36 +116,83 @@ const isCommandsIterable = (v: unknown): boolean =>
   typeof (v as { metadataForReplay?: unknown }).metadataForReplay === "function" &&
   typeof (v as { [Symbol.iterator]?: unknown })[Symbol.iterator] === "function";
 
+const readIntrinsic = <R>(proto: object, key: PropertyKey, target: object): R =>
+  Object.getOwnPropertyDescriptor(proto, key)!.get!.call(target) as R;
+
+const readRegExpSource = (value: object): string => readIntrinsic<string>(RegExp.prototype, "source", value);
+const readRegExpFlags = (value: object): string => readIntrinsic<string>(RegExp.prototype, "flags", value);
+
+const isResizableArrayBuffer = (value: ArrayBuffer): boolean => {
+  const desc = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resizable");
+  return desc?.get ? Boolean(desc.get.call(value)) : false;
+};
+
+const isDetachedArrayBuffer = (value: ArrayBuffer): boolean => {
+  const desc = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "detached");
+  return desc?.get ? Boolean(desc.get.call(value)) : false;
+};
+
+const isGrowableSharedArrayBuffer = (value: SharedArrayBuffer): boolean => {
+  const desc = Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "growable");
+  return desc?.get ? Boolean(desc.get.call(value)) : false;
+};
+
+const isSharedViewLengthTracking = (view: ArrayBufferView): boolean => {
+  const serializer = new Serializer() as Serializer & { _getSharedArrayBufferId?: () => number };
+  serializer._getSharedArrayBufferId = () => 0;
+  serializer.writeHeader();
+  serializer.writeValue(view);
+  const bytes = serializer.releaseBuffer();
+  const flags = bytes[bytes.length - 1] ?? 0;
+  return (flags & 1) !== 0;
+};
+
+const cloneResizableArrayBufferView = (
+  view: ArrayBufferView,
+  sourceBuffer: ArrayBuffer,
+  targetBuffer: ArrayBuffer
+): ArrayBufferView => {
+  const serializer = new Serializer();
+  serializer.transferArrayBuffer(0, sourceBuffer);
+  serializer.writeHeader();
+  serializer.writeValue(view);
+  const bytes = serializer.releaseBuffer();
+  const deserializer = new Deserializer(bytes);
+  deserializer.transferArrayBuffer(0, targetBuffer);
+  deserializer.readHeader();
+  return deserializer.readValue() as ArrayBufferView;
+};
+
 const cloneBoxedPrimitive = (value: object): { readonly baseProto: object; readonly copy: object } | undefined => {
-  if (value instanceof Number) {
+  if (types.isNumberObject(value)) {
     try {
       return { baseProto: Number.prototype, copy: new Number(Number.prototype.valueOf.call(value)) };
     } catch {
       return undefined;
     }
   }
-  if (value instanceof String) {
+  if (types.isStringObject(value)) {
     try {
       return { baseProto: String.prototype, copy: new String(String.prototype.valueOf.call(value)) };
     } catch {
       return undefined;
     }
   }
-  if (value instanceof Boolean) {
+  if (types.isBooleanObject(value)) {
     try {
       return { baseProto: Boolean.prototype, copy: new Boolean(Boolean.prototype.valueOf.call(value)) };
     } catch {
       return undefined;
     }
   }
-  if (typeof Symbol === "function" && value instanceof Symbol) {
+  if (types.isSymbolObject(value)) {
     try {
       return { baseProto: Symbol.prototype, copy: Object(Symbol.prototype.valueOf.call(value)) as object };
     } catch {
       return undefined;
     }
   }
-  if (typeof BigInt === "function" && value instanceof BigInt) {
+  if (types.isBigIntObject(value)) {
     try {
       return { baseProto: BigInt.prototype, copy: Object(BigInt.prototype.valueOf.call(value)) as object };
     } catch {
@@ -197,13 +252,13 @@ const createSchedulerSentinel = (scheduler: object): object => {
 };
 
 const forEachObjectChild = (obj: object, visit: (child: object) => void): void => {
-  if (obj instanceof Map) {
-    for (const [k, val] of obj.entries()) {
+  if (types.isMap(obj)) {
+    for (const [k, val] of Map.prototype.entries.call(obj)) {
       if (typeof k === "object" && k !== null) visit(k);
       if (typeof val === "object" && val !== null) visit(val);
     }
-  } else if (obj instanceof Set) {
-    for (const item of obj.values()) {
+  } else if (types.isSet(obj)) {
+    for (const item of Set.prototype.values.call(obj)) {
       if (typeof item === "object" && item !== null) visit(item);
     }
   }
@@ -312,46 +367,46 @@ const shadowValue = (
     return shadow;
   }
 
-  if (value instanceof Map) {
+  if (types.isMap(value)) {
     const shadow = new Map<unknown, unknown>();
     restorePrototype(value, shadow, Map.prototype);
     seen.set(value, shadow);
-    for (const [k, v] of value.entries()) {
-      shadow.set(transform(k), transform(v));
+    for (const [k, v] of Map.prototype.entries.call(value)) {
+      Map.prototype.set.call(shadow, transform(k), transform(v));
     }
     copyOwnProperties(value, shadow, transform);
     return shadow;
   }
 
-  if (value instanceof Set) {
+  if (types.isSet(value)) {
     const shadow = new Set<unknown>();
     restorePrototype(value, shadow, Set.prototype);
     seen.set(value, shadow);
-    for (const item of value.values()) {
-      shadow.add(transform(item));
+    for (const item of Set.prototype.values.call(value)) {
+      Set.prototype.add.call(shadow, transform(item));
     }
     copyOwnProperties(value, shadow, transform);
     return shadow;
   }
 
-  if (value instanceof Date) {
-    const shadow = new Date(value.getTime());
+  if (types.isDate(value)) {
+    const shadow = new Date(Date.prototype.getTime.call(value));
     restorePrototype(value, shadow, Date.prototype);
     seen.set(value, shadow);
     copyOwnProperties(value, shadow, transform);
     return shadow;
   }
 
-  if (value instanceof RegExp) {
-    const shadow = new RegExp(value.source, value.flags);
-    shadow.lastIndex = value.lastIndex;
+  if (types.isRegExp(value)) {
+    const shadow = new RegExp(readRegExpSource(value), readRegExpFlags(value));
+    shadow.lastIndex = (value as RegExp).lastIndex;
     restorePrototype(value, shadow, RegExp.prototype);
     seen.set(value, shadow);
     copyOwnProperties(value, shadow, transform, REGEXP_SKIP_KEYS);
     return shadow;
   }
 
-  if (value instanceof Error) {
+  if (types.isNativeError(value)) {
     const shadow = new Error(value.message);
     Object.setPrototypeOf(shadow, Object.getPrototypeOf(value) as object | null);
     seen.set(value, shadow);
@@ -375,7 +430,7 @@ const shadowValue = (
     return shadow;
   }
 
-  if (value instanceof WeakMap) {
+  if (types.isWeakMap(value)) {
     const shadow = new WeakMap<object, unknown>();
     restorePrototype(value, shadow, WeakMap.prototype);
     seen.set(value, shadow);
@@ -383,7 +438,7 @@ const shadowValue = (
     return shadow;
   }
 
-  if (value instanceof WeakSet) {
+  if (types.isWeakSet(value)) {
     const shadow = new WeakSet<object>();
     restorePrototype(value, shadow, WeakSet.prototype);
     seen.set(value, shadow);
@@ -522,7 +577,7 @@ const cloneValue = <T>(
     return copy as T;
   }
 
-  if (value instanceof WeakMap || value instanceof WeakSet) {
+  if (types.isWeakMap(value) || types.isWeakSet(value)) {
     return value;
   }
 
@@ -536,90 +591,127 @@ const cloneValue = <T>(
     return copy as unknown as T;
   }
 
-  if (value instanceof Date) {
-    const copy = new Date(value.getTime());
+  if (types.isDate(value)) {
+    const copy = new Date(Date.prototype.getTime.call(value));
     restorePrototype(value, copy, Date.prototype);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
     return copy as unknown as T;
   }
 
-  if (value instanceof RegExp) {
-    const copy = new RegExp(value.source, value.flags);
-    copy.lastIndex = value.lastIndex;
+  if (types.isRegExp(value)) {
+    const copy = new RegExp(readRegExpSource(value), readRegExpFlags(value));
+    copy.lastIndex = (value as RegExp).lastIndex;
     restorePrototype(value, copy, RegExp.prototype);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild, REGEXP_SKIP_KEYS);
     return copy as unknown as T;
   }
 
-  if (value instanceof Map) {
+  if (types.isMap(value)) {
     const copy = new Map<unknown, unknown>();
     restorePrototype(value, copy, Map.prototype);
     seen.set(value, copy);
-    for (const [k, v] of value.entries()) {
-      copy.set(cloneValue(k, seen, preserveReplayables), cloneValue(v, seen, preserveReplayables));
+    for (const [k, v] of Map.prototype.entries.call(value)) {
+      Map.prototype.set.call(copy, cloneValue(k, seen, preserveReplayables), cloneValue(v, seen, preserveReplayables));
     }
     copyOwnProperties(value, copy, cloneChild);
     return copy as unknown as T;
   }
 
-  if (value instanceof Set) {
+  if (types.isSet(value)) {
     const copy = new Set<unknown>();
     restorePrototype(value, copy, Set.prototype);
     seen.set(value, copy);
-    for (const v of value.values()) {
-      copy.add(cloneValue(v, seen, preserveReplayables));
+    for (const v of Set.prototype.values.call(value)) {
+      Set.prototype.add.call(copy, cloneValue(v, seen, preserveReplayables));
     }
     copyOwnProperties(value, copy, cloneChild);
     return copy as unknown as T;
   }
 
-  if (value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer)) {
-    // ArrayBuffer.slice invokes subclass species constructors. Copy native bytes into the base brand instead.
-    const length = new Uint8Array(value).byteLength;
-    const copy = value instanceof ArrayBuffer ? new ArrayBuffer(length) : new SharedArrayBuffer(length);
-    new Uint8Array(copy).set(new Uint8Array(value, 0, length));
-    restorePrototype(value, copy, Object.getPrototypeOf(copy) as object);
+  if (types.isArrayBuffer(value)) {
+    if (isDetachedArrayBuffer(value)) {
+      throw new TypeError("Cannot clone a detached ArrayBuffer");
+    }
+    const byteLength = readIntrinsic<number>(ArrayBuffer.prototype, "byteLength", value);
+    const ArrayBufferCtor = ArrayBuffer as new (
+      byteLength: number,
+      options?: { readonly maxByteLength?: number }
+    ) => ArrayBuffer;
+    const copy = isResizableArrayBuffer(value)
+      ? new ArrayBufferCtor(byteLength, { maxByteLength: readIntrinsic<number>(ArrayBuffer.prototype, "maxByteLength", value) })
+      : new ArrayBuffer(byteLength);
+    new Uint8Array(copy).set(new Uint8Array(value, 0, byteLength));
+    restorePrototype(value, copy, ArrayBuffer.prototype);
+    seen.set(value, copy);
+    copyOwnProperties(value, copy, cloneChild);
+    return copy as unknown as T;
+  }
+
+  if (types.isSharedArrayBuffer(value)) {
+    const byteLength = readIntrinsic<number>(SharedArrayBuffer.prototype, "byteLength", value);
+    const SharedArrayBufferCtor = SharedArrayBuffer as new (
+      byteLength: number,
+      options?: { readonly maxByteLength?: number }
+    ) => SharedArrayBuffer;
+    const copy = isGrowableSharedArrayBuffer(value)
+      ? new SharedArrayBufferCtor(byteLength, { maxByteLength: readIntrinsic<number>(SharedArrayBuffer.prototype, "maxByteLength", value) })
+      : new SharedArrayBuffer(byteLength);
+    new Uint8Array(copy).set(new Uint8Array(value, 0, byteLength));
+    restorePrototype(value, copy, SharedArrayBuffer.prototype);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
     return copy as unknown as T;
   }
 
   if (ArrayBuffer.isView(value)) {
-    const dataView = value instanceof DataView;
+    const dataView = types.isDataView(value);
     const viewPrototype = dataView ? DataView.prototype : Object.getPrototypeOf(Uint8Array.prototype) as object;
-    // Read native storage slots even if a subclass exposes different public getters.
     const intrinsic = <R>(key: PropertyKey): R =>
       Object.getOwnPropertyDescriptor(viewPrototype, key)!.get!.call(value) as R;
-    const bufferCopy = cloneValue(intrinsic<ArrayBufferLike>("buffer"), seen, preserveReplayables);
-    // The backing buffer's own properties may have already cloned this view through a cycle.
+    const sourceBuffer = intrinsic<ArrayBufferLike>("buffer");
+    const bufferCopy = cloneValue(sourceBuffer, seen, preserveReplayables);
     if (seen.has(value)) return seen.get(value) as T;
+    if (types.isArrayBuffer(sourceBuffer) && isResizableArrayBuffer(sourceBuffer)) {
+      const copy = cloneResizableArrayBufferView(value, sourceBuffer, bufferCopy as ArrayBuffer);
+      restorePrototype(value, copy, Object.getPrototypeOf(copy) as object);
+      seen.set(value, copy);
+      copyOwnProperties(value, copy, cloneChild);
+      return copy as unknown as T;
+    }
     const byteOffset = intrinsic<number>("byteOffset");
+    const lengthTracking =
+      types.isSharedArrayBuffer(sourceBuffer) &&
+      isGrowableSharedArrayBuffer(sourceBuffer) &&
+      isSharedViewLengthTracking(value);
     if (dataView) {
-      const copy = new DataView(bufferCopy, byteOffset, intrinsic<number>("byteLength"));
+      const copy = lengthTracking
+        ? new DataView(bufferCopy, byteOffset)
+        : new DataView(bufferCopy, byteOffset, intrinsic<number>("byteLength"));
       restorePrototype(value, copy, DataView.prototype);
       seen.set(value, copy);
       copyOwnProperties(value, copy, cloneChild);
       return copy as unknown as T;
     }
-    // Use the intrinsic typed-array brand, not a subclass constructor that may take unrelated arguments.
     const tag = intrinsic<unknown>(Symbol.toStringTag);
     const nativeConstructor: unknown = typeof tag === "string" ? Reflect.get(globalThis, tag) : undefined;
     if (typeof nativeConstructor !== "function") throw new TypeError("Cannot clone typed array without its native constructor");
     const TypedArray = nativeConstructor as new (
       buffer: ArrayBufferLike,
       byteOffset: number,
-      length: number
+      length?: number
     ) => ArrayBufferView;
-    const copy = new TypedArray(bufferCopy, byteOffset, intrinsic<number>("length"));
+    const copy = lengthTracking
+      ? new TypedArray(bufferCopy, byteOffset)
+      : new TypedArray(bufferCopy, byteOffset, intrinsic<number>("length"));
     restorePrototype(value, copy, Object.getPrototypeOf(copy) as object);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
     return copy as unknown as T;
   }
 
-  if (value instanceof Error) {
+  if (types.isNativeError(value)) {
     const copy = new Error(value.message);
     Object.setPrototypeOf(copy, Object.getPrototypeOf(value) as object | null);
     seen.set(value, copy);

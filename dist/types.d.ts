@@ -244,13 +244,13 @@ type ScenarioBaseOptions<Spec extends string, W> = {
 export type ScenarioOptions<Spec extends string, W, X, R, E extends WantBase<R>> = ({
     readonly arb: Arbitrary<X>;
     readonly cases?: never;
-    readonly run: (world: W, x: X) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
+    readonly run: (world: W, x: X, signal: AbortSignal) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
     readonly seed?: number | undefined;
     readonly want: (x: X) => WantResult<R, E>;
 } | {
     readonly arb?: never;
     readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
-    readonly run: (world: W, x: X) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
+    readonly run: (world: W, x: X, signal: AbortSignal) => (R & Evidence<R>) | PromiseLike<R & Evidence<R>>;
     readonly seed?: DisallowSeed<NoInfer<R>>;
     readonly want: (x: X) => WantResult<R, E>;
 } | {
@@ -263,13 +263,13 @@ export type ScenarioOptions<Spec extends string, W, X, R, E extends WantBase<R>>
 export type AsyncUnionScenarioOptions<Spec extends string, W, X, R, E extends ExactWantBase<Awaited<R>>> = ({
     readonly arb: Arbitrary<X>;
     readonly cases?: never;
-    readonly run: (world: W, x: X) => R & Evidence<Awaited<R>>;
+    readonly run: (world: W, x: X, signal: AbortSignal) => R & Evidence<Awaited<R>>;
     readonly seed?: number | undefined;
     readonly want: (x: X) => WantResult<Awaited<R>, E>;
 } | {
     readonly arb?: never;
     readonly cases: readonly [unknown, ...unknown[]] & readonly X[];
-    readonly run: (world: W, x: X) => R & Evidence<Awaited<R>>;
+    readonly run: (world: W, x: X, signal: AbortSignal) => R & Evidence<Awaited<R>>;
     readonly seed?: DisallowSeed<NoInfer<R>>;
     readonly want: (x: X) => WantResult<Awaited<R>, E>;
 } | {

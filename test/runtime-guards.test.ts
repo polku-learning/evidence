@@ -1,3 +1,4 @@
+import vm from "node:vm";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -852,18 +853,152 @@ property({
   }),
 });
 
+interface SyncTimeoutProbeCase {
+  readonly finishedMarker: string;
+  readonly label: string;
+  readonly testName: string;
+  readonly totalIterations: number;
+}
+
+const runSyncTimeoutProbe = (entry: SyncTimeoutProbeCase) => {
+  const root = path.resolve(import.meta.dirname, "..");
+  const vitestBin = path.join(root, "node_modules/.bin/vitest");
+  const res = spawnSync(
+    vitestBin,
+    [
+      "run",
+      "--config",
+      "test/fixtures/negative/vitest.fixture.config.ts",
+      "test/fixtures/negative/timeout-cancellation.spec.ts",
+      "-t",
+      entry.testName,
+    ],
+    { cwd: root, encoding: "utf8" }
+  );
+  const output = `${res.stdout ?? ""}${res.stderr ?? ""}`;
+  const marker = `PROBE_RESULT:${entry.label}:`;
+  const markerLine = output.split("\n").find((line) => line.includes(marker));
+  const parsed = markerLine
+    ? (JSON.parse(markerLine.slice(markerLine.indexOf(marker) + marker.length)) as { calls: number })
+    : { calls: -1 };
+  const spawnError = res.error !== undefined || res.status === null;
+  const exitCode = res.status ?? -1;
+  const started = parsed.calls > 0;
+  const stoppedEarly = parsed.calls > 0 && parsed.calls < entry.totalIterations;
+  const hasTimeoutError = /Test timed out|Time limit|interrupt/iu.test(output);
+  const finishedAllIterations = output.includes(entry.finishedMarker);
+  const hasMinDistinctError = output.includes("distinct arb inputs (minimum 20)");
+  const matchedTimeoutGuard =
+    !spawnError &&
+    exitCode === 1 &&
+    started &&
+    stoppedEarly &&
+    hasTimeoutError &&
+    !finishedAllIterations &&
+    !hasMinDistinctError;
+  return {
+    exitCode,
+    finishedAllIterations,
+    hasMinDistinctError,
+    hasTimeoutError,
+    matchedTimeoutGuard,
+    spawnError,
+    started,
+    stoppedEarly,
+  };
+};
+
 property({
   cases: [
     {
       finishedMarker: "SYNC_ARB_FINISHED_ALL:100",
+      label: "sync-arb",
       testName: "slow synchronous arb property stops at timeout",
+      totalIterations: 100,
     },
     {
       finishedMarker: "SYNC_CASES_FINISHED_ALL:20",
+      label: "sync-cases",
       testName: "slow synchronous cases property stops at timeout",
+      totalIterations: 20,
     },
   ],
   name: "interrupts slow synchronous property arb and cases loops at options.timeout",
+  run: (entry) => runSyncTimeoutProbe(entry),
+  spec: ["evidence.runtime.timeout-cancel-property"],
+  timeout: 30_000,
+  want: () => ({
+    exitCode: 1,
+    finishedAllIterations: false,
+    hasMinDistinctError: false,
+    hasTimeoutError: true,
+    matchedTimeoutGuard: true,
+    spawnError: false,
+    started: true,
+    stoppedEarly: true,
+  }),
+});
+
+property({
+  cases: [
+    {
+      finishedMarker: "SYNC_UNRELATED_NEVER",
+      label: "sync-unrelated-error",
+      testName: "sync property throwing unrelated error before timeout",
+      totalIterations: 4,
+    },
+    {
+      finishedMarker: "SYNC_CASES_FINISHED_ALL:20",
+      label: "sync-cases",
+      testName: "slow synchronous cases property stops at timeout",
+      totalIterations: 20,
+    },
+  ],
+  name: "rejects unrelated fixture exceptions in the synchronous timeout regression guard",
+  run: (entry) => {
+    const out = runSyncTimeoutProbe(entry);
+    return {
+      hasTimeoutError: out.hasTimeoutError,
+      label: entry.label,
+      matchedTimeoutGuard: out.matchedTimeoutGuard,
+      started: out.started,
+    };
+  },
+  spec: ["evidence.runtime.timeout-cancel-property.sensitivity"],
+  timeout: 30_000,
+  want: (entry) => ({
+    hasTimeoutError: entry.label === "sync-cases",
+    label: entry.label,
+    matchedTimeoutGuard: entry.label === "sync-cases",
+    started: true,
+  }),
+});
+
+property({
+  cases: [
+    {
+      expectExitZero: false,
+      expectWriteAfterClose: false,
+      expectWriteOk: false,
+      label: "inflight-read-then-write",
+      testName: "timed out async scenario aborts run signal before post-close write",
+    },
+    {
+      expectExitZero: false,
+      expectWriteAfterClose: false,
+      expectWriteOk: false,
+      label: "inflight-world-signal",
+      testName: "timed out async scenario aborts boundary signal before close so abandoned write is blocked",
+    },
+    {
+      expectExitZero: true,
+      expectWriteAfterClose: false,
+      expectWriteOk: true,
+      label: "inflight-control-success",
+      testName: "normal async scenario completes read and write before close",
+    },
+  ],
+  name: "cooperatively prevents post-close writes from timed-out async scenario continuations while preserving normal control",
   run: (entry) => {
     const root = path.resolve(import.meta.dirname, "..");
     const vitestBin = path.join(root, "node_modules/.bin/vitest");
@@ -880,18 +1015,75 @@ property({
       { cwd: root, encoding: "utf8" }
     );
     const output = `${res.stdout ?? ""}${res.stderr ?? ""}`;
+    const marker = `PROBE_RESULT:${entry.label}:`;
+    const markerLine = output.split("\n").find((line) => line.includes(marker));
+    const parsed = markerLine
+      ? (JSON.parse(markerLine.slice(markerLine.indexOf(marker) + marker.length)) as {
+          events: string[];
+          signalAbortedOnResume?: boolean;
+        })
+      : { events: [] };
     return {
       exitZero: res.status === 0,
-      finishedAllIterations: output.includes(entry.finishedMarker),
-      hasMinDistinctError: output.includes("distinct arb inputs (minimum 20)"),
+      hasClose: parsed.events.includes("close"),
+      hasReadStart: parsed.events.includes("read:start"),
+      hasWriteAfterClose: parsed.events.includes("write:after-close"),
+      hasWriteOk: parsed.events.includes("write:ok"),
+      label: entry.label,
     };
   },
-  spec: ["evidence.runtime.timeout-cancel-property"],
+  spec: ["evidence.runtime.inflight-cancel"],
   timeout: 30_000,
-  want: () => ({
-    exitZero: false,
-    finishedAllIterations: false,
-    hasMinDistinctError: false,
+  want: (entry) => ({
+    exitZero: entry.expectExitZero,
+    hasClose: true,
+    hasReadStart: true,
+    hasWriteAfterClose: entry.expectWriteAfterClose,
+    hasWriteOk: entry.expectWriteOk,
+    label: entry.label,
+  }),
+});
+
+property({
+  cases: ["same-realm", "foreign-realm"],
+  name: "rejects empty plain objects across realms while accepting populated records",
+  run: (realm) => {
+    const ctx = vm.createContext({});
+    const emptyObj = realm === "foreign-realm" ? vm.runInContext("({})", ctx) : {};
+    const populatedRun = realm === "foreign-realm" ? vm.runInContext("({ ok: 1 })", ctx) : { ok: 1 };
+    const populatedWant = realm === "foreign-realm" ? vm.runInContext("({ ok: 1 })", ctx) : { ok: 1 };
+    let emptyRunRejected = false;
+    let emptyWantRejected = false;
+    try {
+      assertEvidenceEqual(emptyObj, populatedWant);
+    } catch {
+      emptyRunRejected = true;
+    }
+    try {
+      assertEvidenceEqual(populatedRun, emptyObj);
+    } catch {
+      emptyWantRejected = true;
+    }
+    let populatedAccepted = false;
+    try {
+      assertEvidenceEqual(populatedRun, populatedWant);
+      populatedAccepted = true;
+    } catch {
+      populatedAccepted = false;
+    }
+    return {
+      emptyRunRejected,
+      emptyWantRejected,
+      populatedAccepted,
+      realm,
+    };
+  },
+  spec: ["evidence.runtime.cross-realm-empty"],
+  want: (realm) => ({
+    emptyRunRejected: true,
+    emptyWantRejected: true,
+    populatedAccepted: true,
+    realm,
   }),
 });
 

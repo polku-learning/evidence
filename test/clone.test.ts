@@ -1,3 +1,4 @@
+import vm from "node:vm";
 import { inspect } from "node:util";
 import * as fc from "fast-check";
 import { deepClone, prepareCase, stableKey } from "../src/compare.js";
@@ -1120,5 +1121,163 @@ scenario({
     asyncCmdShrunk: true,
     schedFailed: true,
     schedHasReplayReport: true,
+  }),
+});
+
+property({
+  cases: ["same-realm", "foreign-realm"],
+  name: "deepClone preserves native brands for same-realm and node:vm built-in containers",
+  run: (realm) => {
+    const ctx = vm.createContext({});
+    const dateVal = realm === "foreign-realm"
+      ? (vm.runInContext("new Date(1700000000000)", ctx) as Date)
+      : new Date(1700000000000);
+    const mapVal = realm === "foreign-realm"
+      ? (vm.runInContext('new Map([["k", { count: 1 }]])', ctx) as Map<string, { count: number }>)
+      : new Map<string, { count: number }>([["k", { count: 1 }]]);
+    const setVal = realm === "foreign-realm"
+      ? (vm.runInContext("new Set([10, 20])", ctx) as Set<number>)
+      : new Set<number>([10, 20]);
+    const reVal = realm === "foreign-realm"
+      ? (vm.runInContext("/abc/gi", ctx) as RegExp)
+      : /abc/gi;
+    const clonedDate = deepClone(dateVal);
+    const clonedMap = deepClone(mapVal);
+    const clonedSet = deepClone(setVal);
+    const clonedRe = deepClone(reVal);
+    clonedDate.setTime(0);
+    clonedMap.set("k", { count: 99 });
+    clonedSet.add(30);
+    return {
+      clonedDateMs: clonedDate.getTime(),
+      clonedMapCount: clonedMap.get("k")?.count ?? -1,
+      clonedReFlags: clonedRe.flags,
+      clonedReSource: clonedRe.source,
+      clonedSetHas30: clonedSet.has(30),
+      origDateMs: dateVal.getTime(),
+      origMapCount: mapVal.get("k")?.count ?? -1,
+      origSetHas30: setVal.has(30),
+    };
+  },
+  spec: ["evidence.clone.cross-realm"],
+  want: () => ({
+    clonedDateMs: 0,
+    clonedMapCount: 99,
+    clonedReFlags: "gi",
+    clonedReSource: "abc",
+    clonedSetHas30: true,
+    origDateMs: 1700000000000,
+    origMapCount: 1,
+    origSetHas30: false,
+  }),
+});
+
+property({
+  cases: ["fixed", "resizable"],
+  name: "deepClone preserves resizable ArrayBuffer capacity and length-tracking vs fixed views",
+  run: (mode) => {
+    const ArrayBufferCtor = ArrayBuffer as unknown as new (
+      byteLength: number,
+      options?: { readonly maxByteLength?: number }
+    ) => ArrayBuffer & { readonly maxByteLength: number; readonly resizable: boolean; resize(n: number): void };
+    const ab = mode === "resizable"
+      ? new ArrayBufferCtor(4, { maxByteLength: 16 })
+      : (new ArrayBuffer(4) as ArrayBuffer & { readonly maxByteLength: number; readonly resizable: boolean; resize(n: number): void });
+    new Uint8Array(ab).set([1, 2, 3, 4]);
+    const tracking = new Uint8Array(ab, 2);
+    const fixed = new Uint8Array(ab, 2, 2);
+    const dvTracking = new DataView(ab, 2);
+    const dvFixed = new DataView(ab, 2, 2);
+    const cloned = deepClone({ ab, dvFixed, dvTracking, fixed, tracking });
+    const clonedAb = cloned.ab as ArrayBuffer & {
+      readonly maxByteLength: number;
+      readonly resizable: boolean;
+      resize(n: number): void;
+    };
+    const beforeTracking = cloned.tracking.length;
+    const beforeFixed = cloned.fixed.length;
+    const beforeDvTracking = cloned.dvTracking.byteLength;
+    const beforeDvFixed = cloned.dvFixed.byteLength;
+    if (mode === "resizable") {
+      clonedAb.resize(10);
+    }
+    return {
+      afterDvFixed: cloned.dvFixed.byteLength,
+      afterDvTracking: cloned.dvTracking.byteLength,
+      afterFixed: cloned.fixed.length,
+      afterTracking: cloned.tracking.length,
+      beforeDvFixed,
+      beforeDvTracking,
+      beforeFixed,
+      beforeTracking,
+      isolatedFromOriginal: ab.byteLength === 4 && clonedAb !== ab,
+      maxByteLength: clonedAb.maxByteLength,
+      resizable: clonedAb.resizable,
+      sharedBacking: cloned.tracking.buffer === clonedAb && cloned.fixed.buffer === clonedAb && cloned.dvTracking.buffer === clonedAb,
+    };
+  },
+  spec: ["evidence.clone.resizable-buffer"],
+  want: (mode) => ({
+    afterDvFixed: 2,
+    afterDvTracking: mode === "resizable" ? 8 : 2,
+    afterFixed: 2,
+    afterTracking: mode === "resizable" ? 8 : 2,
+    beforeDvFixed: 2,
+    beforeDvTracking: 2,
+    beforeFixed: 2,
+    beforeTracking: 2,
+    isolatedFromOriginal: true,
+    maxByteLength: mode === "resizable" ? 16 : 4,
+    resizable: mode === "resizable",
+    sharedBacking: true,
+  }),
+});
+
+property({
+  cases: ["fixed", "growable"],
+  name: "deepClone preserves growable SharedArrayBuffer capacity and length-tracking vs fixed views",
+  run: (mode) => {
+    const SharedArrayBufferCtor = SharedArrayBuffer as unknown as new (
+      byteLength: number,
+      options?: { readonly maxByteLength?: number }
+    ) => SharedArrayBuffer & { readonly growable: boolean; readonly maxByteLength: number; grow(n: number): void };
+    const sab = mode === "growable"
+      ? new SharedArrayBufferCtor(4, { maxByteLength: 16 })
+      : (new SharedArrayBuffer(4) as SharedArrayBuffer & { readonly growable: boolean; readonly maxByteLength: number; grow(n: number): void });
+    new Uint8Array(sab).set([5, 6, 7, 8]);
+    const tracking = new Uint8Array(sab, 2);
+    const fixed = new Uint8Array(sab, 2, 2);
+    const dvTracking = new DataView(sab, 2);
+    const dvFixed = new DataView(sab, 2, 2);
+    const cloned = deepClone({ dvFixed, dvTracking, fixed, sab, tracking });
+    const clonedSab = cloned.sab as SharedArrayBuffer & {
+      readonly growable: boolean;
+      readonly maxByteLength: number;
+      grow(n: number): void;
+    };
+    if (mode === "growable") {
+      clonedSab.grow(10);
+    }
+    return {
+      afterDvFixed: cloned.dvFixed.byteLength,
+      afterDvTracking: cloned.dvTracking.byteLength,
+      afterFixed: cloned.fixed.length,
+      afterTracking: cloned.tracking.length,
+      growable: clonedSab.growable,
+      isolatedFromOriginal: sab.byteLength === 4 && clonedSab !== sab,
+      maxByteLength: clonedSab.maxByteLength,
+      sharedBacking: cloned.tracking.buffer === clonedSab && cloned.fixed.buffer === clonedSab && cloned.dvTracking.buffer === clonedSab,
+    };
+  },
+  spec: ["evidence.clone.growable-sab"],
+  want: (mode) => ({
+    afterDvFixed: 2,
+    afterDvTracking: mode === "growable" ? 8 : 2,
+    afterFixed: 2,
+    afterTracking: mode === "growable" ? 8 : 2,
+    growable: mode === "growable",
+    isolatedFromOriginal: true,
+    maxByteLength: mode === "growable" ? 16 : 4,
+    sharedBacking: true,
   }),
 });
