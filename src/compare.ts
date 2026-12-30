@@ -71,7 +71,6 @@ const containsNestedThenable = (root: unknown): boolean => {
     seen.add(value);
     // The caller has already checked the root then method; do not read it again.
     if (value !== root && getThenMethod(value) !== undefined) return true;
-    if (typeof value === "function") return false;
     if (types.isMap(value)) {
       for (const [k, v] of Map.prototype.entries.call(value)) {
         if (contains(k) || contains(v)) return true;

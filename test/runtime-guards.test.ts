@@ -1773,13 +1773,15 @@ property({
 property({
   cases: [
     "record", "array", "map-key", "map-value", "set-value", "cycle",
-    "foreign-map-key", "foreign-map-value", "foreign-set-value", "callable",
+    "foreign-map-key", "foreign-map-value", "foreign-set-value", "callable", "callable-data",
   ] as const,
   name: "rejects nested thenables in concrete evidence across native containers and realms",
   run: (kind) => {
     const pending = new Promise<number>(() => {});
     const callable = () => 1;
     const thenable = Object.assign(() => 1, { then() {} });
+    const pendingCallable = Object.assign(function () { return 1; }, { observation: { nested: pending } });
+    const concreteCallable = Object.assign(function () { return 1; }, { observation: { nested: 7 } });
     const ctx = vm.createContext({});
     const observation = (invalid: boolean): unknown => {
       const value = invalid ? pending : 1;
@@ -1806,6 +1808,7 @@ property({
           return vm.runInContext(expression, ctx);
         }
         case "callable": return invalid ? thenable : callable;
+        case "callable-data": return invalid ? pendingCallable : concreteCallable;
       }
     };
     const bad = () => ({ value: observation(true) });
