@@ -46,8 +46,19 @@ const isBuiltinObservable = (v) => types.isDate(v) || types.isRegExp(v) || types
 const enumerableOwnKeys = (v) => Reflect.ownKeys(v).filter((k) => Object.getOwnPropertyDescriptor(v, k)?.enumerable);
 const isInstanceWithoutOwnFields = (v) => !Array.isArray(v) && !isPlainObject(v) && enumerableOwnKeys(v).length === 0;
 const isOpaqueInstance = (v) => isInstanceWithoutOwnFields(v) && !isBuiltinObservable(v);
-export const mayHaveOpaqueInputState = (v) => typeof v === "object" && v !== null && isInstanceWithoutOwnFields(v) &&
+const mayHaveOpaqueInputState = (v) => typeof v === "object" && v !== null && isInstanceWithoutOwnFields(v) &&
     (!isBuiltinObservable(v) || fc.hasCloneMethod(v));
+export const sameFiniteInput = (a, b) => {
+    if (Object.is(a, b))
+        return true;
+    if (mayHaveOpaqueInputState(a) && mayHaveOpaqueInputState(b))
+        return false;
+    if (!isDeepStrictEqual(a, b))
+        return false;
+    return typeof a === "object" && a !== null && typeof b === "object" && b !== null
+        ? isDeepStrictEqual(Object.getOwnPropertyDescriptors(a), Object.getOwnPropertyDescriptors(b))
+        : true;
+};
 const containsOpaqueInstance = (root) => {
     const seen = new WeakSet();
     const walk = (value) => {

@@ -3,8 +3,7 @@ import { afterAll, test } from "vitest";
 import type { TestContext } from "vitest";
 import { arb, type Arb } from "./arb.js";
 import { type BoundaryLease, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
-import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, mayHaveOpaqueInputState, prepareCase, stableKey, suppressRejection } from "./compare.js";
-import { isDeepStrictEqual } from "node:util";
+import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, prepareCase, sameFiniteInput, stableKey, suppressRejection } from "./compare.js";
 import { validateHeader } from "./types.js";
 import type {
   AsyncUnionScenarioOptions, Evidence, ExactWantBase, Immutable, NoExtraKeys, NonBlankSpec, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, ValidSpec, ValidSpecArgs, WantBase,
@@ -173,10 +172,7 @@ const runProperty = <Spec extends string, X, R, E extends WantBase<R>>(
     if (cases.length < 2) throw new RangeError("property() cases requires at least 2 items");
     for (let i = 0; i < cases.length; i += 1) {
       for (let j = i + 1; j < cases.length; j += 1) {
-        const a = cases[i];
-        const b = cases[j];
-        const opaquePair = a !== b && mayHaveOpaqueInputState(a) && mayHaveOpaqueInputState(b);
-        if (!opaquePair && isDeepStrictEqual(a, b)) throw new RangeError("property() cases requires at least 2 distinct inputs");
+        if (sameFiniteInput(cases[i], cases[j])) throw new RangeError("property() cases requires at least 2 distinct inputs");
       }
     }
     addTest(

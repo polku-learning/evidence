@@ -2560,7 +2560,7 @@ property({
 });
 
 property({
-  cases: ["date", "map", "set", "null-prototype", "array"] as const,
+  cases: ["date", "map", "set", "null-prototype", "array", "map-own-data"] as const,
   name: "rejects duplicate-only finite cases for ordinary observable native and record values",
   run: (kind) => {
     const make = () => {
@@ -2570,6 +2570,7 @@ property({
         case "set": return new Set([3]);
         case "null-prototype": return Object.create(null) as Record<string, never>;
         case "array": return [];
+        case "map-own-data": return Object.defineProperty(new Map([["x", 1]]), "tag", { value: 1, enumerable: false });
       }
     };
     return {

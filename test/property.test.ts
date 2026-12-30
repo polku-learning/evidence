@@ -374,6 +374,23 @@ type _AssertImmutableNestedMoney = Assert<
   >
 >;
 
+const mapWithTag = (tag: number) => Object.defineProperty(
+  new Map([["x", 1]]), "tag", { value: tag, enumerable: false }
+);
+const readMapTag = (input: Map<string, number>): number => {
+  const tag: unknown = Object.getOwnPropertyDescriptor(input, "tag")?.value;
+  if (typeof tag !== "number") throw new Error("Missing map tag");
+  return tag;
+};
+
+property({
+  cases: [mapWithTag(1), mapWithTag(2)],
+  name: "accepts distinct retained own data on ordinary native finite inputs",
+  run: (input) => ({ tag: readMapTag(input) }),
+  spec: ["evidence.prop.native"],
+  want: (input) => ({ tag: readMapTag(input) }),
+});
+
 property({
   cases: [new Date(0), new Date(1)],
   name: "accepts two distinct ordinary native finite inputs",

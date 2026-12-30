@@ -59,9 +59,17 @@ const isInstanceWithoutOwnFields = (v: object): boolean =>
   !Array.isArray(v) && !isPlainObject(v) && enumerableOwnKeys(v).length === 0;
 const isOpaqueInstance = (v: object): boolean =>
   isInstanceWithoutOwnFields(v) && !isBuiltinObservable(v);
-export const mayHaveOpaqueInputState = (v: unknown): boolean =>
+const mayHaveOpaqueInputState = (v: unknown): boolean =>
   typeof v === "object" && v !== null && isInstanceWithoutOwnFields(v) &&
   (!isBuiltinObservable(v) || fc.hasCloneMethod(v));
+export const sameFiniteInput = (a: unknown, b: unknown): boolean => {
+  if (Object.is(a, b)) return true;
+  if (mayHaveOpaqueInputState(a) && mayHaveOpaqueInputState(b)) return false;
+  if (!isDeepStrictEqual(a, b)) return false;
+  return typeof a === "object" && a !== null && typeof b === "object" && b !== null
+    ? isDeepStrictEqual(Object.getOwnPropertyDescriptors(a), Object.getOwnPropertyDescriptors(b))
+    : true;
+};
 const containsOpaqueInstance = (root: unknown): boolean => {
   const seen = new WeakSet<object>();
   const walk = (value: unknown): boolean => {
