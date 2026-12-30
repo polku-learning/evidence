@@ -863,12 +863,10 @@ const buildUrlOwners = (root) => {
             for (const item of Set.prototype.values.call(value))
                 walk(item);
         }
-        else {
-            for (const key of Reflect.ownKeys(value)) {
-                const desc = Object.getOwnPropertyDescriptor(value, key);
-                if (desc && "value" in desc)
-                    walk(desc.value);
-            }
+        for (const key of Reflect.ownKeys(value)) {
+            const desc = Object.getOwnPropertyDescriptor(value, key);
+            if (desc && "value" in desc)
+                walk(desc.value);
         }
     };
     walk(root);

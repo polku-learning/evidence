@@ -894,7 +894,7 @@ const buildUrlOwners = (root: unknown): WeakMap<object, object> => {
     if (value instanceof URL) { owners.set(value.searchParams, value); walk(value.searchParams); }
     if (types.isMap(value)) { for (const [k, v] of Map.prototype.entries.call(value)) { walk(k); walk(v); } }
     else if (types.isSet(value)) { for (const item of Set.prototype.values.call(value)) walk(item); }
-    else { for (const key of Reflect.ownKeys(value)) { const desc = Object.getOwnPropertyDescriptor(value, key); if (desc && "value" in desc) walk(desc.value); } }
+    for (const key of Reflect.ownKeys(value)) { const desc = Object.getOwnPropertyDescriptor(value, key); if (desc && "value" in desc) walk(desc.value); }
   };
   walk(root);
   return owners;

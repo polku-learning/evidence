@@ -2517,6 +2517,36 @@ property({
   want: () => ({ forwardLinked: true, reverseLinked: true, originalUntouched: true, standalone: true }),
 });
 
+const linkedCollectionOwner = (kind: "map" | "set", paramsFirst: boolean) => {
+  const url = new URL("https://example.test/?q=old");
+  const container = Object.assign(
+    kind === "map" ? new Map([["x", 3]]) : new Set([3]),
+    { url }
+  );
+  return paramsFirst
+    ? { kind, paramsFirst, params: url.searchParams, container }
+    : { kind, paramsFirst, container, params: url.searchParams };
+};
+
+property({
+  cases: [
+    linkedCollectionOwner("map", true),
+    linkedCollectionOwner("map", false),
+    linkedCollectionOwner("set", true),
+    linkedCollectionOwner("set", false),
+  ],
+  name: "preserves linked URL owners in added Map and Set fields regardless of discovery order",
+  run: (input) => {
+    input.params.set("q", "new");
+    return {
+      same: input.params === input.container.url.searchParams,
+      query: input.container.url.searchParams.get("q"),
+    };
+  },
+  spec: ["evidence.runtime.url-params-link"],
+  want: () => ({ same: true, query: "new" }),
+});
+
 property({
   cases: [1, 2],
   name: "evaluates want before run so shared mutation cannot change expected",
