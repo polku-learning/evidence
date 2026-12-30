@@ -1452,6 +1452,17 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
     fixture: "variadic-tuple-positions.ts",
   },
   {
+    expectedCode: "TS2322",
+    expectedLine: 8,
+    expectedMessage: "is not assignable to type 'never'.",
+    extraDiagnostics: [
+      { code: "TS2322", line: 9, message: "is not assignable to type 'never'." },
+      { code: "TS2322", line: 10, message: "is not assignable to type 'never'." },
+      { code: "TS2322", line: 11, message: "is not assignable to type 'never'." },
+    ],
+    fixture: "variadic-tuple-extra-position.ts",
+  },
+  {
     expectedCode: "TS2554",
     expectedLine: 3,
     expectedMessage: "Expected 1 arguments, but got 0.",

@@ -1,0 +1,11 @@
+import { property } from "../../../src/index.js";
+type Head = { label: string };
+type Detail = { label: string; count: number };
+type Prefix = readonly [Head, ...Detail[]];
+type Suffix = readonly [...Detail[], Head];
+type Optional = readonly [Head?, ...Detail[]];
+type Both = readonly [Head, ...Detail[], Head];
+property({ cases: [1,2], name: "fixed prefix", run: (n): Prefix => [{label:"header"},{label:"line",count:n}], spec: ["tuple"], want: n => [{label:"header",count:0},{label:"line",count:n}] as const });
+property({ cases: [1,2], name: "fixed suffix", run: (n): Suffix => [{label:"line",count:n},{label:"footer"}], spec: ["tuple"], want: n => [{label:"line",count:n},{label:"footer",count:0}] as const });
+property({ cases: [1,2], name: "optional prefix", run: (n): { rows: Optional } => ({rows:[{label:"header"},{label:"line",count:n}]}), spec: ["tuple"], want: n => ({rows:[{label:"header",count:0},{label:"line",count:n}]} as const) });
+property({ cases: [1,2], name: "both fixed ends", run: (n): Both => [{label:"header"},{label:"line",count:n},{label:"footer"}], spec: ["tuple"], want: n => [{label:"header"},{label:"line",count:n},{label:"footer",count:0}] as const });

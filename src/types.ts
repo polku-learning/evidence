@@ -435,6 +435,24 @@ type CheckArrayElement<R, E, Seen> = [NoExtraKeysCheck<R, E, Seen>] extends [nev
 
 type CollectionFields<T, BaseKeys extends PropertyKey> = Pick<T, Exclude<keyof T, BaseKeys>>;
 type ArrayBaseKeys = keyof unknown[] | `${number}`;
+// Compare the known positional elements of a variadic tuple before its open rest.
+// A field permitted by a rest element is not thereby permitted at a fixed end.
+type VariadicTupleFailures<R extends readonly unknown[], E extends readonly unknown[], Seen> =
+  E extends readonly []
+    ? never
+    : "0" extends keyof R
+      ? R extends readonly [unknown?, ...infer RT]
+        ? "0" extends keyof E
+          ? E extends readonly [unknown?, ...infer ET]
+            ? NoExtraKeysCheck<R[0], E[0], Seen> | VariadicTupleFailures<RT, ET, Seen>
+            : never
+          : NoExtraKeysCheck<R[0], E[0], Seen> | NoExtraKeysCheck<RT[number], E[number], Seen>
+        : never
+      : R extends readonly [...infer RT, infer RL]
+        ? E extends readonly [...infer ET, infer EL]
+          ? NoExtraKeysCheck<RL, EL, Seen> | VariadicTupleFailures<RT, ET, Seen>
+          : NoExtraKeysCheck<RL, E[number], Seen> | NoExtraKeysCheck<RT[number], E[number], Seen>
+        : NoExtraKeysCheck<R[number], E[number], Seen>;
 
 type CheckArrayPair<
   R,
@@ -444,15 +462,15 @@ type CheckArrayPair<
   ? never
   : R extends readonly unknown[]
     ? [NoExtraKeysCheck<CollectionFields<R, ArrayBaseKeys>, CollectionFields<E, ArrayBaseKeys>, Seen>] extends [never]
-      ? number extends E["length"]
-        ? CheckArrayElement<R[number], E[number], Seen>
-        : number extends R["length"]
-          ? CheckArrayElement<R[number], E[number], Seen>
-          : [TupleFailure<R, E, Seen>] extends [never]
-            ? [TupleMissingRequiredKeys<R, E>] extends [never]
-              ? never
-              : [never]
-            : [{ readonly [K in keyof E]: K extends keyof R ? NoExtraKeysImpl<R[K], E[K], Seen> : never }]
+      ? number extends E["length"] | R["length"]
+        ? true extends IsTuple<R>
+          ? [VariadicTupleFailures<R, E, Seen>] extends [never] ? never : [never]
+          : CheckArrayElement<R[number], E[number], Seen>
+        : [TupleFailure<R, E, Seen>] extends [never]
+          ? [TupleMissingRequiredKeys<R, E>] extends [never]
+            ? never
+            : [never]
+          : [{ readonly [K in keyof E]: K extends keyof R ? NoExtraKeysImpl<R[K], E[K], Seen> : never }]
       : [never]
     : [never];
 
