@@ -42,6 +42,41 @@ const isPlainObject = (v) => {
         ctor.prototype === p &&
         Function.prototype.toString.call(ctor) === "function Object() { [native code] }");
 };
+const isBuiltinObservable = (v) => types.isDate(v) || types.isRegExp(v) || types.isMap(v) || types.isSet(v) || types.isWeakMap(v) || types.isWeakSet(v) || types.isNativeError(v) || types.isArrayBuffer(v) || types.isSharedArrayBuffer(v) || ArrayBuffer.isView(v) || (v instanceof URL) || (v instanceof URLSearchParams) || types.isNumberObject(v) || types.isStringObject(v) || types.isBooleanObject(v) || types.isSymbolObject(v) || types.isBigIntObject(v);
+const enumerableOwnKeys = (v) => Reflect.ownKeys(v).filter((k) => Object.getOwnPropertyDescriptor(v, k)?.enumerable);
+const containsOpaqueInstance = (root) => {
+    const seen = new WeakSet();
+    const walk = (value) => {
+        if (value === null || typeof value !== "object")
+            return false;
+        if (seen.has(value))
+            return false;
+        seen.add(value);
+        if (Array.isArray(value))
+            return enumerableOwnKeys(value).some((key) => walk(value[key]));
+        if (types.isMap(value)) {
+            for (const [k, val] of Map.prototype.entries.call(value))
+                if (walk(k) || walk(val))
+                    return true;
+            return false;
+        }
+        if (types.isSet(value)) {
+            for (const item of Set.prototype.values.call(value))
+                if (walk(item))
+                    return true;
+            return false;
+        }
+        if (!isPlainObject(value) && !isBuiltinObservable(value) && enumerableOwnKeys(value).length === 0)
+            return true;
+        for (const key of Reflect.ownKeys(value)) {
+            const desc = Object.getOwnPropertyDescriptor(value, key);
+            if (desc && "value" in desc && walk(desc.value))
+                return true;
+        }
+        return false;
+    };
+    return walk(root);
+};
 const hasObservedElement = (arr) => {
     for (const key of Object.keys(arr)) {
         const idx = Number(key);
@@ -87,6 +122,8 @@ const assertValidEvidenceShape = (v, phase) => {
     if (containsNestedThenable(v)) {
         throw new SyncOnlyError(phase === "want" ? "want() must be synchronous" : "run() must be synchronous");
     }
+    if (containsOpaqueInstance(v))
+        throw new Error(phase === "run" ? MISSING_RUN_EVIDENCE : MISSING_WANT_EVIDENCE);
     const msg = phase === "run" ? MISSING_RUN_EVIDENCE : MISSING_WANT_EVIDENCE;
     if (v === undefined ||
         v === null ||
@@ -444,10 +481,9 @@ export const stableKey = (v) => {
     if (isScheduler(v)) {
         return `Scheduler#${getSchedulerId(v)}`;
     }
-    const target = typeof v === "object" && v !== null && hasNestedScheduler(v)
-        ? shadowValue(v, collectSchedulerAncestors(v), new WeakMap())
-        : v;
-    return inspect(target, { compact: true, depth: null, maxArrayLength: Infinity, maxStringLength: Infinity, sorted: true });
+    const hasScheduler = typeof v === "object" && v !== null && hasNestedScheduler(v);
+    const target = hasScheduler ? shadowValue(v, collectSchedulerAncestors(v), new WeakMap()) : v;
+    return inspect(target, { compact: true, customInspect: hasScheduler, depth: null, maxArrayLength: Infinity, maxStringLength: Infinity, sorted: true });
 };
 const enterPair = (seen, actual, expected) => {
     let expectedSet = seen.get(actual);
@@ -473,12 +509,26 @@ const collectDiffs = (actual, expected, path, out, seen = new WeakMap()) => {
         try {
             const n = Math.max(actual.length, expected.length);
             for (let i = 0; i < n; i += 1) {
-                if (i >= actual.length)
+                const hasActual = Object.hasOwn(actual, i);
+                const hasExpected = Object.hasOwn(expected, i);
+                if (!hasActual && hasExpected)
                     out.push(`  ${path}[${i}]: missing (expected ${inline(expected[i])})`);
-                else if (i >= expected.length)
+                else if (hasActual && !hasExpected)
                     out.push(`  ${path}[${i}]: extra ${inline(actual[i])}`);
-                else
+                else if (hasActual && hasExpected)
                     collectDiffs(actual[i], expected[i], `${path}[${i}]`, out, seen);
+            }
+            const extraKeys = new Set([...enumerableOwnKeys(actual), ...enumerableOwnKeys(expected)]);
+            for (const k of extraKeys) {
+                if (typeof k === "string" && (k === "length" || (/^\d+$/.test(k) && Number(k) < Math.max(actual.length, expected.length))))
+                    continue;
+                const next = `${path}[${String(k)}]`;
+                if (!Object.hasOwn(actual, k))
+                    out.push(`  ${next}: missing (expected ${inline(expected[k])})`);
+                else if (!Object.hasOwn(expected, k))
+                    out.push(`  ${next}: extra ${inline(actual[k])}`);
+                else
+                    collectDiffs(actual[k], expected[k], next, out, seen);
             }
         }
         finally {
@@ -494,8 +544,9 @@ const collectDiffs = (actual, expected, path, out, seen = new WeakMap()) => {
             return;
         }
         try {
-            for (const k of [...new Set([...Object.keys(expected), ...Object.keys(actual)])].sort()) {
-                const next = path === "$" ? `.${k}` : `${path}.${k}`;
+            const keys = [...new Set([...enumerableOwnKeys(expected), ...enumerableOwnKeys(actual)])].sort((a, b) => String(a).localeCompare(String(b)));
+            for (const k of keys) {
+                const next = typeof k === "symbol" ? `${path}[${String(k)}]` : (path === "$" ? `.${k}` : `${path}.${k}`);
                 if (!Object.hasOwn(actual, k))
                     out.push(`  ${next}: missing (expected ${inline(expected[k])})`);
                 else if (!Object.hasOwn(expected, k))
@@ -539,7 +590,7 @@ export const assertEvidenceEqual = (actual, expected, input) => {
     err.showDiff = true;
     throw err;
 };
-const cloneValue = (value, seen, preserveReplayables = false) => {
+const cloneValue = (value, seen, preserveReplayables = false, urlOwners = new WeakMap()) => {
     if (value === null || typeof value !== "object")
         return value;
     if (seen.has(value))
@@ -556,7 +607,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
     if (types.isWeakMap(value) || types.isWeakSet(value)) {
         return value;
     }
-    const cloneChild = (v) => cloneValue(v, seen, preserveReplayables);
+    const cloneChild = (v) => cloneValue(v, seen, preserveReplayables, urlOwners);
     if (Array.isArray(value)) {
         const copy = new Array(value.length);
         restorePrototype(value, copy, Array.prototype);
@@ -586,7 +637,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
         restorePrototype(value, copy, Map.prototype);
         seen.set(value, copy);
         for (const [k, v] of Map.prototype.entries.call(value)) {
-            Map.prototype.set.call(copy, cloneValue(k, seen, preserveReplayables), cloneValue(v, seen, preserveReplayables));
+            Map.prototype.set.call(copy, cloneValue(k, seen, preserveReplayables, urlOwners), cloneValue(v, seen, preserveReplayables, urlOwners));
         }
         copyOwnProperties(value, copy, cloneChild);
         preserveIntegrity(value, copy);
@@ -597,7 +648,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
         restorePrototype(value, copy, Set.prototype);
         seen.set(value, copy);
         for (const v of Set.prototype.values.call(value)) {
-            Set.prototype.add.call(copy, cloneValue(v, seen, preserveReplayables));
+            Set.prototype.add.call(copy, cloneValue(v, seen, preserveReplayables, urlOwners));
         }
         copyOwnProperties(value, copy, cloneChild);
         preserveIntegrity(value, copy);
@@ -637,7 +688,7 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
         const viewPrototype = dataView ? DataView.prototype : Object.getPrototypeOf(Uint8Array.prototype);
         const intrinsic = (key) => Object.getOwnPropertyDescriptor(viewPrototype, key).get.call(value);
         const sourceBuffer = intrinsic("buffer");
-        const bufferCopy = cloneValue(sourceBuffer, seen, preserveReplayables);
+        const bufferCopy = cloneValue(sourceBuffer, seen, preserveReplayables, urlOwners);
         if (seen.has(value))
             return seen.get(value);
         if (types.isArrayBuffer(sourceBuffer) && isResizableArrayBuffer(sourceBuffer)) {
@@ -688,11 +739,19 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
         const copy = new URL(value.href);
         restorePrototype(value, copy, URL.prototype);
         seen.set(value, copy);
+        seen.set(value.searchParams, copy.searchParams);
         copyOwnProperties(value, copy, cloneChild);
         preserveIntegrity(value, copy);
         return copy;
     }
     if (value instanceof URLSearchParams) {
+        const owner = urlOwners.get(value);
+        if (owner && seen.has(owner))
+            return seen.get(owner).searchParams;
+        if (owner) {
+            const ownerCopy = cloneValue(owner, seen, preserveReplayables, urlOwners);
+            return ownerCopy.searchParams;
+        }
         const copy = new URLSearchParams(value);
         restorePrototype(value, copy, URLSearchParams.prototype);
         seen.set(value, copy);
@@ -714,12 +773,45 @@ const cloneValue = (value, seen, preserveReplayables = false) => {
     preserveIntegrity(value, copy);
     return copy;
 };
-export const deepClone = (value) => cloneValue(value, new WeakMap());
+const buildUrlOwners = (root) => {
+    const owners = new WeakMap();
+    const seen = new WeakSet();
+    const walk = (value) => {
+        if (value === null || typeof value !== "object" || seen.has(value))
+            return;
+        seen.add(value);
+        if (value instanceof URL) {
+            owners.set(value.searchParams, value);
+            walk(value.searchParams);
+        }
+        if (types.isMap(value)) {
+            for (const [k, v] of Map.prototype.entries.call(value)) {
+                walk(k);
+                walk(v);
+            }
+        }
+        else if (types.isSet(value)) {
+            for (const item of Set.prototype.values.call(value))
+                walk(item);
+        }
+        else {
+            for (const key of Reflect.ownKeys(value)) {
+                const desc = Object.getOwnPropertyDescriptor(value, key);
+                if (desc && "value" in desc)
+                    walk(desc.value);
+            }
+        }
+    };
+    walk(root);
+    return owners;
+};
+export const deepClone = (value) => cloneValue(value, new WeakMap(), false, buildUrlOwners(value));
 export const prepareCase = (input, want, source) => {
-    const sample = cloneValue(input, new WeakMap(), source === "arb");
-    const expectedInput = deepClone(input);
+    const owners = buildUrlOwners(input);
+    const sample = cloneValue(input, new WeakMap(), source === "arb", owners);
+    const expected = want(cloneValue(input, new WeakMap(), false, owners));
     return {
         sample,
-        check: (actual) => assertEvidenceEqual(actual, want(expectedInput), input),
+        check: (actual) => assertEvidenceEqual(actual, expected, input),
     };
 };

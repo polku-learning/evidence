@@ -402,7 +402,8 @@ function runWalk<Spec extends string, R, E extends WantBase<Awaited<R>> & ExactW
     title,
     async ({ page }: { readonly page: Page }, testInfo: TestInfo): Promise<void> => {
       const ctx: WalkContext = { dom, page, testInfo: createWalkTestInfo(testInfo) };
-      assertEvidenceEqual(await options.run(ctx), options.want());
+      const expected = options.want();
+      assertEvidenceEqual(await options.run(ctx), expected);
     },
     options.timeout,
     options.caller ?? defaultCaller,

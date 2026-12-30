@@ -6,7 +6,7 @@ import { stripVTControlCharacters } from "node:util";
 import { beforeAll, describe } from "vitest";
 
 import { enterBoundary, getController, leaveBoundary } from "../src/boundary-store.js";
-import { assertEvidenceEqual, assertValidEvidence, stableKey } from "../src/compare.js";
+import { assertEvidenceEqual, assertValidEvidence, deepClone, prepareCase, stableKey } from "../src/compare.js";
 import { mintRuntimeBoundary } from "../src/harness.js";
 import type { ValidSpec } from "../src/harness.js";
 import { arb, property, scenario } from "../src/index.js";
@@ -2442,4 +2442,142 @@ scenario({
   run: (world) => ({ id: world.id }),
   spec: ["evidence.runtime.captured-open"],
   want: () => ({ id: 1 }),
+});
+property({
+  cases: [1, 2],
+  name: "reports symbol and array presence differences in mismatch diagnostics",
+  run: (n) => {
+    const tag = Symbol("tag");
+    const symMsg = captureMessage(() => assertEvidenceEqual({ id: n, [tag]: "wrong" }, { id: n + 1, [tag]: "right" }));
+    const sparseMsg = captureMessage(() => assertEvidenceEqual([, undefined], [undefined, undefined]));
+    const extraMsg = captureMessage(() => assertEvidenceEqual([1, 2], [1]));
+    return {
+      hasSymbolDiff: symMsg.includes(`[${String(tag)}]`),
+      hasIdDiff: symMsg.includes(`  .id: expected ${n + 1}, received ${n}`),
+      hasSparseDiff: sparseMsg.includes("  $[0]: missing"),
+      hasExtraDiff: extraMsg.includes("  $[1]: extra"),
+      equalControl: captureMessage(() => assertEvidenceEqual([1, undefined], [1, undefined])) === "",
+    };
+  },
+  spec: ["evidence.runtime.diff-symbol-array"],
+  want: () => ({ hasSymbolDiff: true, hasIdDiff: true, hasSparseDiff: true, hasExtraDiff: true, equalControl: true }),
+});
+
+property({
+  cases: [1, 2],
+  name: "distinguishes custom-inspect values by semantic value",
+  run: () => {
+    class Quantity {
+      readonly n: number;
+      constructor(n: number) { this.n = n; }
+      [Symbol.for("nodejs.util.inspect.custom")]() { return "Quantity"; }
+    }
+    return { distinct: new Set([stableKey(new Quantity(1)), stableKey(new Quantity(2))]).size, duplicate: new Set([stableKey(new Quantity(1)), stableKey(new Quantity(1))]).size };
+  },
+  spec: ["evidence.runtime.stable-key-custom-inspect"],
+  want: () => ({ distinct: 2, duplicate: 1 }),
+});
+
+property({
+  cases: [1, 2],
+  name: "rejects opaque private-only evidence",
+  run: (n) => {
+    class Hidden {
+      #value: number;
+      constructor(v: number) { this.#value = v; }
+      read() { return this.#value; }
+    }
+    return {
+      top: captureMessage(() => assertEvidenceEqual(new Hidden(n), new Hidden(n))) !== "",
+      nested: captureMessage(() => assertEvidenceEqual({ h: new Hidden(n) }, { h: new Hidden(n) })) !== "",
+      publicControl: captureMessage(() => assertEvidenceEqual({ v: n }, { v: n })) === "",
+    };
+  },
+  spec: ["evidence.runtime.opaque-private"],
+  want: () => ({ top: true, nested: true, publicControl: true }),
+});
+
+property({
+  cases: [1, 2],
+  name: "preserves URL and owned URLSearchParams link in clones",
+  run: () => {
+    const urlA = new URL("https://example.test/?q=old");
+    const forward = deepClone({ url: urlA, params: urlA.searchParams });
+    const urlB = new URL("https://example.test/?q=old");
+    const reverse = deepClone({ params: urlB.searchParams, url: urlB });
+    forward.params.set("q", "new");
+    return {
+      forwardLinked: forward.params === forward.url.searchParams,
+      reverseLinked: reverse.params === reverse.url.searchParams,
+      originalUntouched: urlA.searchParams.get("q") === "old",
+      standalone: deepClone(new URLSearchParams("q=old")).get("q") === "old",
+    };
+  },
+  spec: ["evidence.runtime.url-params-link"],
+  want: () => ({ forwardLinked: true, reverseLinked: true, originalUntouched: true, standalone: true }),
+});
+
+property({
+  cases: [1, 2],
+  name: "evaluates want before run so shared mutation cannot change expected",
+  run: (n) => {
+    let seen = 0;
+    const prepared = prepareCase(n, () => ({ n: seen }), "cases");
+    seen = n + 99;
+    return { passesWithPreRunExpected: captureMessage(() => prepared.check({ n: 0 })) === "" };
+  },
+  spec: ["evidence.runtime.want-before-run"],
+  want: () => ({ passesWithPreRunExpected: true }),
+});
+
+property({
+  cases: [1, 2],
+  name: "rejects duplicate-only finite cases",
+  run: () => ({
+    message: captureMessage(() => property({ cases: ["same", "same"], name: "duplicate-only", run: (x) => ({ value: x }), spec: ["evidence.runtime.duplicate-cases"], want: (x) => ({ value: x }) })),
+  }),
+  spec: ["evidence.runtime.duplicate-only"],
+  want: () => ({ message: 'property() cases requires at least 2 distinct inputs' }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "serializes close after timed-out lease before opening next boundary",
+  run: async () => {
+    const events: string[] = [];
+    let resolveFirst: ((w: { readonly id: number }) => void) | undefined;
+    let releaseClose: (() => void) | undefined;
+    let openCount = 0;
+    const target = mintRuntimeBoundary({
+      close: async (world: { readonly id: number }) => {
+        events.push(`close${world.id}:start`);
+        if (world.id === 1) await new Promise<void>((resolve) => { releaseClose = resolve; });
+        events.push(`close${world.id}:end`);
+      },
+      kind: "close-barrier-after-timeout",
+      open: () => {
+        openCount += 1;
+        const id = openCount;
+        events.push(`open${id}:start`);
+        if (id === 1) return new Promise<{ readonly id: number }>((resolve) => { resolveFirst = resolve; });
+        return Promise.resolve({ id });
+      },
+    });
+    const ctrl = getController(target, "close-barrier-after-timeout");
+    const lease1 = enterBoundary(ctrl);
+    await Promise.resolve();
+    const leaving1 = leaveBoundary(ctrl, lease1);
+    events.push("leave1");
+    resolveFirst?.({ id: 1 });
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    const lease2 = enterBoundary(ctrl);
+    events.push("enter2");
+    releaseClose?.();
+    await leaving1;
+    await lease2.ready;
+    await leaveBoundary(ctrl, lease2);
+    return { events, openCount };
+  },
+  spec: ["evidence.runtime.close-barrier"],
+  want: () => ({ events: ["open1:start", "leave1", "close1:start", "enter2", "close1:end", "open2:start", "close2:start", "close2:end"], openCount: 2 }),
 });
