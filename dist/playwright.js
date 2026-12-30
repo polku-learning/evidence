@@ -1,42 +1,126 @@
 import { createRequire } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { assertEvidenceEqual, prepareCase } from "./compare.js";
 import { validateHeader } from "./types.js";
+const CURRENT_FILE = fileURLToPath(import.meta.url);
 const localRequire = createRequire(import.meta.url);
-const playwrightByCwd = new Map();
+const playwrightByContext = new Map();
+const WINDOWS_DRIVE_PATH_RE = /^[A-Za-z]:[\\/]/;
+const WINDOWS_UNC_PATH_RE = /^\\\\[^\\]+[\\/][^\\]+/;
+const isWindowsPath = (value) => WINDOWS_DRIVE_PATH_RE.test(value) || WINDOWS_UNC_PATH_RE.test(value);
+const getCallerDir = (callerFile) => isWindowsPath(callerFile) ? path.win32.dirname(callerFile) : path.dirname(callerFile);
+const normalizeCallerFileName = (fileName) => {
+    if (typeof fileName !== "string" || fileName.length === 0)
+        return undefined;
+    let candidate = fileName;
+    if (candidate.startsWith("file://")) {
+        try {
+            candidate = fileURLToPath(candidate);
+        }
+        catch {
+            return undefined;
+        }
+    }
+    if (candidate.length === 0 || candidate.includes("\0"))
+        return undefined;
+    if (candidate.startsWith("node:") || candidate.startsWith("/@id/") || candidate.startsWith("/@vite/")) {
+        return undefined;
+    }
+    if (candidate.startsWith("/") || isWindowsPath(candidate)) {
+        return candidate;
+    }
+    return undefined;
+};
+const captureCallerFile = (caller, fallback = runWalk) => {
+    const captureStackTrace = Error.captureStackTrace;
+    if (typeof captureStackTrace !== "function")
+        return undefined;
+    const currentPrepare = Error.prepareStackTrace;
+    const currentLimit = Error.stackTraceLimit;
+    Error.prepareStackTrace = (_error, frames) => frames;
+    const getFrames = (anchor, limit) => {
+        Error.stackTraceLimit = limit;
+        const tempObj = {};
+        captureStackTrace(tempObj, anchor);
+        return Array.isArray(tempObj.stack) ? tempObj.stack : [];
+    };
+    try {
+        if (caller !== undefined) {
+            const callerFrames = getFrames(caller, 1);
+            if (callerFrames.length > 0) {
+                return normalizeCallerFileName(callerFrames[0]?.getFileName());
+            }
+        }
+        const fallbackFrames = getFrames(fallback, 10);
+        for (const frame of fallbackFrames) {
+            const fileName = normalizeCallerFileName(frame.getFileName());
+            if (fileName === CURRENT_FILE)
+                continue;
+            return fileName;
+        }
+        return undefined;
+    }
+    finally {
+        Error.prepareStackTrace = currentPrepare;
+        Error.stackTraceLimit = currentLimit;
+    }
+};
 const isModuleNotFound = (err) => typeof err === "object" && err !== null && "code" in err && err.code === "MODULE_NOT_FOUND";
-const loadPlaywright = () => {
+const loadPlaywright = (callerFile) => {
     const cwd = process.cwd();
-    const cached = playwrightByCwd.get(cwd);
+    const callerDir = callerFile !== undefined ? getCallerDir(callerFile) : undefined;
+    const cacheKey = `${callerDir ?? ""}\0${cwd}`;
+    const cached = playwrightByContext.get(cacheKey);
     if (cached !== undefined)
         return cached;
-    const cwdRequire = createRequire(path.join(cwd, "package.json"));
-    let resolvedPath;
-    try {
-        resolvedPath = cwdRequire.resolve("@playwright/test");
-    }
-    catch (err) {
-        if (!isModuleNotFound(err))
-            throw err;
-    }
-    let resolved;
-    if (resolvedPath !== undefined) {
-        resolved = cwdRequire(resolvedPath);
-    }
-    else {
-        let localResolved;
+    if (callerFile !== undefined) {
+        const callerRequire = createRequire(callerFile);
+        let callerResolvedPath;
         try {
-            localResolved = localRequire.resolve("@playwright/test");
+            callerResolvedPath = callerRequire.resolve("@playwright/test");
         }
         catch (err) {
-            if (isModuleNotFound(err)) {
-                throw new Error('Failed to resolve "@playwright/test" from the current working directory or @polku/evidence install path. Install "@playwright/test" to use walk().', { cause: err });
-            }
-            throw err;
+            if (!isModuleNotFound(err))
+                throw err;
         }
-        resolved = localRequire(localResolved);
+        if (callerResolvedPath !== undefined) {
+            const resolved = callerRequire(callerResolvedPath);
+            playwrightByContext.set(cacheKey, resolved);
+            return resolved;
+        }
     }
-    playwrightByCwd.set(cwd, resolved);
+    if (callerDir === undefined || callerDir !== cwd) {
+        const cwdRequire = createRequire(path.join(cwd, "package.json"));
+        let cwdResolvedPath;
+        try {
+            cwdResolvedPath = cwdRequire.resolve("@playwright/test");
+        }
+        catch (err) {
+            if (!isModuleNotFound(err))
+                throw err;
+        }
+        if (cwdResolvedPath !== undefined) {
+            const resolved = cwdRequire(cwdResolvedPath);
+            playwrightByContext.set(cacheKey, resolved);
+            return resolved;
+        }
+    }
+    let localResolvedPath;
+    try {
+        localResolvedPath = localRequire.resolve("@playwright/test");
+    }
+    catch (err) {
+        if (isModuleNotFound(err)) {
+            const searched = callerFile !== undefined
+                ? `calling spec file (${callerFile}), current working directory (${cwd}), or @polku/evidence install path`
+                : `current working directory (${cwd}) or @polku/evidence install path`;
+            throw new Error(`Failed to resolve "@playwright/test" from the ${searched}. Install "@playwright/test" to use walk().`, { cause: err });
+        }
+        throw err;
+    }
+    const resolved = localRequire(localResolvedPath);
+    playwrightByContext.set(cacheKey, resolved);
     return resolved;
 };
 function registerPlaywrightTest(pw, title, fn, timeout, caller, fallback = registerPlaywrightTest) {
@@ -97,7 +181,8 @@ function runWalk(options, defaultCaller) {
     if ("cases" in options && options.cases !== undefined && options.cases.length === 0) {
         throw new RangeError("walk() cases requires at least 1 item");
     }
-    const pw = loadPlaywright();
+    const callerFile = captureCallerFile(options.caller ?? defaultCaller, runWalk);
+    const pw = loadPlaywright(callerFile);
     const dom = (target, messageOrOptions) => {
         if (messageOrOptions === undefined)
             return pw.expect(target);

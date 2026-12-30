@@ -85,6 +85,11 @@ const setupStubPlaywright = (dir: string): void => {
 const loadStubModule = (dir: string): StubPlaywrightModule =>
   createRequire(path.join(dir, "package.json"))("@playwright/test") as StubPlaywrightModule;
 
+const walkFromEval = new Function(
+  "walkFn",
+  "return function walkFromEval(options) { return walkFn(options); };"
+)(walk) as typeof walk;
+
 const captureSyncError = (fn: () => void): { readonly message: string; readonly name: string } => {
   try {
     fn();
@@ -197,7 +202,7 @@ scenario({
       let observedSameTestInfo = false;
       let domResults: string[] = [];
 
-      walk({
+      walkFromEval({
         name: "  single walk test  ",
         run: async ({ dom, page, testInfo }) => {
           observedSamePage = page === (fakePage as unknown);
@@ -254,7 +259,7 @@ scenario({
       const stub = loadStubModule(dir);
       const visited: string[] = [];
 
-      walk({
+      walkFromEval({
         cases: ["/first", "/second", "/third"],
         name: "iterates cases",
         run: async (_ctx, route) => {
@@ -323,14 +328,14 @@ scenario({
 
       if (item.kind === "single") {
         const actualStatus: number = 500;
-        walk({
+        walkFromEval({
           name: "single mismatch",
           run: () => ({ status: actualStatus }),
           spec: ["evidence.playwright.diff"],
           want: () => ({ status: 200 }),
         });
       } else {
-        walk({
+        walkFromEval({
           cases: ["/ok", "/broken"],
           name: "cases mismatch",
           run: (_ctx, route) => ({ status: route === "/ok" ? 200 : 404 }),
@@ -359,5 +364,95 @@ scenario({
     hasDiff: true,
     hasInput: item.kind === "cases",
     kind: item.kind,
+  }),
+});
+
+scenario({
+  boundary: playwrightRuntimeBoundary,
+  cases: [
+    { kind: "single" as const },
+    { kind: "cases" as const },
+  ],
+  name: "rejects one-shot throwingThenable returned from walk() want() with SyncOnlyError without re-reading or unhandled rejection",
+  run: async (_world, item) =>
+    withTempCwd(setupStubPlaywright, async (dir) => {
+      const stub = loadStubModule(dir);
+      let wantCalls = 0;
+      let thenAccess = 0;
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown): void => {
+        unhandled.push(reason);
+      };
+      process.on("unhandledRejection", onUnhandled);
+      const createThrowingThenable = (): unknown => ({
+        get then() {
+          thenAccess += 1;
+          if (thenAccess === 1) {
+            return () => {
+              throw new Error("then threw");
+            };
+          }
+          throw new Error("getter threw");
+        },
+      });
+      try {
+        if (item.kind === "single") {
+          walk({
+            name: "single throwing thenable want",
+            run: () => ({ value: 1 }),
+            spec: ["evidence.playwright.sync-only"],
+            want: (() => {
+              wantCalls += 1;
+              return createThrowingThenable();
+            }) as unknown as () => { readonly value: number },
+          });
+        } else {
+          walk({
+            cases: [1],
+            name: "cases throwing thenable want",
+            run: (_ctx, n) => ({ value: n }),
+            spec: ["evidence.playwright.sync-only"],
+            want: ((_n: number) => {
+              wantCalls += 1;
+              return createThrowingThenable();
+            }) as unknown as (n: number) => { readonly value: number },
+          });
+        }
+
+        const entry = stub.registered[0];
+        if (!entry) {
+          return {
+            errorMessage: "",
+            errorName: "",
+            kind: item.kind,
+            thenAccess,
+            unhandledCount: unhandled.length,
+            wantCalls,
+          };
+        }
+        const err = await captureAsyncError(() =>
+          entry.fn({ page: {} }, { setTimeout: () => {} })
+        );
+        await new Promise((resolve) => setImmediate(resolve));
+        return {
+          errorMessage: err.message,
+          errorName: err.name,
+          kind: item.kind,
+          thenAccess,
+          unhandledCount: unhandled.length,
+          wantCalls,
+        };
+      } finally {
+        process.off("unhandledRejection", onUnhandled);
+      }
+    }),
+  spec: ["evidence.playwright.sync-only"],
+  want: (item) => ({
+    errorMessage: "want() must be synchronous",
+    errorName: "TypeError",
+    kind: item.kind,
+    thenAccess: 1,
+    unhandledCount: 0,
+    wantCalls: 1,
   }),
 });

@@ -378,3 +378,43 @@ customDialect.scenario({
   spec: ["dialect.thenable"],
   want: () => ({ tag: "thenable" }),
 });
+
+const pre: (expectTruthy: boolean) => asserts expectTruthy = arb.pre;
+
+scenario({
+  arb: arb.integer({ max: 200, min: 1 }),
+  boundary: memoryBoundary,
+  name: "records distinct inputs across arb.pre rejections in scenario run",
+  run: async (world, n) => {
+    pre(n % 2 === 0);
+    return {
+      openCount: world.openCalls(),
+      stored: await world.put(`pre-run-${n}`, n / 2),
+    };
+  },
+  seed: 42,
+  spec: ["evidence.scenario.arb.pre.run"],
+  want: (n) => ({
+    openCount: 1,
+    stored: n / 2,
+  }),
+});
+
+scenario({
+  arb: arb.integer({ max: 200, min: 1 }),
+  boundary: memoryBoundary,
+  name: "records distinct inputs across arb.pre rejections in scenario want",
+  run: async (world, n) => ({
+    openCount: world.openCalls(),
+    stored: await world.put(`pre-want-${n}`, n / 2),
+  }),
+  seed: 42,
+  spec: ["evidence.scenario.arb.pre.want"],
+  want: (n) => {
+    pre(n % 2 === 0);
+    return {
+      openCount: 1,
+      stored: n / 2,
+    };
+  },
+});

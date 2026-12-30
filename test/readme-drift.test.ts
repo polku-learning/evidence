@@ -233,25 +233,90 @@ const peerCases = asAtLeastTwo(
   "peerDependencies in package.json"
 );
 
+const parseDocumentedPeerRanges = (markdown: string): ReadonlyMap<string, string> => {
+  const peers = new Map<string, string>();
+  const peerLinePattern = /^\s*-\s+`([^`]+)`:\s+`([^`]+)`/gmu;
+  for (const match of markdown.matchAll(peerLinePattern)) {
+    const pkgName = match[1];
+    const range = match[2];
+    if (pkgName && range) {
+      peers.set(pkgName, range);
+    }
+  }
+  return peers;
+};
+
+const parseDocumentedEntrypointExports = (
+  markdown: string
+): ReadonlyMap<string, ReadonlySet<string>> => {
+  const byEntrypoint = new Map<string, Set<string>>();
+  const addSymbols = (entrypoint: string, cell: string): void => {
+    let bucket = byEntrypoint.get(entrypoint);
+    if (!bucket) {
+      bucket = new Set<string>();
+      byEntrypoint.set(entrypoint, bucket);
+    }
+    for (const match of cell.matchAll(/`([A-Za-z_$][A-Za-z0-9_$]*)`/gu)) {
+      if (match[1]) bucket.add(match[1]);
+    }
+  };
+
+  // Runtime exports table: | `@polku/evidence` | `property`, `scenario`, ... | ... |
+  const tableRowPattern = /^\|\s*`(@polku\/evidence(?:\/[a-z-]+)?)`\s*\|([^|]+)\|/gmu;
+  for (const match of markdown.matchAll(tableRowPattern)) {
+    if (match[1] && match[2]) addSymbols(match[1], match[2]);
+  }
+
+  // Exported types list: - `@polku/evidence/harness`: `AsyncUnionBoundaryOptions`, ...
+  const typesLinePattern = /^\s*-\s+`(@polku\/evidence(?:\/[a-z-]+)?)`:\s+(.+)$/gmu;
+  for (const match of markdown.matchAll(typesLinePattern)) {
+    if (match[1] && match[2]) addSymbols(match[1], match[2]);
+  }
+
+  return byEntrypoint;
+};
+
+const checkPeerDrift = (
+  markdown: string,
+  pkgName: string,
+  range: string,
+  moduleType: string | undefined
+): readonly string[] => {
+  const missing: string[] = [];
+  const documentedPeers = parseDocumentedPeerRanges(markdown);
+  const documentedRange = documentedPeers.get(pkgName);
+  if (documentedRange === undefined) {
+    missing.push(`missing peer package "${pkgName}" with range`);
+  } else if (documentedRange !== range) {
+    missing.push(
+      `peer "${pkgName}" range mismatch: documented "${documentedRange}", expected "${range}"`
+    );
+  }
+  if (moduleType === "module" && !markdown.includes('"type": "module"')) {
+    missing.push('missing ESM "type": "module" requirement');
+  }
+  return missing;
+};
+
+const checkEntrypointExportsDrift = (
+  markdown: string,
+  specifier: string,
+  exported: readonly string[]
+): { readonly extra: readonly string[]; readonly missing: readonly string[] } => {
+  const documented = parseDocumentedEntrypointExports(markdown).get(specifier) ?? new Set<string>();
+  const exportedSet = new Set(exported);
+  const missing = exported.filter((sym) => !documented.has(sym));
+  const extra = [...documented].filter((sym) => !exportedSet.has(sym)).sort();
+  return { extra, missing };
+};
+
 property({
   cases: peerCases,
-  name: "documents exact package.json peerDependency ranges and ESM module format in README.md",
-  run: ([pkgName, range]) => {
-    const missing: string[] = [];
-    if (!readmeText.includes(pkgName)) {
-      missing.push(`missing peer package "${pkgName}"`);
-    }
-    if (!readmeText.includes(range)) {
-      missing.push(`missing exact peer range "${range}" for "${pkgName}"`);
-    }
-    if (pkg.type === "module" && !readmeText.includes('"type": "module"')) {
-      missing.push('missing ESM "type": "module" requirement');
-    }
-    return {
-      missing,
-      peer: `${pkgName}@${range}`,
-    };
-  },
+  name: "documents exact package.json peerDependency ranges paired to each package in README.md",
+  run: ([pkgName, range]) => ({
+    missing: checkPeerDrift(readmeText, pkgName, range, pkg.type),
+    peer: `${pkgName}@${range}`,
+  }),
   spec: ["evidence.docs.manifest"],
   want: ([pkgName, range]) => ({
     missing: [],
@@ -259,35 +324,96 @@ property({
   }),
 });
 
-const ENTRYPOINTS: readonly [string, string, ...string[]] = [
-  "src/index.ts",
-  "src/harness.ts",
-  "src/playwright.ts",
+interface EntrypointSpec {
+  readonly relPath: string;
+  readonly specifier: string;
+}
+
+const ENTRYPOINTS: readonly [EntrypointSpec, EntrypointSpec, ...EntrypointSpec[]] = [
+  { relPath: "src/index.ts", specifier: "@polku/evidence" },
+  { relPath: "src/harness.ts", specifier: "@polku/evidence/harness" },
+  { relPath: "src/playwright.ts", specifier: "@polku/evidence/playwright" },
 ];
 
 property({
   cases: ENTRYPOINTS,
-  name: "documents every exported symbol from src/index.ts, src/harness.ts, and src/playwright.ts",
-  run: (relPath) => {
+  name: "documents every exported symbol under its exact entrypoint in README.md",
+  run: ({ relPath, specifier }) => {
     const source = fs.readFileSync(path.join(ROOT, relPath), "utf8");
     const exported = extractExportedSymbols(source);
-    const missing = exported.filter((sym) => !readmeText.includes(`\`${sym}\``));
+    const { extra, missing } = checkEntrypointExportsDrift(readmeText, specifier, exported);
     return {
       entrypoint: relPath,
       exportedCount: exported.length,
+      extra,
       missing,
     };
   },
   spec: ["evidence.docs.exports"],
-  want: (relPath) => {
+  want: ({ relPath }) => {
     const source = fs.readFileSync(path.join(ROOT, relPath), "utf8");
     const exported = extractExportedSymbols(source);
     return {
       entrypoint: relPath,
       exportedCount: exported.length,
+      extra: [],
       missing: [],
     };
   },
+});
+
+property({
+  cases: ["swapped-peer-ranges", "misattributed-export"],
+  name: "rejects swapped peer ranges and exports moved to the wrong entrypoint",
+  run: (mutation) => {
+    if (mutation === "swapped-peer-ranges") {
+      const vitestRange = pkg.peerDependencies?.vitest ?? "";
+      const pwRange = pkg.peerDependencies?.["@playwright/test"] ?? "";
+      const mutated = readmeText
+        .replace(`\`vitest\`: \`${vitestRange}\``, `\`vitest\`: \`__SWAP_PW__\``)
+        .replace(`\`@playwright/test\`: \`${pwRange}\``, `\`@playwright/test\`: \`${vitestRange}\``)
+        .replace("__SWAP_PW__", pwRange);
+      const vitestIssues = checkPeerDrift(mutated, "vitest", vitestRange, pkg.type);
+      const pwIssues = checkPeerDrift(mutated, "@playwright/test", pwRange, pkg.type);
+      return {
+        detected: vitestIssues.length > 0 && pwIssues.length > 0,
+        mutation,
+      };
+    }
+    const mutated = readmeText
+      .replace("`AsyncUnionBoundaryOptions`, ", "")
+      .replace(
+        "- `@polku/evidence/playwright`: ",
+        "- `@polku/evidence/playwright`: `AsyncUnionBoundaryOptions`, "
+      );
+    const harnessExported = extractExportedSymbols(
+      fs.readFileSync(path.join(ROOT, "src/harness.ts"), "utf8")
+    );
+    const pwExported = extractExportedSymbols(
+      fs.readFileSync(path.join(ROOT, "src/playwright.ts"), "utf8")
+    );
+    const harnessDrift = checkEntrypointExportsDrift(
+      mutated,
+      "@polku/evidence/harness",
+      harnessExported
+    );
+    const pwDrift = checkEntrypointExportsDrift(
+      mutated,
+      "@polku/evidence/playwright",
+      pwExported
+    );
+    return {
+      detected:
+        harnessDrift.missing.includes("AsyncUnionBoundaryOptions") &&
+        pwDrift.extra.includes("AsyncUnionBoundaryOptions"),
+      mutation,
+    };
+  },
+  spec: ["evidence.docs.drift-sensitivity"],
+  want: (mutation) => ({
+    detected: true,
+    mutation,
+  }),
 });
 
 const indexSource = fs.readFileSync(path.join(ROOT, "src/index.ts"), "utf8");

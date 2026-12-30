@@ -8,11 +8,27 @@ const MISSING_WANT_EVIDENCE =
 
 export class SyncOnlyError extends TypeError {}
 
+const getThenMethod = (v: unknown): ((...args: unknown[]) => unknown) | undefined => {
+  if ((typeof v !== "object" && typeof v !== "function") || v === null || !("then" in v)) {
+    return undefined;
+  }
+  const then = (v as { then?: unknown }).then;
+  return typeof then === "function" ? (then as (...args: unknown[]) => unknown) : undefined;
+};
+
 export const isPromiseLike = (v: unknown): v is PromiseLike<unknown> =>
-  (typeof v === "object" || typeof v === "function") &&
-  v !== null &&
-  "then" in v &&
-  typeof (v as { then?: unknown }).then === "function";
+  getThenMethod(v) !== undefined;
+
+const suppressRejectionWithThen = (
+  value: unknown,
+  then: (...args: unknown[]) => unknown
+): void => {
+  try {
+    Reflect.apply(then, value, [undefined, () => {}]);
+  } catch {
+    // Ignore custom thenables whose `then` method throws.
+  }
+};
 
 export const suppressRejection = (value: PromiseLike<unknown>): void => {
   try {
@@ -28,13 +44,7 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => {
   return p === Object.prototype || p === null;
 };
 
-export const assertValidEvidence = (v: unknown, phase: "run" | "want"): void => {
-  if (isPromiseLike(v)) {
-    suppressRejection(v);
-    throw new SyncOnlyError(
-      phase === "want" ? "want() must be synchronous" : "run() must be synchronous"
-    );
-  }
+const assertValidEvidenceShape = (v: unknown, phase: "run" | "want"): void => {
   const msg = phase === "run" ? MISSING_RUN_EVIDENCE : MISSING_WANT_EVIDENCE;
   if (
     v === undefined ||
@@ -49,12 +59,30 @@ export const assertValidEvidence = (v: unknown, phase: "run" | "want"): void => 
   }
 };
 
+export const assertValidEvidence = (v: unknown, phase: "run" | "want"): void => {
+  const then = getThenMethod(v);
+  if (then !== undefined) {
+    suppressRejectionWithThen(v, then);
+    throw new SyncOnlyError(
+      phase === "want" ? "want() must be synchronous" : "run() must be synchronous"
+    );
+  }
+  assertValidEvidenceShape(v, phase);
+};
+
 const show = (v: unknown): string => inspect(v, { compact: false, depth: null, sorted: true });
 const inline = (v: unknown): string => inspect(v, { compact: true, depth: 3, sorted: true });
 const schedulerIds = new WeakMap<object, number>();
 let nextSchedulerId = 0;
 
-const isScheduler = (v: unknown): v is object =>
+interface SchedulerLike {
+  [fc.cloneMethod]: () => unknown;
+  report: (...args: never[]) => unknown;
+  schedule: (...args: never[]) => unknown;
+  waitAll: (...args: never[]) => unknown;
+}
+
+const isScheduler = (v: unknown): v is SchedulerLike =>
   typeof v === "object" &&
   v !== null &&
   fc.hasCloneMethod(v) &&
@@ -62,16 +90,265 @@ const isScheduler = (v: unknown): v is object =>
   typeof (v as { waitAll?: unknown }).waitAll === "function" &&
   typeof (v as { report?: unknown }).report === "function";
 
+const ARRAY_SKIP_KEYS = new Set<PropertyKey>(["length"]);
+const REGEXP_SKIP_KEYS = new Set<PropertyKey>(["lastIndex"]);
+
+const restorePrototype = (source: object, target: object, baseProto: object): void => {
+  const proto: unknown = Object.getPrototypeOf(source);
+  if (proto !== baseProto) {
+    Object.setPrototypeOf(target, proto as object | null);
+  }
+};
+
+const copyOwnProperties = (
+  source: object,
+  target: object,
+  transform: (value: unknown) => unknown,
+  skip?: ReadonlySet<PropertyKey>
+): void => {
+  for (const key of Reflect.ownKeys(source)) {
+    if (skip?.has(key)) continue;
+    const existing = Object.getOwnPropertyDescriptor(target, key);
+    if (existing && !existing.configurable) continue;
+    const desc = Object.getOwnPropertyDescriptor(source, key);
+    if (!desc) continue;
+    if ("value" in desc) {
+      Object.defineProperty(target, key, {
+        ...desc,
+        value: transform(desc.value),
+      });
+    } else {
+      Object.defineProperty(target, key, desc);
+    }
+  }
+};
+
+const getSchedulerId = (scheduler: object): number => {
+  let id = schedulerIds.get(scheduler);
+  if (id === undefined) {
+    id = nextSchedulerId += 1;
+    schedulerIds.set(scheduler, id);
+  }
+  return id;
+};
+
+const createSchedulerSentinel = (scheduler: object): object => {
+  const label = `Scheduler#${getSchedulerId(scheduler)}`;
+  return {
+    [inspect.custom]: () => label,
+  };
+};
+
+const forEachObjectChild = (obj: object, visit: (child: object) => void): void => {
+  if (obj instanceof Map) {
+    for (const [k, val] of obj.entries()) {
+      if (typeof k === "object" && k !== null) visit(k);
+      if (typeof val === "object" && val !== null) visit(val);
+    }
+  } else if (obj instanceof Set) {
+    for (const item of obj.values()) {
+      if (typeof item === "object" && item !== null) visit(item);
+    }
+  }
+  for (const key of Reflect.ownKeys(obj)) {
+    const desc = Object.getOwnPropertyDescriptor(obj, key);
+    if (desc && "value" in desc && typeof desc.value === "object" && desc.value !== null) {
+      visit(desc.value);
+    }
+  }
+};
+
+const hasNestedScheduler = (root: object): boolean => {
+  const seen = new Set<object>([root]);
+  const stack: object[] = [root];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current) continue;
+    let found = false;
+    forEachObjectChild(current, (child) => {
+      if (found) return;
+      if (isScheduler(child)) {
+        found = true;
+        return;
+      }
+      if (!seen.has(child)) {
+        seen.add(child);
+        stack.push(child);
+      }
+    });
+    if (found) return true;
+  }
+  return false;
+};
+
+const collectSchedulerAncestors = (root: object): Set<object> => {
+  const parents = new Map<object, object[]>();
+  const seen = new Set<object>([root]);
+  const stack: object[] = [root];
+  const schedulers: object[] = [];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current) continue;
+    forEachObjectChild(current, (child) => {
+      let list = parents.get(child);
+      if (!list) {
+        list = [];
+        parents.set(child, list);
+      }
+      list.push(current);
+      if (isScheduler(child)) {
+        if (!seen.has(child)) {
+          seen.add(child);
+          schedulers.push(child);
+        }
+        return;
+      }
+      if (!seen.has(child)) {
+        seen.add(child);
+        stack.push(child);
+      }
+    });
+  }
+
+  const ancestors = new Set<object>();
+  const queue: object[] = [...schedulers];
+  while (queue.length > 0) {
+    const node = queue.pop();
+    if (!node) continue;
+    const nodeParents = parents.get(node);
+    if (!nodeParents) continue;
+    for (const parent of nodeParents) {
+      if (!ancestors.has(parent)) {
+        ancestors.add(parent);
+        queue.push(parent);
+      }
+    }
+  }
+  return ancestors;
+};
+
+const shadowValue = (
+  value: unknown,
+  ancestors: ReadonlySet<object>,
+  seen: WeakMap<object, object>
+): unknown => {
+  if (value === null || typeof value !== "object") return value;
+  const cached = seen.get(value);
+  if (cached !== undefined) return cached;
+
+  if (isScheduler(value)) {
+    const sentinel = createSchedulerSentinel(value);
+    seen.set(value, sentinel);
+    return sentinel;
+  }
+
+  if (!ancestors.has(value)) return value;
+
+  const transform = (v: unknown): unknown => shadowValue(v, ancestors, seen);
+
+  if (Array.isArray(value)) {
+    const shadow: unknown[] = new Array(value.length);
+    restorePrototype(value, shadow, Array.prototype);
+    seen.set(value, shadow);
+    copyOwnProperties(value, shadow, transform, ARRAY_SKIP_KEYS);
+    return shadow;
+  }
+
+  if (value instanceof Map) {
+    const shadow = new Map<unknown, unknown>();
+    restorePrototype(value, shadow, Map.prototype);
+    seen.set(value, shadow);
+    for (const [k, v] of value.entries()) {
+      shadow.set(transform(k), transform(v));
+    }
+    copyOwnProperties(value, shadow, transform);
+    return shadow;
+  }
+
+  if (value instanceof Set) {
+    const shadow = new Set<unknown>();
+    restorePrototype(value, shadow, Set.prototype);
+    seen.set(value, shadow);
+    for (const item of value.values()) {
+      shadow.add(transform(item));
+    }
+    copyOwnProperties(value, shadow, transform);
+    return shadow;
+  }
+
+  if (value instanceof Date) {
+    const shadow = new Date(value.getTime());
+    restorePrototype(value, shadow, Date.prototype);
+    seen.set(value, shadow);
+    copyOwnProperties(value, shadow, transform);
+    return shadow;
+  }
+
+  if (value instanceof RegExp) {
+    const shadow = new RegExp(value.source, value.flags);
+    shadow.lastIndex = value.lastIndex;
+    restorePrototype(value, shadow, RegExp.prototype);
+    seen.set(value, shadow);
+    copyOwnProperties(value, shadow, transform, REGEXP_SKIP_KEYS);
+    return shadow;
+  }
+
+  if (value instanceof Error) {
+    const shadow = new Error(value.message);
+    Object.setPrototypeOf(shadow, Object.getPrototypeOf(value) as object | null);
+    seen.set(value, shadow);
+    copyOwnProperties(value, shadow, transform);
+    return shadow;
+  }
+
+  if (value instanceof URL) {
+    const shadow = new URL(value.href);
+    restorePrototype(value, shadow, URL.prototype);
+    seen.set(value, shadow);
+    copyOwnProperties(value, shadow, transform);
+    return shadow;
+  }
+
+  if (value instanceof URLSearchParams) {
+    const shadow = new URLSearchParams(value);
+    restorePrototype(value, shadow, URLSearchParams.prototype);
+    seen.set(value, shadow);
+    copyOwnProperties(value, shadow, transform);
+    return shadow;
+  }
+
+  if (value instanceof WeakMap) {
+    const shadow = new WeakMap<object, unknown>();
+    restorePrototype(value, shadow, WeakMap.prototype);
+    seen.set(value, shadow);
+    copyOwnProperties(value, shadow, transform);
+    return shadow;
+  }
+
+  if (value instanceof WeakSet) {
+    const shadow = new WeakSet<object>();
+    restorePrototype(value, shadow, WeakSet.prototype);
+    seen.set(value, shadow);
+    copyOwnProperties(value, shadow, transform);
+    return shadow;
+  }
+
+  const shadow = Object.create(Object.getPrototypeOf(value) as object | null) as object;
+  seen.set(value, shadow);
+  copyOwnProperties(value, shadow, transform);
+  return shadow;
+};
+
 export const stableKey = (v: unknown): string => {
   if (isScheduler(v)) {
-    let id = schedulerIds.get(v);
-    if (id === undefined) {
-      id = nextSchedulerId += 1;
-      schedulerIds.set(v, id);
-    }
-    return `Scheduler#${id}`;
+    return `Scheduler#${getSchedulerId(v)}`;
   }
-  return inspect(v, { compact: true, depth: null, maxArrayLength: Infinity, maxStringLength: Infinity, sorted: true });
+  const target =
+    typeof v === "object" && v !== null && hasNestedScheduler(v)
+      ? shadowValue(v, collectSchedulerAncestors(v), new WeakMap<object, object>())
+      : v;
+  return inspect(target, { compact: true, depth: null, maxArrayLength: Infinity, maxStringLength: Infinity, sorted: true });
 };
 
 const enterPair = (
@@ -138,9 +415,13 @@ const collectDiffs = (
 };
 
 export const assertEvidenceEqual = (actual: unknown, expected: unknown, input?: unknown): void => {
-  if (isPromiseLike(expected)) suppressRejection(expected);
+  const expectedThen = getThenMethod(expected);
+  if (expectedThen !== undefined) suppressRejectionWithThen(expected, expectedThen);
   assertValidEvidence(actual, "run");
-  assertValidEvidence(expected, "want");
+  if (expectedThen !== undefined) {
+    throw new SyncOnlyError("want() must be synchronous");
+  }
+  assertValidEvidenceShape(expected, "want");
   if (isDeepStrictEqual(actual, expected)) return;
   const diffs: string[] = [];
   collectDiffs(actual, expected, "$", diffs);
@@ -157,39 +438,6 @@ export const assertEvidenceEqual = (actual: unknown, expected: unknown, input?: 
   throw err;
 };
 
-const ARRAY_SKIP_KEYS = new Set<PropertyKey>(["length"]);
-const REGEXP_SKIP_KEYS = new Set<PropertyKey>(["lastIndex"]);
-
-const restorePrototype = (source: object, target: object, baseProto: object): void => {
-  const proto: unknown = Object.getPrototypeOf(source);
-  if (proto !== baseProto) {
-    Object.setPrototypeOf(target, proto as object | null);
-  }
-};
-
-const copyOwnProperties = (
-  source: object,
-  target: object,
-  seen: WeakMap<object, unknown>,
-  skip?: ReadonlySet<PropertyKey>
-): void => {
-  for (const key of Reflect.ownKeys(source)) {
-    if (skip?.has(key)) continue;
-    const existing = Object.getOwnPropertyDescriptor(target, key);
-    if (existing && !existing.configurable) continue;
-    const desc = Object.getOwnPropertyDescriptor(source, key);
-    if (!desc) continue;
-    if ("value" in desc) {
-      Object.defineProperty(target, key, {
-        ...desc,
-        value: cloneValue(desc.value, seen),
-      });
-    } else {
-      Object.defineProperty(target, key, desc);
-    }
-  }
-};
-
 const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
   if (value === null || typeof value !== "object") return value;
   if (seen.has(value)) return seen.get(value) as T;
@@ -204,11 +452,13 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
     return value;
   }
 
+  const cloneChild = (v: unknown): unknown => cloneValue(v, seen);
+
   if (Array.isArray(value)) {
     const copy: unknown[] = new Array(value.length);
     restorePrototype(value, copy, Array.prototype);
     seen.set(value, copy);
-    copyOwnProperties(value, copy, seen, ARRAY_SKIP_KEYS);
+    copyOwnProperties(value, copy, cloneChild, ARRAY_SKIP_KEYS);
     return copy as unknown as T;
   }
 
@@ -216,7 +466,7 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
     const copy = new Date(value.getTime());
     restorePrototype(value, copy, Date.prototype);
     seen.set(value, copy);
-    copyOwnProperties(value, copy, seen);
+    copyOwnProperties(value, copy, cloneChild);
     return copy as unknown as T;
   }
 
@@ -225,7 +475,7 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
     copy.lastIndex = value.lastIndex;
     restorePrototype(value, copy, RegExp.prototype);
     seen.set(value, copy);
-    copyOwnProperties(value, copy, seen, REGEXP_SKIP_KEYS);
+    copyOwnProperties(value, copy, cloneChild, REGEXP_SKIP_KEYS);
     return copy as unknown as T;
   }
 
@@ -236,7 +486,7 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
     for (const [k, v] of value.entries()) {
       copy.set(cloneValue(k, seen), cloneValue(v, seen));
     }
-    copyOwnProperties(value, copy, seen);
+    copyOwnProperties(value, copy, cloneChild);
     return copy as unknown as T;
   }
 
@@ -247,7 +497,7 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
     for (const v of value.values()) {
       copy.add(cloneValue(v, seen));
     }
-    copyOwnProperties(value, copy, seen);
+    copyOwnProperties(value, copy, cloneChild);
     return copy as unknown as T;
   }
 
@@ -255,7 +505,7 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
     const copy = value.slice(0);
     restorePrototype(value, copy, ArrayBuffer.prototype);
     seen.set(value, copy);
-    copyOwnProperties(value, copy, seen);
+    copyOwnProperties(value, copy, cloneChild);
     return copy as unknown as T;
   }
 
@@ -263,7 +513,7 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
     const copy = value.slice(0);
     restorePrototype(value, copy, SharedArrayBuffer.prototype);
     seen.set(value, copy);
-    copyOwnProperties(value, copy, seen);
+    copyOwnProperties(value, copy, cloneChild);
     return copy as unknown as T;
   }
 
@@ -273,13 +523,13 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
       const copy = new DataView(bufferCopy, value.byteOffset, value.byteLength);
       restorePrototype(value, copy, DataView.prototype);
       seen.set(value, copy);
-      copyOwnProperties(value, copy, seen);
+      copyOwnProperties(value, copy, cloneChild);
       return copy as unknown as T;
     }
     if (typeof Buffer !== "undefined" && Buffer.isBuffer(value)) {
       const copy = Buffer.from(bufferCopy, value.byteOffset, value.byteLength);
       seen.set(value, copy);
-      copyOwnProperties(value, copy, seen);
+      copyOwnProperties(value, copy, cloneChild);
       return copy as unknown as T;
     }
     const typed = value as unknown as ArrayBufferView & {
@@ -288,7 +538,7 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
     };
     const copy = new typed.constructor(bufferCopy, typed.byteOffset, typed.length);
     seen.set(value, copy);
-    copyOwnProperties(value, copy, seen);
+    copyOwnProperties(value, copy, cloneChild);
     return copy as unknown as T;
   }
 
@@ -296,7 +546,7 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
     const copy = new Error(value.message);
     Object.setPrototypeOf(copy, Object.getPrototypeOf(value) as object | null);
     seen.set(value, copy);
-    copyOwnProperties(value, copy, seen);
+    copyOwnProperties(value, copy, cloneChild);
     return copy as unknown as T;
   }
 
@@ -304,7 +554,7 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
     const copy = new URL(value.href);
     restorePrototype(value, copy, URL.prototype);
     seen.set(value, copy);
-    copyOwnProperties(value, copy, seen);
+    copyOwnProperties(value, copy, cloneChild);
     return copy as unknown as T;
   }
 
@@ -312,13 +562,13 @@ const cloneValue = <T>(value: T, seen: WeakMap<object, unknown>): T => {
     const copy = new URLSearchParams(value);
     restorePrototype(value, copy, URLSearchParams.prototype);
     seen.set(value, copy);
-    copyOwnProperties(value, copy, seen);
+    copyOwnProperties(value, copy, cloneChild);
     return copy as unknown as T;
   }
 
   const copy = Object.create(Object.getPrototypeOf(value) as object | null) as object;
   seen.set(value, copy);
-  copyOwnProperties(value, copy, seen);
+  copyOwnProperties(value, copy, cloneChild);
   return copy as T;
 };
 

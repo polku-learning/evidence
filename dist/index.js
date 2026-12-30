@@ -1,7 +1,7 @@
 import * as fc from "fast-check";
 import { afterAll, test } from "vitest";
 import { arb } from "./arb.js";
-import { enterBoundary, getBoundarySignal, getController, leaveBoundary } from "./boundary-store.js";
+import { enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
 import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, prepareCase, stableKey, suppressRejection } from "./compare.js";
 import { validateHeader } from "./types.js";
 const MIN_DISTINCT = 20;
@@ -136,7 +136,9 @@ const runProperty = (options) => {
                         fatalError = error;
                         return;
                     }
-                    failed = true;
+                    if (!fc.PreconditionFailure.isFailure(error)) {
+                        failed = true;
+                    }
                     throw error;
                 }
             };
@@ -170,20 +172,16 @@ const runScenario = (options) => {
         lease = undefined;
         await leaveBoundary(ctrl, activeLease);
     };
-    if (options.timeout !== undefined) {
-        afterAll(closeHook, options.timeout);
-    }
-    else {
-        afterAll(closeHook);
-    }
+    afterAll(closeHook);
     addTest(title, async (ctx) => {
         const deadline = options.timeout !== undefined ? performance.now() + options.timeout : undefined;
+        let activeLease = lease;
         let world;
-        if (lease) {
-            world = await lease.span.opening;
+        if (activeLease) {
+            world = await activeLease.span.opening;
         }
         else {
-            const activeLease = enterBoundary(ctrl);
+            activeLease = enterBoundary(ctrl);
             lease = activeLease;
             try {
                 world = await activeLease.ready;
@@ -194,8 +192,7 @@ const runScenario = (options) => {
                 throw error;
             }
         }
-        const boundarySignal = getBoundarySignal(ctrl, lease);
-        const signal = AbortSignal.any([ctx.signal, boundarySignal]);
+        const signal = AbortSignal.any([ctx.signal, activeLease.signal]);
         throwIfCancelled(signal, deadline, options.timeout);
         if ("arb" in options && options.arb !== undefined) {
             const check = async (input) => {
@@ -220,7 +217,9 @@ const runScenario = (options) => {
                             fatalError = error;
                             return;
                         }
-                        failed = true;
+                        if (!fc.PreconditionFailure.isFailure(error)) {
+                            failed = true;
+                        }
                         throw error;
                     }
                 };

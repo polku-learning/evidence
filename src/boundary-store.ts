@@ -8,8 +8,10 @@ export interface BoundarySpan<W = unknown> {
 }
 
 export interface BoundaryLease<W = unknown> {
+  readonly abortController: AbortController;
   readonly ready: Promise<W>;
   released: boolean;
+  readonly signal: AbortSignal;
   readonly span: BoundarySpan<W>;
 }
 
@@ -65,6 +67,9 @@ const ensureSpan = <W>(ctrl: BoundaryController<W>): BoundarySpan<W> => {
 const releaseSpanLease = <W>(ctrl: BoundaryController<W>, lease: BoundaryLease<W>): boolean => {
   if (lease.released) return false;
   lease.released = true;
+  if (!lease.abortController.signal.aborted) {
+    lease.abortController.abort(new Error("RuntimeBoundary closed"));
+  }
   const { span } = lease;
   if (span.activeCount > 0) span.activeCount -= 1;
   if (span.activeCount === 0) {
@@ -78,20 +83,21 @@ const releaseSpanLease = <W>(ctrl: BoundaryController<W>, lease: BoundaryLease<W
   return span.activeCount === 0;
 };
 
-export const getBoundarySignal = <W>(ctrl: BoundaryController<W>, lease?: BoundaryLease<W>): AbortSignal =>
-  (lease?.span ?? ensureSpan(ctrl)).abortController.signal;
-
 export const acquireBoundary = <W>(ctrl: BoundaryController<W>): Promise<W> => ensureSpan(ctrl).opening;
 
 export const enterBoundary = <W>(ctrl: BoundaryController<W>): BoundaryLease<W> => {
   const span = ensureSpan(ctrl);
   span.activeCount += 1;
+  const abortController = new AbortController();
+  const signal = AbortSignal.any([abortController.signal, span.abortController.signal]);
   const lease: BoundaryLease<W> = {
+    abortController,
     ready: span.opening.catch((err) => {
       releaseSpanLease(ctrl, lease);
       throw err;
     }),
     released: false,
+    signal,
     span,
   };
   return lease;
