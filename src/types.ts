@@ -262,9 +262,9 @@ type Leaf = PrimitiveLeaf | BuiltinLeaf;
 type IsLeaf<T> = [T] extends [Leaf]
   ? true
   : [T] extends [ReadonlyMap<infer _K, infer _V>]
-    ? true
+    ? false
     : [T] extends [ReadonlySet<infer _V>]
-      ? true
+      ? false
       : [T] extends [ReadonlyWeakMap<infer _K, infer _V>]
         ? true
         : [T] extends [ReadonlyWeakSet<infer _V>]
@@ -377,7 +377,7 @@ type CheckArrayElement<R, E, Seen> = [NoExtraKeysCheck<R, E, Seen>] extends [nev
   ? never
   : NoExtraKeysCheck<R, E, Seen> extends readonly [infer F]
     ? [readonly F[]]
-    : never;
+    : [never];
 
 type CheckArrayPair<
   R,
@@ -397,11 +397,43 @@ type CheckArrayPair<
           : [{ readonly [K in keyof E]: K extends keyof R ? NoExtraKeysImpl<R[K], E[K], Seen> : never }]
     : [never];
 
-type FailingObjectKeys<R, E, Seen> = {
+type CheckMapPair<R, EK, EV, Seen> = true extends IsUnconstrainedObject<R>
+  ? never
+  : R extends ReadonlyMap<infer RK, infer RV>
+    ? [NoExtraKeysCheck<RK, EK, Seen> | NoExtraKeysCheck<RV, EV, Seen>] extends [never]
+      ? never
+      : [never]
+    : [never];
+
+type CheckSetPair<R, EV, Seen> = true extends IsUnconstrainedObject<R>
+  ? never
+  : R extends ReadonlySet<infer RV>
+    ? [NoExtraKeysCheck<RV, EV, Seen>] extends [never]
+      ? never
+      : [never]
+    : [never];
+
+type ObjectBranchKeys<T> = T extends unknown
+  ? true extends IsLeaf<T>
+    ? never
+    : T extends readonly unknown[]
+      ? never
+      : T extends ReadonlyMap<infer _K, infer _V>
+        ? never
+        : T extends ReadonlySet<infer _V>
+          ? never
+          : T extends object
+            ? keyof T
+            : never
+  : never;
+
+type FailingObjectKeys<R, E, Seen, AllR = R> = {
   [K in keyof E]-?: K extends keyof R
     ? ([NoExtraKeysCheck<R[K], E[K], Seen>] extends [never] ? never : K)
     : {} extends Pick<E, K>
-      ? ([Exclude<E[K], undefined>] extends [never] ? never : K)
+      ? ([Exclude<E[K], undefined>] extends [never]
+          ? (K extends ObjectBranchKeys<AllR> ? never : K)
+          : K)
       : K;
 }[keyof E];
 
@@ -417,48 +449,60 @@ type IsEmptyRecordShape<R> = [keyof R] extends [never]
   ? [R] extends [Record<string, unknown>] ? true : false
   : false;
 
-type CheckObjectPair<R, E, Seen> = true extends IsEmptyRecordShape<R>
-  ? [FailingObjectKeys<R, E, Seen>] extends [never]
+type CheckObjectPair<R, E, Seen, AllR = R> = true extends IsEmptyRecordShape<R>
+  ? [FailingObjectKeys<R, E, Seen, AllR>] extends [never]
     ? never
     : [{
-        readonly [K in FailingObjectKeys<R, E, Seen>]?: K extends keyof R
+        readonly [K in FailingObjectKeys<R, E, Seen, AllR>]: K extends keyof R
           ? NoExtraKeysImpl<R[K], E[K], Seen>
           : never;
       }]
   : true extends IsUnconstrainedObject<R>
     ? never
-    : true extends IsLeaf<R> ? [never] : R extends readonly unknown[]
+    : true extends IsLeaf<R>
       ? [never]
-      : R extends object
-        ? [FailingObjectKeys<R, E, Seen>] extends [never]
-          ? [MissingRequiredKeys<R, E>] extends [never]
-            ? never
-            : [never]
-          : [{
-              readonly [K in FailingObjectKeys<R, E, Seen>]?: K extends keyof R
-                ? NoExtraKeysImpl<R[K], E[K], Seen>
-                : never;
-            }]
-        : [never];
+      : R extends readonly unknown[]
+        ? [never]
+        : R extends ReadonlyMap<infer _K, infer _V>
+          ? [never]
+          : R extends ReadonlySet<infer _V>
+            ? [never]
+            : R extends object
+              ? [FailingObjectKeys<R, E, Seen, AllR>] extends [never]
+                ? [MissingRequiredKeys<R, E>] extends [never]
+                  ? never
+                  : [never]
+                : [{
+                    readonly [K in FailingObjectKeys<R, E, Seen, AllR>]: K extends keyof R
+                      ? NoExtraKeysImpl<R[K], E[K], Seen>
+                      : never;
+                  }]
+              : [never];
 
-type CheckSinglePair<R, E, Seen> = true extends HasSeenPair<R, E, Seen>
+type CheckSinglePair<R, E, Seen, AllR = R> = true extends IsExactEqual<R, E>
   ? never
-  : true extends IsLeaf<E>
-    ? ([Extract<R, E> | Extract<E, R>] extends [never] ? [never] : never)
-    : E extends readonly unknown[]
-      ? CheckArrayPair<R, E, Seen | readonly [R, E]>
-      : E extends object
-        ? [{ [K in keyof E]: E[K] }] extends [E]
-          ? CheckObjectPair<R, E, Seen | readonly [R, E]>
-          : ([Extract<R, E> | Extract<E, R>] extends [never] ? [never] : never)
-        : [never];
+  : true extends HasSeenPair<R, E, Seen>
+    ? never
+    : true extends IsLeaf<E>
+      ? ([Extract<R, E> | Extract<E, R>] extends [never] ? [never] : never)
+      : E extends readonly unknown[]
+        ? CheckArrayPair<R, E, Seen | readonly [R, E]>
+        : E extends ReadonlyMap<infer EK, infer EV>
+          ? CheckMapPair<R, EK, EV, Seen | readonly [R, E]>
+          : E extends ReadonlySet<infer EV>
+            ? CheckSetPair<R, EV, Seen | readonly [R, E]>
+            : E extends object
+              ? [{ [K in keyof E]: E[K] }] extends [E]
+                ? CheckObjectPair<R, E, Seen | readonly [R, E], AllR>
+                : ([Extract<R, E> | Extract<E, R>] extends [never] ? [never] : CheckObjectPair<R, E, Seen | readonly [R, E], AllR>)
+              : [never];
 
-type HasValidMatch<R, E, Seen> = R extends unknown
-  ? ([CheckSinglePair<R, E, Seen>] extends [never] ? true : never)
+type HasValidMatch<R, E, Seen, AllR = R> = R extends unknown
+  ? ([CheckSinglePair<R, E, Seen, AllR>] extends [never] ? true : never)
   : never;
 
-type CheckAgainstUnionR<R, E, Seen> = [HasValidMatch<R, E, Seen>] extends [never]
-  ? [R extends unknown ? (CheckSinglePair<R, E, Seen> extends readonly [infer F] ? F : never) : never]
+type CheckAgainstUnionR<R, E, Seen, AllR = R> = [HasValidMatch<R, E, Seen, AllR>] extends [never]
+  ? [R extends unknown ? (CheckSinglePair<R, E, Seen, AllR> extends readonly [infer F] ? F : never) : never]
   : never;
 
 type NoExtraKeysCheck<R, E, Seen = never> = [unknown] extends [R]
