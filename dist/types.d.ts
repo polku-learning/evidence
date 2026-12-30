@@ -1,12 +1,14 @@
 import type { Arbitrary } from "fast-check";
 import type { SpecId } from "./index.js";
 export type NonEmptySpec<Spec extends string = SpecId> = readonly [Spec, ...Spec[]];
-type Whitespace = " " | "\n" | "\r" | "\t" | "\f" | "\v";
+type Whitespace = " " | "\n" | "\r" | "\t" | "\f" | "\v" | "\u00A0" | "\u1680" | "\u2000" | "\u2001" | "\u2002" | "\u2003" | "\u2004" | "\u2005" | "\u2006" | "\u2007" | "\u2008" | "\u2009" | "\u200A" | "\u2028" | "\u2029" | "\u202F" | "\u205F" | "\u3000" | "\uFEFF";
 type TrimWhitespace<S extends string> = S extends `${Whitespace}${infer Rest}` ? TrimWhitespace<Rest> : S extends `${infer Rest}${Whitespace}` ? TrimWhitespace<Rest> : S;
-export type NonBlankSpec<S extends string> = S extends string ? TrimWhitespace<S> extends "" ? never : S : never;
+export type NonBlankSpec<S extends string> = [
+    unknown
+] extends [S] ? never : S extends string ? string extends S ? S : "" extends TrimWhitespace<S> ? never : S : never;
 export type ValidSpec<Spec extends string> = [
     Spec
-] extends [never] ? never : [Exclude<Spec, NonBlankSpec<Spec>>] extends [never] ? Spec : never;
+] extends [never] ? never : [unknown] extends [Spec] ? never : [Exclude<Spec, NonBlankSpec<Spec>>] extends [never] ? Spec : never;
 export type ValidSpecArgs<Spec extends string> = [
     ValidSpec<Spec>
 ] extends [never] ? [invalidSpec: never] : [];
@@ -66,7 +68,7 @@ type CheckAgainstUnionR<R, E, AllR = R> = [HasValidMatch<R, E, AllR>] extends [n
 type NoExtraKeysCheck<R, E> = [unknown] extends [R] ? never : [E] extends [never] ? never : true extends IsLeaf<E> ? CheckAgainstUnionR<R, E> : E extends unknown ? CheckAgainstUnionR<R, E> : never;
 type HasNeverFailure<C> = C extends readonly [infer F] ? ([F] extends [never] ? true : never) : never;
 export type NoExtraKeys<R, E> = [unknown] extends [R] ? unknown : [NoExtraKeysCheck<R, E>] extends [never] ? unknown : [HasNeverFailure<NoExtraKeysCheck<R, E>>] extends [never] ? UnionToIntersection<NoExtraKeysCheck<R, E> extends readonly [infer F] ? F : never> : never;
-type HasCallableThen<R> = R extends object ? "then" extends keyof R ? [unknown] extends [R["then"]] ? true : [Extract<R["then"], Function>] extends [never] ? false : true : false : false;
+type HasCallableThen<R> = R extends object ? "then" extends keyof R ? [unknown] extends [R["then"]] ? true : [Function] extends [R["then"]] ? true : [Extract<R["then"], Function>] extends [never] ? false : true : false : false;
 export type SyncOnly<R> = [unknown] extends [R] ? never : true extends HasCallableThen<R> ? never : unknown;
 declare const BOUNDARY_BRAND: unique symbol;
 declare const BOUNDARY_WORLD: unique symbol;

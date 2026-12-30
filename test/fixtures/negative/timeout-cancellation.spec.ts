@@ -1,4 +1,4 @@
-import { describe } from "vitest";
+import { afterAll, describe } from "vitest";
 import { mintRuntimeBoundary } from "../../../src/harness.js";
 import { arb, property, scenario } from "../../../src/index.js";
 
@@ -166,5 +166,79 @@ describe("sync-cases", () => {
     spec: ["guard.timeout.sync-cases"],
     timeout: 50,
     want: (n) => ({ n }),
+  });
+});
+
+describe("slow-open-timeout", () => {
+  let openCalls = 0;
+  let closeCalls = 0;
+  let runCalls = 0;
+
+  const slowOpenBoundary = mintRuntimeBoundary({
+    close: async () => {
+      closeCalls += 1;
+    },
+    kind: "slow-open-timeout",
+    open: async () => {
+      openCalls += 1;
+      const call = openCalls;
+      if (call > 1) {
+        throw new Error("orphan-open-2-rejected");
+      }
+      await sleep(110);
+      return { call };
+    },
+  });
+
+  afterAll(async () => {
+    await sleep(20);
+    console.log(`PROBE_RESULT:slow-open-timeout:${JSON.stringify({ closeCalls, openCalls, runCalls })}`);
+  });
+
+  scenario({
+    boundary: slowOpenBoundary,
+    name: "slow open exceeding timeout does not open orphan span",
+    run: async (world) => {
+      runCalls += 1;
+      return { call: world.call };
+    },
+    spec: ["guard.timeout.slow-open"],
+    timeout: 80,
+    want: () => ({ call: 1 }),
+  });
+});
+
+describe("slow-open-reject-timeout", () => {
+  let openCalls = 0;
+  let closeCalls = 0;
+  let runCalls = 0;
+
+  const slowRejectBoundary = mintRuntimeBoundary({
+    close: async () => {
+      closeCalls += 1;
+    },
+    kind: "slow-open-reject-timeout",
+    open: async () => {
+      openCalls += 1;
+      await sleep(110);
+      throw new Error("slow-open-rejected");
+    },
+  });
+
+  afterAll(async () => {
+    await sleep(20);
+    console.log(`PROBE_RESULT:slow-open-reject-timeout:${JSON.stringify({ closeCalls, openCalls, runCalls })}`);
+  });
+
+  scenario({
+    boundary: slowRejectBoundary,
+    name: "slow rejecting open exceeding timeout finishes without unhandled rejection",
+    run: async () => {
+      runCalls += 1;
+      return { ok: 1 };
+    },
+    spec: ["guard.timeout.slow-open-reject"],
+    timeout: 80,
+    want: () => ({ ok: 1 }),
   });
 });

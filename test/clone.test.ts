@@ -1,5 +1,6 @@
+import { inspect } from "node:util";
 import * as fc from "fast-check";
-import { deepClone, prepareCase } from "../src/compare.js";
+import { deepClone, prepareCase, stableKey } from "../src/compare.js";
 import { mintRuntimeBoundary } from "../src/harness.js";
 import { arb, property, scenario } from "../src/index.js";
 
@@ -390,5 +391,164 @@ property({
   want: () => ({
     hasOriginalInput: true,
     originalUnmutated: true,
+  }),
+});
+
+// 15. Nested scheduler keys in arb.tuple and arb.record
+property({
+  cases: [101, 202],
+  name: "produces 10 unique stableKey values for 10 samples of tuple and record with nested arb.scheduler()",
+  run: (seed) => {
+    const tupleSamples = fc.sample(arb.tuple(arb.scheduler(), arb.boolean()), { numRuns: 10, seed });
+    const recordSamples = fc.sample(arb.record({ flag: arb.boolean(), s: arb.scheduler() }), { numRuns: 10, seed });
+
+    const tupleKeys = tupleSamples.map((sample) => stableKey(sample));
+    const recordKeys = recordSamples.map((sample) => stableKey(sample));
+
+    const firstRecord = recordSamples[0];
+    const firstRecordKey = recordKeys[0] ?? "";
+    const firstRecordIsNullProto = firstRecord !== undefined && Object.getPrototypeOf(firstRecord) === null;
+
+    return {
+      preservesNullProto: !firstRecordIsNullProto || firstRecordKey.startsWith("[Object: null prototype]"),
+      recordUniqueCount: new Set(recordKeys).size,
+      tupleUniqueCount: new Set(tupleKeys).size,
+    };
+  },
+  spec: ["evidence.clone.nested-scheduler-keys"],
+  want: () => ({
+    preservesNullProto: true,
+    recordUniqueCount: 10,
+    tupleUniqueCount: 10,
+  }),
+});
+
+// 16. scenario() with arb.record({ s: arb.scheduler(), flag: arb.boolean() }) passes MIN_DISTINCT
+scenario({
+  arb: arb.record({ flag: arb.boolean(), s: arb.scheduler() }),
+  boundary: cloneBoundary,
+  name: "supports nested arb.scheduler() inside arb.record() in scenario() without RangeError",
+  run: async (_world, { flag, s }) => {
+    const order: string[] = [];
+    const p1 = s.schedule(Promise.resolve("first")).then((v) => {
+      order.push(v);
+    });
+    const p2 = s.schedule(Promise.resolve("second")).then((v) => {
+      order.push(v);
+    });
+    await s.waitAll();
+    await Promise.all([p1, p2]);
+    return { count: order.length, flag, sorted: [...order].sort() };
+  },
+  spec: ["evidence.clone.nested-scheduler-scenario"],
+  want: ({ flag, s }) => ({ count: s.count() + 2, flag, sorted: ["first", "second"] }),
+});
+
+// 17. Nested schedulers in Map, Set, symbol-keyed properties, and class instances
+class SchedulerBox {
+  public constructor(
+    public readonly label: string,
+    public readonly scheduler: fc.Scheduler
+  ) {}
+}
+
+property({
+  cases: [303, 404],
+  name: "assigns stable distinct keys for schedulers nested in Map, Set, symbol keys, and class instances",
+  run: (seed) => {
+    const [s1, s2] = fc.sample(arb.scheduler(), { numRuns: 2, seed });
+    if (!s1 || !s2) throw new Error("expected 2 scheduler samples");
+
+    const mapKey1 = new Map<unknown, unknown>([[s1, "v"]]);
+    const mapKey2 = new Map<unknown, unknown>([[s2, "v"]]);
+    const mapVal1 = new Map<unknown, unknown>([["k", s1]]);
+    const mapVal2 = new Map<unknown, unknown>([["k", s2]]);
+    const set1 = new Set<unknown>([s1, "x"]);
+    const set2 = new Set<unknown>([s2, "x"]);
+    const sym1 = { [NESTED]: s1, [TAG]: "sym" };
+    const sym2 = { [NESTED]: s2, [TAG]: "sym" };
+    const box1 = new SchedulerBox("box", s1);
+    const box2 = new SchedulerBox("box", s2);
+
+    return {
+      boxDistinct: stableKey(box1) !== stableKey(box2),
+      boxKeepsClass: stableKey(box1).startsWith("SchedulerBox {"),
+      mapKeyDistinct: stableKey(mapKey1) !== stableKey(mapKey2),
+      mapValDistinct: stableKey(mapVal1) !== stableKey(mapVal2),
+      setDistinct: stableKey(set1) !== stableKey(set2),
+      symDistinct: stableKey(sym1) !== stableKey(sym2),
+      symKeepsSymbol: stableKey(sym1).includes("Symbol(nested): Scheduler#"),
+    };
+  },
+  spec: ["evidence.clone.nested-scheduler-containers"],
+  want: () => ({
+    boxDistinct: true,
+    boxKeepsClass: true,
+    mapKeyDistinct: true,
+    mapValDistinct: true,
+    setDistinct: true,
+    symDistinct: true,
+    symKeepsSymbol: true,
+  }),
+});
+
+// 18. Cyclic graphs, frozen inputs, throwing getters, idempotence, and non-mutation
+property({
+  cases: [505, 606],
+  name: "handles cyclic graphs, frozen inputs, throwing getters, and idempotent stableKey without mutating inputs",
+  run: (seed) => {
+    const [s1, s2] = fc.sample(arb.scheduler(), { numRuns: 2, seed });
+    if (!s1 || !s2) throw new Error("expected 2 scheduler samples");
+
+    // Self-cycle and mutual cycle with a clean sibling subtree
+    interface CyclicNode {
+      clean: { count: number };
+      other?: CyclicNode;
+      s?: fc.Scheduler;
+      self?: CyclicNode;
+    }
+    const cleanSibling = { count: 42 };
+    const nodeA: CyclicNode = { clean: cleanSibling };
+    const nodeB: CyclicNode = { clean: cleanSibling, other: nodeA, s: s1 };
+    nodeA.self = nodeA;
+    nodeA.other = nodeB;
+
+    const cyclicKey1 = stableKey(nodeA);
+    const cyclicKey2 = stableKey(nodeA);
+
+    // Frozen composite input with throwing getter
+    let getterCalled = false;
+    const frozenObj: Record<string, unknown> = { nested: Object.freeze([s1, true]), s: s2 };
+    Object.defineProperty(frozenObj, "danger", {
+      enumerable: true,
+      get() {
+        getterCalled = true;
+        throw new Error("getter should not be invoked");
+      },
+    });
+    Object.freeze(frozenObj);
+
+    const frozenKey1 = stableKey(frozenObj);
+    const frozenKey2 = stableKey(frozenObj);
+
+    return {
+      cyclicHasCircular: cyclicKey1.includes("[Circular"),
+      cyclicHasScheduler: cyclicKey1.includes("Scheduler#"),
+      cyclicIdempotent: cyclicKey1 === cyclicKey2,
+      frozenHasScheduler: frozenKey1.includes("Scheduler#"),
+      frozenIdempotent: frozenKey1 === frozenKey2,
+      getterNotCalled: !getterCalled,
+      schedulerNotMutated: !Object.hasOwn(s1, inspect.custom) && !Object.hasOwn(s2, inspect.custom),
+    };
+  },
+  spec: ["evidence.clone.nested-scheduler-safety"],
+  want: () => ({
+    cyclicHasCircular: true,
+    cyclicHasScheduler: true,
+    cyclicIdempotent: true,
+    frozenHasScheduler: true,
+    frozenIdempotent: true,
+    getterNotCalled: true,
+    schedulerNotMutated: true,
   }),
 });
