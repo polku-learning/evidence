@@ -1292,9 +1292,9 @@ const NEGATIVE_CASES: readonly [NegativeCase, NegativeCase, ...NegativeCase[]] =
     fixture: "extra-key-recursive-set.ts",
   },
   {
-    expectedCode: "TS2769",
+    expectedCode: "TS2322",
     expectedLine: 6,
-    expectedMessage: "No overload matches this call.",
+    expectedMessage: "Type '`${string} ${string}`' is not assignable to type 'never'.",
     fixture: "boundary-middle-space-template-kind.ts",
   },
   {
