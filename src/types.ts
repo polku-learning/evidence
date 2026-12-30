@@ -213,11 +213,18 @@ export interface ReadonlyBufferLike {
 
 type BufferMutatorKeys<T> = Extract<keyof T, TypedArrayMutatorKeys | `write${string}` | `swap${string}`>;
 
-export type ReadonlyBufferView<T> = {
-  readonly [K in Exclude<keyof T, BufferMutatorKeys<T> | TypedArrayCallbackKeys | "subarray" | "slice">]: K extends "buffer"
+type BufferSharedViewKeys = "slice" | "subarray";
+type ReadonlyBufferSharedMethod<F> = F extends (...args: infer Args) => infer R
+  ? (...args: Args) => ImmutableShape<R, false>
+  : F;
+
+export type ReadonlyBufferView<T, Widen extends boolean = false, PreserveNominal extends boolean = false> = {
+  readonly [K in keyof T as K extends BufferMutatorKeys<T> | TypedArrayCallbackKeys | BufferSharedViewKeys ? never : K]: K extends "buffer"
     ? ReadonlyArrayBufferLike
-    : T[K];
-} & ("forEach" extends keyof T ? ReadonlyTypedArrayMethods<number, ReadonlyBufferView<T>, Uint8Array> & { slice(start?: number, end?: number): ReadonlyBufferView<T> } : {}) & {
+    : ImmutableShape<T[K], PreserveNominal, Widen>;
+} & Pick<ReadonlyTypedArrayMethods<number, ReadonlyBufferView<T, Widen, PreserveNominal>, Uint8Array>, Extract<keyof T, TypedArrayCallbackKeys>> & {
+  readonly [K in keyof T as K extends BufferSharedViewKeys ? K : never]: ReadonlyBufferSharedMethod<T[K]>;
+} & {
   readonly [READONLY_BUFFER_BRAND]?: never;
 };
 
@@ -289,7 +296,7 @@ type ToReadonlyBuiltin<T, Widen extends boolean, PreserveNominal extends boolean
           : T extends ReadonlyBufferLike
             ? typeof READONLY_BUFFER_BRAND extends keyof T
               ? T
-              : ReadonlyBufferView<T>
+              : ReadonlyBufferView<T, Widen, PreserveNominal>
             : T extends ReadonlyInt8Array
               ? Int8Array extends T ? ReadonlyInt8Array : ReadonlyBuiltinSubclass<T, Int8Array, ReadonlyInt8Array, Widen, PreserveNominal>
               : T extends ReadonlyUint8Array

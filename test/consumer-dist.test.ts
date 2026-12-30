@@ -252,6 +252,23 @@ scenario({
   want: () => ({ ok: 1 }),
 });
 
+type ByteReader = {
+  readonly BYTES_PER_ELEMENT: number;
+  readonly byteLength: number;
+  readonly byteOffset: number;
+  readonly length: number;
+  readonly [index: number]: number;
+  readUInt8(offset?: number): number;
+  metadata?: { label: string };
+};
+const reader: ByteReader = {
+  BYTES_PER_ELEMENT: 1, byteLength: 1, byteOffset: 0, length: 1,
+  0: 7, readUInt8: () => 7,
+};
+const readonlyReader: Immutable<ByteReader> = reader;
+const optionalMetadata: string | undefined = readonlyReader.metadata?.label;
+void optionalMetadata;
+
 export type PortableCheck = {
   readonly imm: Immutable<{ bytes: Uint8Array; when: Date; re: RegExp; url: URL }>;
   readonly valid: ValidSpec<"spec.a">;
