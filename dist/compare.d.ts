@@ -6,7 +6,7 @@ export declare const assertValidEvidence: (v: unknown, phase: "run" | "want") =>
 export declare const stableKey: (v: unknown) => string;
 export declare const assertEvidenceEqual: (actual: unknown, expected: unknown, input?: unknown) => void;
 export declare const deepClone: <T>(value: T) => T;
-export declare const prepareCase: <X>(input: X, want: (value: X) => unknown) => {
+export declare const prepareCase: <X>(input: X, want: (value: X) => unknown, source: "cases" | "arb") => {
     sample: X;
     check: (actual: unknown) => void;
 };

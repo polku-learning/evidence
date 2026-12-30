@@ -553,7 +553,7 @@ type DisallowSeed<R> = [unknown] extends [R] ? number | undefined : SeedRequires
 
 export interface RuntimeBoundary<K extends string = string, W = unknown> {
   readonly [BOUNDARY_BRAND]: K;
-  readonly [BOUNDARY_WORLD]?: () => W;
+  readonly [BOUNDARY_WORLD]?: (world: W) => W;
   readonly kind: K;
 }
 

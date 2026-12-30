@@ -102,8 +102,8 @@ const validateInputOptions = (options, kind) => {
 const runProperty = (options) => {
     const title = validateHeader(options.spec, options.name, "property");
     validateInputOptions(options, "property");
-    const check = (input) => {
-        const { sample, check: compare } = prepareCase(input, options.want);
+    const check = (input, source) => {
+        const { sample, check: compare } = prepareCase(input, options.want, source);
         const actual = options.run(sample);
         if (isPromiseLike(actual)) {
             suppressRejection(actual);
@@ -119,7 +119,7 @@ const runProperty = (options) => {
             const deadline = options.timeout !== undefined ? performance.now() + options.timeout : undefined;
             for (const input of cases) {
                 throwIfCancelled(ctx.signal, deadline, options.timeout);
-                check(input);
+                check(input, "cases");
             }
         }, options.timeout);
         return;
@@ -140,7 +140,7 @@ const runProperty = (options) => {
             }
             const runCheck = () => {
                 try {
-                    check(input);
+                    check(input, "arb");
                 }
                 catch (error) {
                     if (error instanceof SyncOnlyError) {
@@ -208,7 +208,7 @@ const runScenario = (options) => {
         throwIfCancelled(signal, deadline, options.timeout);
         if ("arb" in options && options.arb !== undefined) {
             const check = async (input) => {
-                const { sample, check: compare } = prepareCase(input, options.want);
+                const { sample, check: compare } = prepareCase(input, options.want, "arb");
                 compare(await options.run(world, sample));
             };
             const seen = new Set();
@@ -254,7 +254,7 @@ const runScenario = (options) => {
         if ("cases" in options && options.cases !== undefined) {
             for (const input of options.cases) {
                 throwIfCancelled(signal, deadline, options.timeout);
-                const { sample, check: compare } = prepareCase(input, options.want);
+                const { sample, check: compare } = prepareCase(input, options.want, "cases");
                 compare(await options.run(world, sample));
             }
             return;

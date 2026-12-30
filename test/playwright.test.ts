@@ -3,7 +3,8 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 
-import { property, scenario } from "@polku/evidence";
+import * as fc from "fast-check";
+import { arb, property, scenario } from "@polku/evidence";
 import { mintRuntimeBoundary } from "@polku/evidence/harness";
 import { walk } from "@polku/evidence/playwright";
 
@@ -393,6 +394,47 @@ scenario({
     ],
     visited: ["/first", "/second", "/third"],
   }),
+});
+
+scenario({
+  boundary: playwrightRuntimeBoundary,
+  name: "finite walk isolates caller-owned replayable command fixtures",
+  run: async () =>
+    withTempCwd(setupStubPlaywright, async (dir) => {
+      const stub = loadStubModule(dir);
+      const increment = {
+        check: () => true,
+        run(model: { count: number }, real: { count: number }) {
+          model.count++;
+          real.count++;
+        },
+        toString: () => "increment",
+      };
+      const commands = fc.sample(
+        arb.commands([fc.constant(increment)], { maxCommands: 8 }),
+        { seed: 124, numRuns: 20 }
+      ).find((item) => [...item].length > 0);
+      if (commands === undefined) throw new Error("Expected finite command fixture");
+      const before = commands.toString();
+      walkFromEval({
+        cases: [commands],
+        name: "finite command walk",
+        run: (_ctx, input) => {
+          const model = { count: 0 };
+          const real = { count: 0 };
+          arb.modelRun(() => ({ model, real }), input);
+          return { count: real.count };
+        },
+        spec: ["evidence.playwright.finite-replayables"],
+        want: (input) => ({ count: [...input].length }),
+      });
+      const registered = stub.registered[0];
+      if (registered === undefined) throw new Error("Expected finite walk registration");
+      await registered.fn({ page: {} }, {});
+      return { registered: stub.registered.length, originalUnchanged: commands.toString() === before };
+    }),
+  spec: ["evidence.playwright.finite-replayables"],
+  want: () => ({ registered: 1, originalUnchanged: true }),
 });
 
 scenario({

@@ -188,7 +188,7 @@ type SeedRequiresArb = {
 type DisallowSeed<R> = [unknown] extends [R] ? number | undefined : SeedRequiresArb;
 export interface RuntimeBoundary<K extends string = string, W = unknown> {
     readonly [BOUNDARY_BRAND]: K;
-    readonly [BOUNDARY_WORLD]?: () => W;
+    readonly [BOUNDARY_WORLD]?: (world: W) => W;
     readonly kind: K;
 }
 export type PropertyOptions<Spec extends string, X, R, E extends WantBase<R>> = ({

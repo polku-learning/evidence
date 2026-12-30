@@ -5,7 +5,7 @@ Zero-assertion `run`/`want` test dialect for TypeScript.
 - **0 value-assertion APIs**: no `expect`, no `assert`, no `beforeAll`/`afterAll` exports.
 - **Structural separation**: `run` returns concrete evidence; `want(x)` computes expected evidence from input `x` alone and cannot observe `world` or SUT output.
 - **Compile-time sealing**: `Evidence<T>` rejects `undefined`, `void`, `null`, `boolean`, `symbol`, functions, `{}`, and `[]` at `tsc` time (`if (!r.ok) return;` and missing `want` fields fail to compile) when `strictNullChecks: true` is enabled.
-- **Input isolation**: `property`, `scenario`, and `walk` deep-clone inputs for `run` and `want` while preserving prototypes, symbol keys, built-in containers, cyclic references, functions, symbols, and `fast-check`'s `[fc.cloneMethod]()` protocol. Class instances that rely on ES `#private` fields or exotic native internal slots cannot be cloned via `Object.create` and `Reflect.ownKeys`; implement `[fc.cloneMethod]()` on such classes or pass plain data.
+- **Input isolation**: `property`, `scenario`, and `walk` deep-clone inputs for `run` and `want` while preserving prototypes, symbol keys, built-in containers, cyclic references, functions, symbols, and `fast-check`'s `[fc.cloneMethod]()` protocol. Generated `arb.commands()` and `arb.scheduler()` samples retain fast-check's execution/replay metadata for `run`; finite `cases` and the `want` input remain isolated. Class instances that rely on ES `#private` fields or exotic native internal slots cannot be cloned via `Object.create` and `Reflect.ownKeys`; implement `[fc.cloneMethod]()` on such classes or pass plain data.
 
 ## Setup
 
@@ -37,7 +37,7 @@ npm install -D @playwright/test
 | Entrypoint | Exports | Capability boundary |
 |---|---|---|
 | `@polku/evidence` | `property`, `scenario`, `arb`, `createDialect` | `property`: synchronous only, requires `arb` or `cases` (`>= 2`). `scenario`: injects `world` into `run(world, x)` only, lazily enters its boundary on the first executed scenario and registers Vitest `afterAll` cleanup, and supports single run, `cases` (`>= 1`), or `arb`. |
-| `@polku/evidence/harness` | `mintRuntimeBoundary` | Runner-agnostic (no Vitest import); mints a sealed `RuntimeBoundary` token from `{ kind, open, close? }` with lazy file-scoped `open()` on first executed scenario and an optional `close(world)` callback. |
+| `@polku/evidence/harness` | `mintRuntimeBoundary` | Runner-agnostic (no Vitest import); mints a sealed `RuntimeBoundary` token from `{ kind, open, close? }` with lazy file-scoped `open()` on first executed scenario and an optional `close(world)` callback; `run` and `close` receive the same awaited world, also for explicitly typed or generic async `open`. |
 | `@polku/evidence/playwright` | `walk`, `createPlaywrightDialect` | Injects `{ page, dom, testInfo }` (`WalkContext`) where `dom` (`DomExpect`) narrows Playwright's Web-First `expect` strictly to `Locator \| Page` and `testInfo` (`WalkTestInfo`) exposes reporting/metadata without outcome-control methods (`fail`, `skip`, `fixme`, `slow`, `setTimeout`); supports single run or `cases` (`>= 1`), with final evidence verified by `{ run, want }`. |
 
 ## Usage

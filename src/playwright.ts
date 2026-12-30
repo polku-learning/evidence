@@ -342,7 +342,7 @@ function runWalk<Spec extends string, R, E extends WantBase<Awaited<R>> & Immuta
         `${title} [case ${index}]`,
         async ({ page }: { readonly page: Page }, testInfo: TestInfo): Promise<void> => {
           const ctx: WalkContext = { dom, page, testInfo: createWalkTestInfo(testInfo) };
-          const { sample, check } = prepareCase(input, want);
+          const { sample, check } = prepareCase(input, want, "cases");
           check(await run(ctx, sample));
         },
         options.timeout,
