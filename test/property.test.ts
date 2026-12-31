@@ -831,3 +831,112 @@ property({
   spec: ["evidence.property.finite-url-link"],
   want: (entry) => ({ linked: entry.linked }),
 });
+
+const ResizableArrayBufferCtor = ArrayBuffer as unknown as new (
+  byteLength: number,
+  options?: { readonly maxByteLength?: number }
+) => ArrayBuffer & { resize(n: number): void };
+
+const GrowableSharedArrayBufferCtor = SharedArrayBuffer as unknown as new (
+  byteLength: number,
+  options?: { readonly maxByteLength?: number }
+) => SharedArrayBuffer & { grow(n: number): void };
+
+const origResizableUint8Tracking = new Uint8Array(new ResizableArrayBufferCtor(4, { maxByteLength: 8 }));
+const origResizableUint8Fixed = new Uint8Array(new ResizableArrayBufferCtor(4, { maxByteLength: 8 }), 0, 4);
+const origResizableDataViewTracking = new DataView(new ResizableArrayBufferCtor(4, { maxByteLength: 8 }));
+const origResizableDataViewFixed = new DataView(new ResizableArrayBufferCtor(4, { maxByteLength: 8 }), 0, 4);
+const origGrowableUint8Tracking = new Uint8Array(new GrowableSharedArrayBufferCtor(4, { maxByteLength: 8 }));
+const origGrowableUint8Fixed = new Uint8Array(new GrowableSharedArrayBufferCtor(4, { maxByteLength: 8 }), 0, 4);
+const origGrowableDataViewTracking = new DataView(new GrowableSharedArrayBufferCtor(4, { maxByteLength: 8 }));
+const origGrowableDataViewFixed = new DataView(new GrowableSharedArrayBufferCtor(4, { maxByteLength: 8 }), 0, 4);
+
+const independentResizedLength = (view: Uint8Array | DataView, growable: boolean): number => {
+  const copy = structuredClone(view);
+  if (growable) {
+    (copy.buffer as SharedArrayBuffer & { grow(n: number): void }).grow(8);
+  } else {
+    (copy.buffer as ArrayBuffer & { resize(n: number): void }).resize(8);
+  }
+  return copy.byteLength;
+};
+
+property({
+  cases: [origResizableUint8Tracking, origResizableUint8Fixed],
+  name: "accepts tracking vs fixed Uint8Array views over resizable ArrayBuffer",
+  run: (view) => {
+    const before = view.byteLength;
+    (view.buffer as ArrayBuffer & { resize(n: number): void }).resize(8);
+    return {
+      after: view.byteLength,
+      before,
+      originalsUntouched: origResizableUint8Tracking.byteLength === 4 && origResizableUint8Fixed.byteLength === 4,
+    };
+  },
+  spec: ["evidence.property.finite-resizable-uint8"],
+  want: (view) => ({
+    after: independentResizedLength(view as unknown as Uint8Array, false),
+    before: 4,
+    originalsUntouched: true,
+  }),
+});
+
+property({
+  cases: [origResizableDataViewTracking, origResizableDataViewFixed],
+  name: "accepts tracking vs fixed DataView views over resizable ArrayBuffer",
+  run: (view) => {
+    const before = view.byteLength;
+    (view.buffer as ArrayBuffer & { resize(n: number): void }).resize(8);
+    return {
+      after: view.byteLength,
+      before,
+      originalsUntouched: origResizableDataViewTracking.byteLength === 4 && origResizableDataViewFixed.byteLength === 4,
+    };
+  },
+  spec: ["evidence.property.finite-resizable-dataview"],
+  want: (view) => ({
+    after: independentResizedLength(view as unknown as DataView, false),
+    before: 4,
+    originalsUntouched: true,
+  }),
+});
+
+property({
+  cases: [origGrowableUint8Tracking, origGrowableUint8Fixed],
+  name: "accepts tracking vs fixed Uint8Array views over growable SharedArrayBuffer",
+  run: (view) => {
+    const before = view.byteLength;
+    (view.buffer as SharedArrayBuffer & { grow(n: number): void }).grow(8);
+    return {
+      after: view.byteLength,
+      before,
+      originalsUntouched: origGrowableUint8Tracking.byteLength === 4 && origGrowableUint8Fixed.byteLength === 4,
+    };
+  },
+  spec: ["evidence.property.finite-growable-uint8"],
+  want: (view) => ({
+    after: independentResizedLength(view as unknown as Uint8Array, true),
+    before: 4,
+    originalsUntouched: true,
+  }),
+});
+
+property({
+  cases: [origGrowableDataViewTracking, origGrowableDataViewFixed],
+  name: "accepts tracking vs fixed DataView views over growable SharedArrayBuffer",
+  run: (view) => {
+    const before = view.byteLength;
+    (view.buffer as SharedArrayBuffer & { grow(n: number): void }).grow(8);
+    return {
+      after: view.byteLength,
+      before,
+      originalsUntouched: origGrowableDataViewTracking.byteLength === 4 && origGrowableDataViewFixed.byteLength === 4,
+    };
+  },
+  spec: ["evidence.property.finite-growable-dataview"],
+  want: (view) => ({
+    after: independentResizedLength(view as unknown as DataView, true),
+    before: 4,
+    originalsUntouched: true,
+  }),
+});

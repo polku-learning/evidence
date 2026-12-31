@@ -2648,6 +2648,14 @@ property({
       captureMessage(() => property({ cases, name: "dup-check", run: (x) => ({ ok: x === x }), spec: ["evidence.runtime.duplicate-cases"], want: () => ({ ok: true }) })) === duplicate;
     const sharedCyclic = cyclicA();
     const sharedAliased = sameRefAliased();
+    const ResizableAB = ArrayBuffer as unknown as new (
+      byteLength: number,
+      options?: { readonly maxByteLength?: number }
+    ) => ArrayBuffer;
+    const GrowableSAB = SharedArrayBuffer as unknown as new (
+      byteLength: number,
+      options?: { readonly maxByteLength?: number }
+    ) => SharedArrayBuffer;
     return {
       primitive: expectRejected(["same", "same"]),
       date: expectRejected([new Date(0), new Date(0)]),
@@ -2657,6 +2665,34 @@ property({
       url: expectRejected([new URL("https://example.test/?q=1"), new URL("https://example.test/?q=1")]),
       params: expectRejected([new URLSearchParams("q=1"), new URLSearchParams("q=1")]),
       typedArray: expectRejected([new Uint8Array([1, 2]), new Uint8Array([1, 2])]),
+      resizableUint8TrackingDup: expectRejected([
+        new Uint8Array(new ResizableAB(4, { maxByteLength: 8 })),
+        new Uint8Array(new ResizableAB(4, { maxByteLength: 8 })),
+      ]),
+      resizableUint8FixedDup: expectRejected([
+        new Uint8Array(new ResizableAB(4, { maxByteLength: 8 }), 0, 4),
+        new Uint8Array(new ResizableAB(4, { maxByteLength: 8 }), 0, 4),
+      ]),
+      resizableDataViewTrackingDup: expectRejected([
+        new DataView(new ResizableAB(4, { maxByteLength: 8 })),
+        new DataView(new ResizableAB(4, { maxByteLength: 8 })),
+      ]),
+      resizableDataViewFixedDup: expectRejected([
+        new DataView(new ResizableAB(4, { maxByteLength: 8 }), 0, 4),
+        new DataView(new ResizableAB(4, { maxByteLength: 8 }), 0, 4),
+      ]),
+      growableUint8TrackingDup: expectRejected([
+        new Uint8Array(new GrowableSAB(4, { maxByteLength: 8 })),
+        new Uint8Array(new GrowableSAB(4, { maxByteLength: 8 })),
+      ]),
+      growableUint8FixedDup: expectRejected([
+        new Uint8Array(new GrowableSAB(4, { maxByteLength: 8 }), 0, 4),
+        new Uint8Array(new GrowableSAB(4, { maxByteLength: 8 }), 0, 4),
+      ]),
+      ordinaryFixedBufferDup: expectRejected([
+        new Uint8Array(new ArrayBuffer(4)),
+        new Uint8Array(new ArrayBuffer(4), 0, 4),
+      ]),
       sharedDateRef: expectRejected([sharedDate, sharedDate]),
       sharedHiddenRef: expectRejected([sharedHidden, sharedHidden]),
       sameMapOwnTag: expectRejected([taggedMap(1), taggedMap(1)]),
@@ -2677,6 +2713,13 @@ property({
     url: true,
     params: true,
     typedArray: true,
+    resizableUint8TrackingDup: true,
+    resizableUint8FixedDup: true,
+    resizableDataViewTrackingDup: true,
+    resizableDataViewFixedDup: true,
+    growableUint8TrackingDup: true,
+    growableUint8FixedDup: true,
+    ordinaryFixedBufferDup: true,
     sharedDateRef: true,
     sharedHiddenRef: true,
     sameMapOwnTag: true,
