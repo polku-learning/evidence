@@ -790,7 +790,7 @@ property({
       mapValDistinct: stableKey(mapVal1) !== stableKey(mapVal2),
       setDistinct: stableKey(set1) !== stableKey(set2),
       symDistinct: stableKey(sym1) !== stableKey(sym2),
-      symKeepsSymbol: /(?<!\[)(\[Symbol\(nested\)\]|Symbol\(nested\)): Scheduler#\d+/.test(stableKey(sym1)),
+      symKeepsSymbol: /(?<!\[)(\[Symbol\(nested\)\]|Symbol\(nested\)): Symbol\(Scheduler#\d+:[0-9a-f]+\)/.test(stableKey(sym1)),
     };
   },
   spec: ["evidence.clone.nested-scheduler-containers"],
@@ -1234,6 +1234,202 @@ property({
 });
 
 property({
+  cases: [0, 2, 4],
+  name: "deepClone clones out-of-bounds fixed, partially out-of-bounds, and length-tracking views on shrunk resizable ArrayBuffers",
+  run: (shrunkSize) => {
+    const ArrayBufferCtor = ArrayBuffer as unknown as new (
+      byteLength: number,
+      options?: { readonly maxByteLength?: number }
+    ) => ArrayBuffer & { readonly maxByteLength: number; readonly resizable: boolean; resize(n: number): void };
+    const ab = new ArrayBufferCtor(8, { maxByteLength: 16 });
+    new Uint8Array(ab).set([10, 20, 30, 40, 50, 60, 70, 80]);
+
+    const u8Fixed = new Uint8Array(ab, 6, 2);
+    const u8Tracking = new Uint8Array(ab, 6);
+    const u8Partial = new Uint8Array(ab, 2, 4);
+    const dvFixed = new DataView(ab, 6, 2);
+    const dvTracking = new DataView(ab, 6);
+    const dvPartial = new DataView(ab, 2, 4);
+
+    ab.resize(shrunkSize);
+    Object.defineProperty(ab, "resize", {
+      configurable: true,
+      value: () => {
+        throw new Error("shadowed resize should not be called");
+      },
+    });
+
+    const cloned = deepClone({ ab, dvFixed, dvPartial, dvTracking, u8Fixed, u8Partial, u8Tracking });
+    const clonedAb = cloned.ab as ArrayBuffer & {
+      readonly maxByteLength: number;
+      readonly resizable: boolean;
+      resize(n: number): void;
+    };
+
+    const readDataViewBounds = (dv: DataView): { readonly byteLength: number; readonly byteOffset: number } | "oob" => {
+      try {
+        return { byteLength: dv.byteLength, byteOffset: dv.byteOffset };
+      } catch (err) {
+        return err instanceof TypeError ? "oob" : { byteLength: -1, byteOffset: -1 };
+      }
+    };
+
+    const before = {
+      abByteLength: clonedAb.byteLength,
+      dvFixed: readDataViewBounds(cloned.dvFixed),
+      dvPartial: readDataViewBounds(cloned.dvPartial),
+      dvTracking: readDataViewBounds(cloned.dvTracking),
+      preservedBytes: [...new Uint8Array(clonedAb)],
+      sourceByteLength: ab.byteLength,
+      u8Fixed: { byteOffset: cloned.u8Fixed.byteOffset, length: cloned.u8Fixed.length },
+      u8Partial: { byteOffset: cloned.u8Partial.byteOffset, length: cloned.u8Partial.length },
+      u8Tracking: { byteOffset: cloned.u8Tracking.byteOffset, length: cloned.u8Tracking.length },
+    };
+
+    const nativeResize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resize")!.value as (
+      this: ArrayBuffer,
+      n: number
+    ) => void;
+    nativeResize.call(clonedAb, 12);
+
+    const after = {
+      abByteLength: clonedAb.byteLength,
+      dvFixed: readDataViewBounds(cloned.dvFixed),
+      dvPartial: readDataViewBounds(cloned.dvPartial),
+      dvTracking: readDataViewBounds(cloned.dvTracking),
+      preservedPrefix: [...new Uint8Array(clonedAb, 0, shrunkSize)],
+      sourceByteLength: ab.byteLength,
+      u8Fixed: { byteOffset: cloned.u8Fixed.byteOffset, length: cloned.u8Fixed.length },
+      u8Partial: { byteOffset: cloned.u8Partial.byteOffset, length: cloned.u8Partial.length },
+      u8Tracking: { byteOffset: cloned.u8Tracking.byteOffset, length: cloned.u8Tracking.length },
+    };
+
+    const sharedBacking =
+      cloned.u8Fixed.buffer === clonedAb &&
+      cloned.u8Tracking.buffer === clonedAb &&
+      cloned.u8Partial.buffer === clonedAb &&
+      cloned.dvFixed.buffer === clonedAb &&
+      cloned.dvTracking.buffer === clonedAb &&
+      cloned.dvPartial.buffer === clonedAb;
+
+    return {
+      after,
+      before,
+      isolatedFromOriginal: clonedAb !== ab && ab.byteLength === shrunkSize,
+      maxByteLength: clonedAb.maxByteLength,
+      resizable: clonedAb.resizable,
+      sharedBacking,
+    };
+  },
+  spec: ["evidence.clone.resizable-buffer-oob"],
+  want: (shrunkSize) => ({
+    after: {
+      abByteLength: 12,
+      dvFixed: { byteLength: 2, byteOffset: 6 },
+      dvPartial: { byteLength: 4, byteOffset: 2 },
+      dvTracking: { byteLength: 6, byteOffset: 6 },
+      preservedPrefix: [10, 20, 30, 40].slice(0, shrunkSize),
+      sourceByteLength: shrunkSize,
+      u8Fixed: { byteOffset: 6, length: 2 },
+      u8Partial: { byteOffset: 2, length: 4 },
+      u8Tracking: { byteOffset: 6, length: 6 },
+    },
+    before: {
+      abByteLength: shrunkSize,
+      dvFixed: "oob",
+      dvPartial: "oob",
+      dvTracking: "oob",
+      preservedBytes: [10, 20, 30, 40].slice(0, shrunkSize),
+      sourceByteLength: shrunkSize,
+      u8Fixed: { byteOffset: 0, length: 0 },
+      u8Partial: { byteOffset: 0, length: 0 },
+      u8Tracking: { byteOffset: 0, length: 0 },
+    },
+    isolatedFromOriginal: true,
+    maxByteLength: 16,
+    resizable: true,
+    sharedBacking: true,
+  }),
+});
+
+property({
+  cases: ["shared-views", "large-max-capacity", "detached"],
+  name: "deepClone shares shrunk resizable backing across view-only clones and still rejects detached resizable buffers",
+  run: (mode) => {
+    const ArrayBufferCtor = ArrayBuffer as unknown as new (
+      byteLength: number,
+      options?: { readonly maxByteLength?: number }
+    ) => ArrayBuffer & {
+      readonly maxByteLength: number;
+      readonly resizable: boolean;
+      resize(n: number): void;
+      transfer(): ArrayBuffer;
+    };
+    const maxCapacity = mode === "large-max-capacity" ? 64 * 1024 * 1024 : 16;
+    const ab = new ArrayBufferCtor(8, { maxByteLength: maxCapacity });
+    new Uint8Array(ab).set([1, 2, 3, 4, 5, 6, 7, 8]);
+    const u8Fixed = new Uint8Array(ab, 4, 3);
+    const u8Tracking = new Uint8Array(ab, 4);
+    const dvFixed = new DataView(ab, 4, 3);
+    const dvTracking = new DataView(ab, 4);
+
+    if (mode === "detached") {
+      ab.transfer();
+      try {
+        deepClone(u8Fixed);
+        return { errorMessage: "none", errorName: "none" };
+      } catch (err) {
+        return {
+          errorMessage: err instanceof Error ? err.message : String(err),
+          errorName: err instanceof Error ? err.name : typeof err,
+        };
+      }
+    }
+
+    ab.resize(2);
+    const [cU8Fixed, cU8Tracking, cDvFixed, cDvTracking] = deepClone([u8Fixed, u8Tracking, dvFixed, dvTracking]);
+    const sharedAb = cU8Fixed.buffer as ArrayBuffer & {
+      readonly maxByteLength: number;
+      resize(n: number): void;
+    };
+    const sharedBacking =
+      cU8Tracking.buffer === sharedAb &&
+      cDvFixed.buffer === sharedAb &&
+      cDvTracking.buffer === sharedAb &&
+      sharedAb !== ab;
+    const beforeByteLength = sharedAb.byteLength;
+    sharedAb.resize(10);
+    return {
+      afterDvFixed: { byteLength: cDvFixed.byteLength, byteOffset: cDvFixed.byteOffset },
+      afterDvTracking: { byteLength: cDvTracking.byteLength, byteOffset: cDvTracking.byteOffset },
+      afterU8Fixed: { byteOffset: cU8Fixed.byteOffset, length: cU8Fixed.length },
+      afterU8Tracking: { byteOffset: cU8Tracking.byteOffset, length: cU8Tracking.length },
+      beforeByteLength,
+      maxByteLength: sharedAb.maxByteLength,
+      sharedBacking,
+      sourceByteLength: ab.byteLength,
+    };
+  },
+  spec: ["evidence.clone.resizable-buffer-oob-shared"],
+  want: (mode) =>
+    mode === "detached"
+      ? {
+          errorMessage: "Cannot clone a detached ArrayBuffer",
+          errorName: "TypeError",
+        }
+      : {
+          afterDvFixed: { byteLength: 3, byteOffset: 4 },
+          afterDvTracking: { byteLength: 6, byteOffset: 4 },
+          afterU8Fixed: { byteOffset: 4, length: 3 },
+          afterU8Tracking: { byteOffset: 4, length: 6 },
+          beforeByteLength: 2,
+          maxByteLength: mode === "large-max-capacity" ? 64 * 1024 * 1024 : 16,
+          sharedBacking: true,
+          sourceByteLength: 2,
+        },
+});
+
+property({
   cases: ["fixed", "growable"],
   name: "deepClone preserves growable SharedArrayBuffer capacity and length-tracking vs fixed views",
   run: (mode) => {
@@ -1430,5 +1626,358 @@ property({
     nativeBuffer: kind === "buffer",
     byte: kind === "empty" ? -1 : 11,
     originalByte: kind === "empty" ? -1 : kind === "shared" ? 0 : 7,
+  }),
+});
+
+// 19. customInspect isolation and nonce-tagged scheduler sentinel in stableKey
+property({
+  cases: [707, 808],
+  name: "never invokes user [inspect.custom] when a nested scheduler is present and avoids accidental Symbol collisions",
+  run: (seed) => {
+    const [s1, s2] = fc.sample(arb.scheduler(), { numRuns: 2, seed });
+    if (!s1 || !s2) throw new Error("expected 2 scheduler samples");
+
+    let throwingInspectCalls = 0;
+    const bad = {
+      value: 1,
+      [inspect.custom]() {
+        throwingInspectCalls += 1;
+        throw new Error("custom inspect must not be invoked");
+      },
+    };
+
+    let collidingInspectCalls = 0;
+    const c1 = {
+      field: "alpha",
+      [inspect.custom]() {
+        collidingInspectCalls += 1;
+        return "CONSTANT";
+      },
+    };
+    const c2 = {
+      field: "beta",
+      [inspect.custom]() {
+        collidingInspectCalls += 1;
+        return "CONSTANT";
+      },
+    };
+
+    const badKey1 = stableKey({ bad, s: s1 });
+    const badKey2 = stableKey({ bad, s: s1 });
+    const badKeyOther = stableKey({ bad, s: s2 });
+    const cKey1 = stableKey({ c: c1, s: s1 });
+    const cKey2 = stableKey({ c: c2, s: s1 });
+
+    // Ordinary Symbol("Scheduler#...") must not accidentally collide with a real scheduler
+    const topKey = stableKey(s1);
+    const ordinarySymbolKey = stableKey({ s: Symbol(topKey) });
+    const realKey = stableKey({ s: s1 });
+
+    return {
+      badDistinctByScheduler: badKey1 !== badKeyOther,
+      badIdempotent: badKey1 === badKey2 && badKey1.length > 0,
+      collidingDistinct: cKey1 !== cKey2,
+      collidingInspectNotCalled: collidingInspectCalls === 0,
+      ordinarySymbolDistinct: ordinarySymbolKey !== realKey,
+      throwingInspectNotCalled: throwingInspectCalls === 0,
+    };
+  },
+  spec: ["evidence.clone.stablekey-custom-inspect"],
+  want: () => ({
+    badDistinctByScheduler: true,
+    badIdempotent: true,
+    collidingDistinct: true,
+    collidingInspectNotCalled: true,
+    ordinarySymbolDistinct: true,
+    throwingInspectNotCalled: true,
+  }),
+});
+
+// 20. Binary containers (ArrayBuffer, SharedArrayBuffer, DataView, TypedArray) with nested schedulers
+property({
+  cases: [909, 1010],
+  name: "preserves bytes, view bounds, prototypes, and buffer schedulers across binary containers in stableKey",
+  run: (seed) => {
+    const [s1, s2] = fc.sample(arb.scheduler(), { numRuns: 2, seed });
+    if (!s1 || !s2) throw new Error("expected 2 scheduler samples");
+
+    // ArrayBuffer with attached scheduler
+    const ab1 = new ArrayBuffer(4);
+    new Uint8Array(ab1).set([1, 2, 3, 4]);
+    const ab2 = new ArrayBuffer(4);
+    new Uint8Array(ab2).set([1, 2, 3, 5]);
+    Object.assign(ab1, { s: s1 });
+    Object.assign(ab2, { s: s1 });
+
+    // SharedArrayBuffer with attached scheduler
+    const sab1 = new SharedArrayBuffer(4);
+    new Uint8Array(sab1).set([10, 20, 30, 40]);
+    const sab2 = new SharedArrayBuffer(4);
+    new Uint8Array(sab2).set([10, 20, 30, 41]);
+    Object.assign(sab1, { s: s1 });
+    Object.assign(sab2, { s: s1 });
+
+    // DataView with attached scheduler and distinct offsets/bytes
+    const dvBuf1 = new ArrayBuffer(6);
+    new Uint8Array(dvBuf1).set([0, 1, 2, 3, 4, 5]);
+    const dvBuf2 = new ArrayBuffer(6);
+    new Uint8Array(dvBuf2).set([0, 1, 2, 9, 4, 5]);
+    const dv1 = Object.assign(new DataView(dvBuf1, 1, 3), { s: s1 });
+    const dv2 = Object.assign(new DataView(dvBuf2, 1, 3), { s: s1 });
+    const dvOffset = Object.assign(new DataView(dvBuf1, 2, 3), { s: s1 });
+
+    // TypedArray (Uint8Array) with attached scheduler vs plain object with Uint8Array.prototype
+    const taBuf1 = new ArrayBuffer(6);
+    new Uint8Array(taBuf1).set([9, 1, 2, 3, 8, 7]);
+    const taBuf2 = new ArrayBuffer(6);
+    new Uint8Array(taBuf2).set([9, 1, 2, 4, 8, 7]);
+    const ta1 = Object.assign(new Uint8Array(taBuf1, 1, 3), { s: s1 });
+    const ta2 = Object.assign(new Uint8Array(taBuf2, 1, 3), { s: s1 });
+    const fakeTa = Object.assign(Object.create(Uint8Array.prototype) as Record<PropertyKey, unknown>, {
+      0: 1,
+      1: 2,
+      2: 3,
+      s: s1,
+    });
+
+    // Scheduler attached to a view's backing .buffer (not on the view itself)
+    const backedA = new ArrayBuffer(4);
+    new Uint8Array(backedA).set([5, 6, 7, 8]);
+    Object.assign(backedA, { s: s1 });
+    const backedB = new ArrayBuffer(4);
+    new Uint8Array(backedB).set([5, 6, 7, 8]);
+    Object.assign(backedB, { s: s2 });
+    const dvBackedA = new DataView(backedA, 0, 4);
+    const dvBackedB = new DataView(backedB, 0, 4);
+    const taBackedA = new Uint8Array(backedA, 0, 4);
+    const taBackedB = new Uint8Array(backedB, 0, 4);
+
+    // Ensure own getters on binary containers are not invoked and inputs are not mutated
+    let getterCalled = false;
+    Object.defineProperty(ta1, "boom", {
+      enumerable: true,
+      get() {
+        getterCalled = true;
+        throw new Error("getter must not be called");
+      },
+    });
+    const ta1Key = stableKey(ta1);
+
+    return {
+      abDistinct: stableKey(ab1) !== stableKey(ab2),
+      abBytesIntact: new Uint8Array(ab1)[3] === 4 && new Uint8Array(ab2)[3] === 5,
+      dvBackedDistinct: stableKey(dvBackedA) !== stableKey(dvBackedB),
+      dvDistinctByBytes: stableKey(dv1) !== stableKey(dv2),
+      dvDistinctByOffset: stableKey(dv1) !== stableKey(dvOffset),
+      getterNotCalled: !getterCalled,
+      sabDistinct: stableKey(sab1) !== stableKey(sab2),
+      taBackedPairDistinct: stableKey({ b: backedA, v: taBackedA }) !== stableKey({ b: backedB, v: taBackedB }),
+      taDistinctByBytes: ta1Key !== stableKey(ta2),
+      taDistinctFromFakeProto: ta1Key !== stableKey(fakeTa),
+    };
+  },
+  spec: ["evidence.clone.stablekey-binary-containers"],
+  want: () => ({
+    abDistinct: true,
+    abBytesIntact: true,
+    dvBackedDistinct: true,
+    dvDistinctByBytes: true,
+    dvDistinctByOffset: true,
+    getterNotCalled: true,
+    sabDistinct: true,
+    taBackedPairDistinct: true,
+    taDistinctByBytes: true,
+    taDistinctFromFakeProto: true,
+  }),
+});
+
+// 21. Detached ArrayBuffer and views over detached ArrayBuffer with nested schedulers
+property({
+  cases: [1111, 1212],
+  name: "handles detached ArrayBuffers and views over detached ArrayBuffers safely in stableKey",
+  run: (seed) => {
+    const [s1, s2] = fc.sample(arb.scheduler(), { numRuns: 2, seed });
+    if (!s1 || !s2) throw new Error("expected 2 scheduler samples");
+
+    // Detached ArrayBuffer with scheduler attached directly
+    const ab1 = new ArrayBuffer(4);
+    const ab2 = new ArrayBuffer(4);
+    Object.assign(ab1, { s: s1 });
+    Object.assign(ab2, { s: s2 });
+    structuredClone(ab1, { transfer: [ab1] });
+    structuredClone(ab2, { transfer: [ab2] });
+
+    // Views over a detached ArrayBuffer where the scheduler is on the view
+    const rawViewBuf = new ArrayBuffer(4);
+    const detachedU8 = Object.assign(new Uint8Array(rawViewBuf), { s: s1 });
+    const detachedDv = Object.assign(new DataView(rawViewBuf), { s: s1 });
+    structuredClone(rawViewBuf, { transfer: [rawViewBuf] });
+
+    // Views over a detached ArrayBuffer where the scheduler is on the detached backing buffer
+    const backedDetached1 = new ArrayBuffer(4);
+    const backedDetached2 = new ArrayBuffer(4);
+    Object.assign(backedDetached1, { s: s1 });
+    Object.assign(backedDetached2, { s: s2 });
+    const dvOnDetached1 = new DataView(backedDetached1);
+    const dvOnDetached2 = new DataView(backedDetached2);
+    const u8OnDetached1 = new Uint8Array(backedDetached1);
+    structuredClone(backedDetached1, { transfer: [backedDetached1] });
+    structuredClone(backedDetached2, { transfer: [backedDetached2] });
+
+    const abKey1 = stableKey(ab1);
+    const abKey1Repeat = stableKey(ab1);
+    const abKey2 = stableKey(ab2);
+    const u8Key = stableKey(detachedU8);
+    const dvKey = stableKey(detachedDv);
+    const dvBackedKey1 = stableKey(dvOnDetached1);
+    const dvBackedKey2 = stableKey(dvOnDetached2);
+    const u8BackedKey = stableKey(u8OnDetached1);
+
+    return {
+      abDistinct: abKey1 !== abKey2,
+      abIdempotent: abKey1 === abKey1Repeat && abKey1.includes("detached"),
+      dvBackedDistinct: dvBackedKey1 !== dvBackedKey2,
+      dvKeyHasDetached: dvKey.includes("detached") && dvKey.includes("Scheduler#"),
+      u8BackedNonEmpty: u8BackedKey.length > 0,
+      u8KeyHasScheduler: u8Key.includes("Scheduler#"),
+    };
+  },
+  spec: ["evidence.clone.stablekey-detached-buffers"],
+  want: () => ({
+    abDistinct: true,
+    abIdempotent: true,
+    dvBackedDistinct: true,
+    dvKeyHasDetached: true,
+    u8BackedNonEmpty: true,
+    u8KeyHasScheduler: true,
+  }),
+});
+
+// 22. Shrunk resizable ArrayBuffer views (fixed & length-tracking Uint8Array and DataView) with nested schedulers
+property({
+  cases: [1313, 1414],
+  name: "handles shrunk out-of-bounds resizable ArrayBuffer views with nested schedulers in stableKey and deepClone",
+  run: (seed) => {
+    const [s1, s2] = fc.sample(arb.scheduler(), { numRuns: 2, seed });
+    if (!s1 || !s2) throw new Error("expected 2 scheduler samples");
+
+    const ResizableArrayBufferCtor = ArrayBuffer as unknown as new (
+      byteLength: number,
+      options?: { readonly maxByteLength?: number }
+    ) => ArrayBuffer & { readonly maxByteLength: number; readonly resizable: boolean; resize(n: number): void };
+
+    const makeBuffer = () => {
+      const b = new ResizableArrayBufferCtor(32, { maxByteLength: 64 });
+      new Uint8Array(b).set([42, 7, 9]);
+      return b;
+    };
+
+    // Non-power-of-two offset (20) across fixed and length-tracking Uint8Array and DataView
+    const b1 = makeBuffer();
+    const u8Fixed1 = Object.assign(new Uint8Array(b1, 20, 8), { scheduler: s1 });
+    const u8Tracking1 = Object.assign(new Uint8Array(b1, 20), { scheduler: s1 });
+    const dvFixed1 = Object.assign(new DataView(b1, 20, 8), { scheduler: s1 });
+    const dvTracking1 = Object.assign(new DataView(b1, 20), { scheduler: s1 });
+    b1.resize(1);
+
+    let shadowedResizeCalls = 0;
+    Object.defineProperty(b1, "resize", {
+      configurable: true,
+      value: () => {
+        shadowedResizeCalls += 1;
+        throw new Error("shadowed resize must not be called");
+      },
+    });
+
+    const b2 = makeBuffer();
+    const u8Fixed2 = Object.assign(new Uint8Array(b2, 20, 8), { scheduler: s2 });
+    const u8Tracking2 = Object.assign(new Uint8Array(b2, 20), { scheduler: s2 });
+    const dvFixed2 = Object.assign(new DataView(b2, 20, 8), { scheduler: s2 });
+    const dvTracking2 = Object.assign(new DataView(b2, 20), { scheduler: s2 });
+    b2.resize(1);
+
+    // Scheduler attached to the shrunk backing buffer itself
+    const backedBuf1 = makeBuffer();
+    Object.assign(backedBuf1, { scheduler: s1 });
+    const backedU8Fixed1 = new Uint8Array(backedBuf1, 20, 8);
+    const backedDvTracking1 = new DataView(backedBuf1, 20);
+    backedBuf1.resize(1);
+
+    const backedBuf2 = makeBuffer();
+    Object.assign(backedBuf2, { scheduler: s2 });
+    const backedU8Fixed2 = new Uint8Array(backedBuf2, 20, 8);
+    const backedDvTracking2 = new DataView(backedBuf2, 20);
+    backedBuf2.resize(1);
+
+    const u8FixedKey1 = stableKey({ v: u8Fixed1 });
+    const u8FixedKey1Repeat = stableKey({ v: u8Fixed1 });
+    const u8FixedKey2 = stableKey({ v: u8Fixed2 });
+    const u8TrackingKey1 = stableKey({ v: u8Tracking1 });
+    const u8TrackingKey2 = stableKey({ v: u8Tracking2 });
+    const dvFixedKey1 = stableKey({ v: dvFixed1 });
+    const dvFixedKey2 = stableKey({ v: dvFixed2 });
+    const dvTrackingKey1 = stableKey({ v: dvTracking1 });
+    const dvTrackingKey2 = stableKey({ v: dvTracking2 });
+    const backedU8Key1 = stableKey({ v: backedU8Fixed1 });
+    const backedU8PairKey1 = stableKey({ b: backedBuf1, v: backedU8Fixed1 });
+    const backedU8PairKey2 = stableKey({ b: backedBuf2, v: backedU8Fixed2 });
+    const backedDvKey1 = stableKey({ v: backedDvTracking1 });
+    const backedDvKey2 = stableKey({ v: backedDvTracking2 });
+
+    // Also verify deepClone shares the same canonical helper for non-power-of-two OOB views
+    const cloneBuf = makeBuffer();
+    const cU8Fixed = new Uint8Array(cloneBuf, 20, 8);
+    const cU8Tracking = new Uint8Array(cloneBuf, 20);
+    const cDvFixed = new DataView(cloneBuf, 20, 8);
+    const cDvTracking = new DataView(cloneBuf, 20);
+    cloneBuf.resize(1);
+    const cloned = deepClone({ b: cloneBuf, dvFixed: cDvFixed, dvTracking: cDvTracking, u8Fixed: cU8Fixed, u8Tracking: cU8Tracking });
+    const clonedBeforeLen = cloned.b.byteLength;
+    (cloned.b as ArrayBuffer & { resize(n: number): void }).resize(36);
+
+    return {
+      backedDvDistinct: backedDvKey1 !== backedDvKey2 && backedDvKey1.includes("Scheduler#"),
+      backedU8NonEmpty: backedU8Key1.length > 0,
+      backedU8PairDistinct: backedU8PairKey1 !== backedU8PairKey2 && backedU8PairKey1.includes("Scheduler#"),
+      cloneAfterBounds: {
+        dvFixed: [cloned.dvFixed.byteOffset, cloned.dvFixed.byteLength],
+        dvTracking: [cloned.dvTracking.byteOffset, cloned.dvTracking.byteLength],
+        u8Fixed: [cloned.u8Fixed.byteOffset, cloned.u8Fixed.length],
+        u8Tracking: [cloned.u8Tracking.byteOffset, cloned.u8Tracking.length],
+      },
+      cloneBeforeLen: clonedBeforeLen,
+      dvFixedDistinct: dvFixedKey1 !== dvFixedKey2 && dvFixedKey1.includes("Scheduler#"),
+      dvTrackingDistinct: dvTrackingKey1 !== dvTrackingKey2 && dvTrackingKey1.includes("Scheduler#"),
+      shadowedResizeNotCalled: shadowedResizeCalls === 0,
+      sourceBuffersUnmodified:
+        b1.byteLength === 1 &&
+        b2.byteLength === 1 &&
+        backedBuf1.byteLength === 1 &&
+        cloneBuf.byteLength === 1 &&
+        new Uint8Array(b1)[0] === 42,
+      u8FixedDistinct: u8FixedKey1 !== u8FixedKey2 && u8FixedKey1.includes("Scheduler#"),
+      u8FixedIdempotent: u8FixedKey1 === u8FixedKey1Repeat,
+      u8TrackingDistinct: u8TrackingKey1 !== u8TrackingKey2 && u8TrackingKey1.includes("Scheduler#"),
+    };
+  },
+  spec: ["evidence.clone.stablekey-shrunk-resizable-views"],
+  want: () => ({
+    backedDvDistinct: true,
+    backedU8NonEmpty: true,
+    backedU8PairDistinct: true,
+    cloneAfterBounds: {
+      dvFixed: [20, 8],
+      dvTracking: [20, 16],
+      u8Fixed: [20, 8],
+      u8Tracking: [20, 16],
+    },
+    cloneBeforeLen: 1,
+    dvFixedDistinct: true,
+    dvTrackingDistinct: true,
+    shadowedResizeNotCalled: true,
+    sourceBuffersUnmodified: true,
+    u8FixedDistinct: true,
+    u8FixedIdempotent: true,
+    u8TrackingDistinct: true,
   }),
 });
