@@ -940,3 +940,138 @@ property({
     originalsUntouched: true,
   }),
 });
+
+const makeShrunkDataView = (byteOffset: number, byteLength?: number): DataView => {
+  const ab = new ResizableArrayBufferCtor(8, { maxByteLength: 16 });
+  const view = byteLength === undefined ? new DataView(ab, byteOffset) : new DataView(ab, byteOffset, byteLength);
+  ab.resize(2);
+  return view;
+};
+
+const makeShrunkUint8 = (byteOffset: number, length?: number): Uint8Array => {
+  const ab = new ResizableArrayBufferCtor(8, { maxByteLength: 16 });
+  const view = length === undefined ? new Uint8Array(ab, byteOffset) : new Uint8Array(ab, byteOffset, length);
+  ab.resize(2);
+  return view;
+};
+
+const origOobDataViewFixed = makeShrunkDataView(4, 3);
+const origOobDataViewTracking = makeShrunkDataView(4);
+const origOobUint8Fixed = makeShrunkUint8(4, 3);
+const origOobUint8Tracking = makeShrunkUint8(4);
+
+const isDataViewOob = (view: { readonly byteOffset: number; readonly byteLength: number }): boolean => {
+  let offsetThrows = false;
+  let lengthThrows = false;
+  try {
+    void view.byteOffset;
+  } catch (err) {
+    offsetThrows = err instanceof TypeError;
+  }
+  try {
+    void view.byteLength;
+  } catch (err) {
+    lengthThrows = err instanceof TypeError;
+  }
+  return offsetThrows && lengthThrows;
+};
+
+property({
+  cases: [origOobDataViewFixed, origOobDataViewTracking],
+  name: "accepts shrunk OOB fixed vs length-tracking DataView views over resizable ArrayBuffer",
+  run: (view) => {
+    const beforeOob = isDataViewOob(view);
+    (view.buffer as ArrayBuffer & { resize(n: number): void }).resize(10);
+    return {
+      afterByteLength: view.byteLength,
+      afterByteOffset: view.byteOffset,
+      beforeOob,
+      originalsUntouched: origOobDataViewFixed.buffer.byteLength === 2 && origOobDataViewTracking.buffer.byteLength === 2,
+    };
+  },
+  spec: ["evidence.property.finite-resizable-dataview-oob"],
+  want: (view) => {
+    const beforeOob = isDataViewOob(view);
+    (view.buffer as ArrayBuffer & { resize(n: number): void }).resize(10);
+    return {
+      afterByteLength: view.byteLength,
+      afterByteOffset: view.byteOffset,
+      beforeOob,
+      originalsUntouched: true,
+    };
+  },
+});
+
+property({
+  cases: [origOobUint8Fixed, origOobUint8Tracking],
+  name: "accepts shrunk OOB fixed vs length-tracking Uint8Array views over resizable ArrayBuffer",
+  run: (view) => {
+    const beforeZero = view.byteOffset === 0 && view.length === 0;
+    (view.buffer as ArrayBuffer & { resize(n: number): void }).resize(10);
+    return {
+      afterByteOffset: view.byteOffset,
+      afterLength: view.length,
+      beforeZero,
+      originalsUntouched: origOobUint8Fixed.buffer.byteLength === 2 && origOobUint8Tracking.buffer.byteLength === 2,
+    };
+  },
+  spec: ["evidence.property.finite-resizable-uint8-oob"],
+  want: (view) => {
+    const beforeZero = view.byteOffset === 0 && view.length === 0;
+    (view.buffer as ArrayBuffer & { resize(n: number): void }).resize(10);
+    return {
+      afterByteOffset: view.byteOffset,
+      afterLength: view.length,
+      beforeZero,
+      originalsUntouched: true,
+    };
+  },
+});
+
+property({
+  cases: [makeShrunkDataView(4, 3), makeShrunkDataView(4, 4), makeShrunkDataView(5, 3)],
+  name: "distinguishes shrunk OOB fixed DataView views by hidden offset and fixed byteLength",
+  run: (view) => {
+    const beforeOob = isDataViewOob(view);
+    (view.buffer as ArrayBuffer & { resize(n: number): void }).resize(10);
+    return {
+      afterByteLength: view.byteLength,
+      afterByteOffset: view.byteOffset,
+      beforeOob,
+    };
+  },
+  spec: ["evidence.property.finite-resizable-dataview-oob-bounds"],
+  want: (view) => {
+    const beforeOob = isDataViewOob(view);
+    (view.buffer as ArrayBuffer & { resize(n: number): void }).resize(10);
+    return {
+      afterByteLength: view.byteLength,
+      afterByteOffset: view.byteOffset,
+      beforeOob,
+    };
+  },
+});
+
+property({
+  cases: [makeShrunkUint8(4, 3), makeShrunkUint8(2, 3), makeShrunkUint8(4, 4)],
+  name: "distinguishes shrunk OOB fixed Uint8Array views by hidden offset and fixed length",
+  run: (view) => {
+    const beforeZero = view.byteOffset === 0 && view.length === 0;
+    (view.buffer as ArrayBuffer & { resize(n: number): void }).resize(10);
+    return {
+      afterByteOffset: view.byteOffset,
+      afterLength: view.length,
+      beforeZero,
+    };
+  },
+  spec: ["evidence.property.finite-resizable-uint8-oob-bounds"],
+  want: (view) => {
+    const beforeZero = view.byteOffset === 0 && view.length === 0;
+    (view.buffer as ArrayBuffer & { resize(n: number): void }).resize(10);
+    return {
+      afterByteOffset: view.byteOffset,
+      afterLength: view.length,
+      beforeZero,
+    };
+  },
+});

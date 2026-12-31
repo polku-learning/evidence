@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { inspect, isDeepStrictEqual, types } from "node:util";
 import { Deserializer, Serializer } from "node:v8";
 import * as fc from "fast-check";
@@ -181,7 +182,17 @@ const isResizableArrayBuffer = (value: ArrayBuffer): boolean => {
 
 const isDetachedArrayBuffer = (value: ArrayBuffer): boolean => {
   const desc = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "detached");
-  return desc?.get ? Boolean(desc.get.call(value)) : false;
+  if (desc?.get) return Boolean(desc.get.call(value));
+  try {
+    new Uint8Array(value);
+    return false;
+  } catch {
+    return true;
+  }
+};
+
+const detachArrayBuffer = (buffer: ArrayBuffer): void => {
+  structuredClone(buffer, { transfer: [buffer] });
 };
 
 const isGrowableSharedArrayBuffer = (value: SharedArrayBuffer): boolean => {
@@ -189,7 +200,7 @@ const isGrowableSharedArrayBuffer = (value: SharedArrayBuffer): boolean => {
   return desc?.get ? Boolean(desc.get.call(value)) : false;
 };
 
-const isViewLengthTracking = (view: ArrayBufferView, sourceBuffer: ArrayBufferLike): boolean => {
+const serializeBufferView = (view: ArrayBufferView, sourceBuffer: ArrayBufferLike): Buffer => {
   const serializer = new Serializer() as Serializer & { _getSharedArrayBufferId?: () => number };
   if (types.isSharedArrayBuffer(sourceBuffer)) {
     serializer._getSharedArrayBufferId = () => 0;
@@ -198,9 +209,86 @@ const isViewLengthTracking = (view: ArrayBufferView, sourceBuffer: ArrayBufferLi
   }
   serializer.writeHeader();
   serializer.writeValue(view);
-  const bytes = serializer.releaseBuffer();
+  return serializer.releaseBuffer();
+};
+
+interface ViewMetadata {
+  readonly byteOffset: number;
+  readonly byteLength: number;
+  readonly length: number | undefined;
+  readonly lengthTracking: boolean;
+}
+
+interface ResizableViewSnapshot extends ViewMetadata {
+  readonly serialized: Buffer;
+}
+
+const isViewLengthTracking = (view: ArrayBufferView, sourceBuffer: ArrayBufferLike): boolean => {
+  const bytes = serializeBufferView(view, sourceBuffer);
   const flags = bytes[bytes.length - 1] ?? 0;
   return (flags & 1) !== 0;
+};
+
+const readInBoundsViewSnapshot = (view: ArrayBufferView, serialized: Buffer): ResizableViewSnapshot => {
+  const dataView = types.isDataView(view);
+  const flags = serialized[serialized.length - 1] ?? 0;
+  return {
+    serialized,
+    byteOffset: readViewIntrinsic<number>(view, "byteOffset"),
+    byteLength: readViewIntrinsic<number>(view, "byteLength"),
+    length: dataView ? undefined : readViewIntrinsic<number>(view, "length"),
+    lengthTracking: (flags & 1) !== 0,
+  };
+};
+
+const inspectResizableArrayBufferView = (
+  view: ArrayBufferView,
+  sourceBuffer: ArrayBuffer
+): ResizableViewSnapshot => {
+  try {
+    return readInBoundsViewSnapshot(view, serializeBufferView(view, sourceBuffer));
+  } catch (err) {
+    const byteLength = readIntrinsic<number>(ArrayBuffer.prototype, "byteLength", sourceBuffer);
+    const maxByteLength = readIntrinsic<number>(ArrayBuffer.prototype, "maxByteLength", sourceBuffer);
+    const resize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resize")?.value as
+      | ((this: ArrayBuffer, newByteLength: number) => void)
+      | undefined;
+    if (byteLength >= maxByteLength || typeof resize !== "function") {
+      throw err;
+    }
+    let probe = byteLength;
+    let lastError: unknown = err;
+    try {
+      while (probe < maxByteLength) {
+        probe = Math.min(maxByteLength, Math.max(16, probe * 2));
+        resize.call(sourceBuffer, probe);
+        try {
+          return readInBoundsViewSnapshot(view, serializeBufferView(view, sourceBuffer));
+        } catch (probeErr) {
+          lastError = probeErr;
+        }
+      }
+    } finally {
+      resize.call(sourceBuffer, byteLength);
+    }
+    throw lastError;
+  }
+};
+
+const readViewMetadata = (view: ArrayBufferView, sourceBuffer: ArrayBufferLike): ViewMetadata => {
+  if (types.isArrayBuffer(sourceBuffer) && isResizableArrayBuffer(sourceBuffer)) {
+    return inspectResizableArrayBufferView(view, sourceBuffer);
+  }
+  const dataView = types.isDataView(view);
+  return {
+    byteOffset: readViewIntrinsic<number>(view, "byteOffset"),
+    byteLength: readViewIntrinsic<number>(view, "byteLength"),
+    length: dataView ? undefined : readViewIntrinsic<number>(view, "length"),
+    lengthTracking:
+      types.isSharedArrayBuffer(sourceBuffer) &&
+      isGrowableSharedArrayBuffer(sourceBuffer) &&
+      isViewLengthTracking(view, sourceBuffer),
+  };
 };
 
 const cloneResizableArrayBufferView = (
@@ -208,15 +296,109 @@ const cloneResizableArrayBufferView = (
   sourceBuffer: ArrayBuffer,
   targetBuffer: ArrayBuffer
 ): ArrayBufferView => {
-  const serializer = new Serializer();
-  serializer.transferArrayBuffer(0, sourceBuffer);
-  serializer.writeHeader();
-  serializer.writeValue(view);
-  const bytes = serializer.releaseBuffer();
-  const deserializer = new Deserializer(bytes);
-  deserializer.transferArrayBuffer(0, targetBuffer);
-  deserializer.readHeader();
-  return deserializer.readValue() as ArrayBufferView;
+  const snapshot = inspectResizableArrayBufferView(view, sourceBuffer);
+  const deserialize = (): ArrayBufferView => {
+    const deserializer = new Deserializer(snapshot.serialized);
+    deserializer.transferArrayBuffer(0, targetBuffer);
+    deserializer.readHeader();
+    return deserializer.readValue() as ArrayBufferView;
+  };
+  const targetByteLength = readIntrinsic<number>(ArrayBuffer.prototype, "byteLength", targetBuffer);
+  const requiredByteLength = snapshot.lengthTracking
+    ? snapshot.byteOffset
+    : snapshot.byteOffset + snapshot.byteLength;
+  if (requiredByteLength <= targetByteLength) {
+    return deserialize();
+  }
+  const resize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resize")?.value as
+    | ((this: ArrayBuffer, newByteLength: number) => void)
+    | undefined;
+  if (typeof resize !== "function") {
+    return deserialize();
+  }
+  resize.call(targetBuffer, requiredByteLength);
+  try {
+    return deserialize();
+  } finally {
+    resize.call(targetBuffer, targetByteLength);
+  }
+};
+
+const cloneLiveArrayBuffer = (value: ArrayBuffer): ArrayBuffer => {
+  const byteLength = readIntrinsic<number>(ArrayBuffer.prototype, "byteLength", value);
+  const ArrayBufferCtor = ArrayBuffer as new (
+    byteLength: number,
+    options?: { readonly maxByteLength?: number }
+  ) => ArrayBuffer;
+  const copy = isResizableArrayBuffer(value)
+    ? new ArrayBufferCtor(byteLength, { maxByteLength: readIntrinsic<number>(ArrayBuffer.prototype, "maxByteLength", value) })
+    : new ArrayBuffer(byteLength);
+  new Uint8Array(copy).set(new Uint8Array(value, 0, byteLength));
+  return copy;
+};
+
+const cloneSharedArrayBuffer = (value: SharedArrayBuffer): SharedArrayBuffer => {
+  const byteLength = readIntrinsic<number>(SharedArrayBuffer.prototype, "byteLength", value);
+  const SharedArrayBufferCtor = SharedArrayBuffer as new (
+    byteLength: number,
+    options?: { readonly maxByteLength?: number }
+  ) => SharedArrayBuffer;
+  const copy = isGrowableSharedArrayBuffer(value)
+    ? new SharedArrayBufferCtor(byteLength, { maxByteLength: readIntrinsic<number>(SharedArrayBuffer.prototype, "maxByteLength", value) })
+    : new SharedArrayBuffer(byteLength);
+  new Uint8Array(copy).set(new Uint8Array(value, 0, byteLength));
+  return copy;
+};
+
+const cloneLiveArrayBufferView = (
+  value: ArrayBufferView,
+  sourceBuffer: ArrayBufferLike,
+  bufferCopy: ArrayBufferLike
+): ArrayBufferView => {
+  if (types.isArrayBuffer(sourceBuffer) && isResizableArrayBuffer(sourceBuffer)) {
+    return cloneResizableArrayBufferView(value, sourceBuffer, bufferCopy as ArrayBuffer);
+  }
+  const dataView = types.isDataView(value);
+  const intrinsic = <R>(key: PropertyKey): R => readViewIntrinsic<R>(value, key);
+  const byteOffset = intrinsic<number>("byteOffset");
+  const lengthTracking =
+    types.isSharedArrayBuffer(sourceBuffer) &&
+    isGrowableSharedArrayBuffer(sourceBuffer) &&
+    isViewLengthTracking(value, sourceBuffer);
+  if (dataView) {
+    return lengthTracking
+      ? new DataView(bufferCopy, byteOffset)
+      : new DataView(bufferCopy, byteOffset, intrinsic<number>("byteLength"));
+  }
+  const tag = intrinsic<unknown>(Symbol.toStringTag);
+  const nativeConstructor: unknown = typeof tag === "string" ? Reflect.get(globalThis, tag) : undefined;
+  if (typeof nativeConstructor !== "function") {
+    throw new TypeError("Cannot clone typed array without its native constructor");
+  }
+  const TypedArray = nativeConstructor as new (
+    buffer: ArrayBufferLike,
+    byteOffset: number,
+    length?: number
+  ) => ArrayBufferView;
+  return lengthTracking
+    ? new TypedArray(bufferCopy, byteOffset)
+    : new TypedArray(bufferCopy, byteOffset, intrinsic<number>("length"));
+};
+
+const createDetachedViewShadow = (
+  value: ArrayBufferView,
+  liveZeroBuffer: ArrayBuffer
+): ArrayBufferView => {
+  if (types.isDataView(value)) {
+    return new DataView(liveZeroBuffer);
+  }
+  const tag = readViewIntrinsic<unknown>(value, Symbol.toStringTag);
+  const nativeConstructor: unknown = typeof tag === "string" ? Reflect.get(globalThis, tag) : undefined;
+  if (typeof nativeConstructor !== "function") {
+    throw new TypeError("Cannot clone typed array without its native constructor");
+  }
+  const TypedArray = nativeConstructor as new (buffer: ArrayBufferLike) => ArrayBufferView;
+  return new TypedArray(liveZeroBuffer);
 };
 
 const cloneBoxedPrimitive = (value: object): { readonly baseProto: object; readonly copy: object } | undefined => {
@@ -300,12 +482,10 @@ const getSchedulerId = (scheduler: object): number => {
   return id;
 };
 
-const createSchedulerSentinel = (scheduler: object): object => {
-  const label = `Scheduler#${getSchedulerId(scheduler)}`;
-  return {
-    [inspect.custom]: () => label,
-  };
-};
+const SCHEDULER_SENTINEL_TOKEN = randomBytes(8).toString("hex");
+
+const createSchedulerSentinel = (scheduler: object): symbol =>
+  Symbol(`Scheduler#${getSchedulerId(scheduler)}:${SCHEDULER_SENTINEL_TOKEN}`);
 
 const forEachObjectChild = (obj: object, visit: (child: object) => void): void => {
   if (types.isMap(obj)) {
@@ -317,6 +497,9 @@ const forEachObjectChild = (obj: object, visit: (child: object) => void): void =
     for (const item of Set.prototype.values.call(obj)) {
       if (typeof item === "object" && item !== null) visit(item);
     }
+  } else if (ArrayBuffer.isView(obj)) {
+    const buffer = readViewIntrinsic<ArrayBufferLike>(obj, "buffer");
+    if (typeof buffer === "object" && buffer !== null) visit(buffer);
   }
   for (const key of Reflect.ownKeys(obj)) {
     const desc = Object.getOwnPropertyDescriptor(obj, key);
@@ -399,7 +582,8 @@ const collectSchedulerAncestors = (root: object): Set<object> => {
 const shadowValue = (
   value: unknown,
   ancestors: ReadonlySet<object>,
-  seen: WeakMap<object, object>
+  seen: WeakMap<object, unknown>,
+  detachedBuffers: ArrayBuffer[]
 ): unknown => {
   if (value === null || typeof value !== "object") return value;
   const cached = seen.get(value);
@@ -413,7 +597,7 @@ const shadowValue = (
 
   if (!ancestors.has(value)) return value;
 
-  const transform = (v: unknown): unknown => shadowValue(v, ancestors, seen);
+  const transform = (v: unknown): unknown => shadowValue(v, ancestors, seen, detachedBuffers);
 
   if (Array.isArray(value)) {
     const shadow: unknown[] = new Array(value.length);
@@ -456,6 +640,67 @@ const shadowValue = (
   if (types.isRegExp(value)) {
     const shadow = new RegExp(readRegExpSource(value), readRegExpFlags(value));
     restorePrototype(value, shadow, RegExp.prototype);
+    seen.set(value, shadow);
+    copyOwnProperties(value, shadow, transform);
+    return shadow;
+  }
+
+  if (types.isArrayBuffer(value)) {
+    const detached = isDetachedArrayBuffer(value);
+    const shadow = detached ? new ArrayBuffer(0) : cloneLiveArrayBuffer(value);
+    if (detached) detachedBuffers.push(shadow);
+    restorePrototype(value, shadow, ArrayBuffer.prototype);
+    seen.set(value, shadow);
+    copyOwnProperties(value, shadow, transform);
+    return shadow;
+  }
+
+  if (types.isSharedArrayBuffer(value)) {
+    const shadow = cloneSharedArrayBuffer(value);
+    restorePrototype(value, shadow, SharedArrayBuffer.prototype);
+    seen.set(value, shadow);
+    copyOwnProperties(value, shadow, transform);
+    return shadow;
+  }
+
+  if (ArrayBuffer.isView(value)) {
+    const sourceBuffer = readViewIntrinsic<ArrayBufferLike>(value, "buffer");
+    const detached = types.isArrayBuffer(sourceBuffer) && isDetachedArrayBuffer(sourceBuffer);
+    let bufferShadow: ArrayBufferLike;
+    if (detached) {
+      if (ancestors.has(sourceBuffer)) {
+        const shadowed = shadowValue(sourceBuffer, ancestors, seen, detachedBuffers);
+        bufferShadow = types.isArrayBuffer(shadowed) ? shadowed : new ArrayBuffer(0);
+        if (bufferShadow !== shadowed) detachedBuffers.push(bufferShadow);
+      } else {
+        const cachedBuffer = seen.get(sourceBuffer);
+        if (types.isArrayBuffer(cachedBuffer)) {
+          bufferShadow = cachedBuffer;
+        } else {
+          const tmpBuffer = new ArrayBuffer(0);
+          detachedBuffers.push(tmpBuffer);
+          restorePrototype(sourceBuffer, tmpBuffer, ArrayBuffer.prototype);
+          seen.set(sourceBuffer, tmpBuffer);
+          copyOwnProperties(sourceBuffer, tmpBuffer, transform);
+          bufferShadow = tmpBuffer;
+        }
+      }
+    } else {
+      const shadowed = shadowValue(sourceBuffer, ancestors, seen, detachedBuffers);
+      if (types.isArrayBuffer(shadowed) || types.isSharedArrayBuffer(shadowed)) {
+        bufferShadow = shadowed;
+      } else {
+        bufferShadow = types.isSharedArrayBuffer(sourceBuffer)
+          ? cloneSharedArrayBuffer(sourceBuffer)
+          : cloneLiveArrayBuffer(sourceBuffer);
+      }
+    }
+    const cachedAfterBuffer = seen.get(value);
+    if (cachedAfterBuffer !== undefined) return cachedAfterBuffer;
+    const shadow = detached
+      ? createDetachedViewShadow(value, bufferShadow as ArrayBuffer)
+      : cloneLiveArrayBufferView(value, sourceBuffer, bufferShadow);
+    restorePrototype(value, shadow, Object.getPrototypeOf(shadow) as object);
     seen.set(value, shadow);
     copyOwnProperties(value, shadow, transform);
     return shadow;
@@ -520,8 +765,15 @@ export const stableKey = (v: unknown): string => {
     return `Scheduler#${getSchedulerId(v)}`;
   }
   const hasScheduler = typeof v === "object" && v !== null && hasNestedScheduler(v);
-  const target = hasScheduler ? shadowValue(v, collectSchedulerAncestors(v), new WeakMap<object, object>()) : v;
-  return inspect(target, { compact: true, customInspect: hasScheduler, depth: null, maxArrayLength: Infinity, maxStringLength: Infinity, sorted: true });
+  let target: unknown = v;
+  if (hasScheduler) {
+    const detachedBuffers: ArrayBuffer[] = [];
+    target = shadowValue(v, collectSchedulerAncestors(v), new WeakMap<object, unknown>(), detachedBuffers);
+    for (const buffer of detachedBuffers) {
+      detachArrayBuffer(buffer);
+    }
+  }
+  return inspect(target, { compact: true, customInspect: false, depth: null, maxArrayLength: Infinity, maxStringLength: Infinity, sorted: true });
 };
 
 const enterPair = (
@@ -760,15 +1012,7 @@ const cloneValue = <T>(
     if (isDetachedArrayBuffer(value)) {
       throw new TypeError("Cannot clone a detached ArrayBuffer");
     }
-    const byteLength = readIntrinsic<number>(ArrayBuffer.prototype, "byteLength", value);
-    const ArrayBufferCtor = ArrayBuffer as new (
-      byteLength: number,
-      options?: { readonly maxByteLength?: number }
-    ) => ArrayBuffer;
-    const copy = isResizableArrayBuffer(value)
-      ? new ArrayBufferCtor(byteLength, { maxByteLength: readIntrinsic<number>(ArrayBuffer.prototype, "maxByteLength", value) })
-      : new ArrayBuffer(byteLength);
-    new Uint8Array(copy).set(new Uint8Array(value, 0, byteLength));
+    const copy = cloneLiveArrayBuffer(value);
     restorePrototype(value, copy, ArrayBuffer.prototype);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
@@ -777,15 +1021,7 @@ const cloneValue = <T>(
   }
 
   if (types.isSharedArrayBuffer(value)) {
-    const byteLength = readIntrinsic<number>(SharedArrayBuffer.prototype, "byteLength", value);
-    const SharedArrayBufferCtor = SharedArrayBuffer as new (
-      byteLength: number,
-      options?: { readonly maxByteLength?: number }
-    ) => SharedArrayBuffer;
-    const copy = isGrowableSharedArrayBuffer(value)
-      ? new SharedArrayBufferCtor(byteLength, { maxByteLength: readIntrinsic<number>(SharedArrayBuffer.prototype, "maxByteLength", value) })
-      : new SharedArrayBuffer(byteLength);
-    new Uint8Array(copy).set(new Uint8Array(value, 0, byteLength));
+    const copy = cloneSharedArrayBuffer(value);
     restorePrototype(value, copy, SharedArrayBuffer.prototype);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
@@ -794,45 +1030,10 @@ const cloneValue = <T>(
   }
 
   if (ArrayBuffer.isView(value)) {
-    const dataView = types.isDataView(value);
-    const intrinsic = <R>(key: PropertyKey): R => readViewIntrinsic<R>(value, key);
-    const sourceBuffer = intrinsic<ArrayBufferLike>("buffer");
+    const sourceBuffer = readViewIntrinsic<ArrayBufferLike>(value, "buffer");
     const bufferCopy = cloneValue(sourceBuffer, seen, preserveReplayables, urlOwners);
     if (seen.has(value)) return seen.get(value) as T;
-    if (types.isArrayBuffer(sourceBuffer) && isResizableArrayBuffer(sourceBuffer)) {
-      const copy = cloneResizableArrayBufferView(value, sourceBuffer, bufferCopy as ArrayBuffer);
-      restorePrototype(value, copy, Object.getPrototypeOf(copy) as object);
-      seen.set(value, copy);
-      copyOwnProperties(value, copy, cloneChild);
-      preserveIntegrity(value, copy);
-      return copy as unknown as T;
-    }
-    const byteOffset = intrinsic<number>("byteOffset");
-    const lengthTracking =
-      types.isSharedArrayBuffer(sourceBuffer) &&
-      isGrowableSharedArrayBuffer(sourceBuffer) &&
-      isViewLengthTracking(value, sourceBuffer);
-    if (dataView) {
-      const copy = lengthTracking
-        ? new DataView(bufferCopy, byteOffset)
-        : new DataView(bufferCopy, byteOffset, intrinsic<number>("byteLength"));
-      restorePrototype(value, copy, DataView.prototype);
-      seen.set(value, copy);
-      copyOwnProperties(value, copy, cloneChild);
-      preserveIntegrity(value, copy);
-      return copy as unknown as T;
-    }
-    const tag = intrinsic<unknown>(Symbol.toStringTag);
-    const nativeConstructor: unknown = typeof tag === "string" ? Reflect.get(globalThis, tag) : undefined;
-    if (typeof nativeConstructor !== "function") throw new TypeError("Cannot clone typed array without its native constructor");
-    const TypedArray = nativeConstructor as new (
-      buffer: ArrayBufferLike,
-      byteOffset: number,
-      length?: number
-    ) => ArrayBufferView;
-    const copy = lengthTracking
-      ? new TypedArray(bufferCopy, byteOffset)
-      : new TypedArray(bufferCopy, byteOffset, intrinsic<number>("length"));
+    const copy = cloneLiveArrayBufferView(value, sourceBuffer, bufferCopy);
     restorePrototype(value, copy, Object.getPrototypeOf(copy) as object);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
@@ -1034,27 +1235,25 @@ const sameInputNode = (a: unknown, b: unknown, state: InputPairState): boolean =
   if (ArrayBuffer.isView(a) && ArrayBuffer.isView(b)) {
     const dataViewA = types.isDataView(a);
     if (dataViewA !== types.isDataView(b)) return false;
-    if (readViewIntrinsic<number>(a, "byteOffset") !== readViewIntrinsic<number>(b, "byteOffset")) return false;
+    if (!dataViewA && readViewIntrinsic<unknown>(a, Symbol.toStringTag) !== readViewIntrinsic<unknown>(b, Symbol.toStringTag)) {
+      return false;
+    }
     const bufA = readViewIntrinsic<ArrayBufferLike>(a, "buffer");
     const bufB = readViewIntrinsic<ArrayBufferLike>(b, "buffer");
     const detachedA = types.isArrayBuffer(bufA) && isDetachedArrayBuffer(bufA);
     const detachedB = types.isArrayBuffer(bufB) && isDetachedArrayBuffer(bufB);
     if (detachedA !== detachedB) return false;
     if (detachedA) return a === b;
-    const trackingA =
-      ((types.isSharedArrayBuffer(bufA) && isGrowableSharedArrayBuffer(bufA)) ||
-        (types.isArrayBuffer(bufA) && isResizableArrayBuffer(bufA))) &&
-      isViewLengthTracking(a, bufA);
-    const trackingB =
-      ((types.isSharedArrayBuffer(bufB) && isGrowableSharedArrayBuffer(bufB)) ||
-        (types.isArrayBuffer(bufB) && isResizableArrayBuffer(bufB))) &&
-      isViewLengthTracking(b, bufB);
-    if (trackingA !== trackingB) return false;
-    if (!dataViewA) {
-      if (readViewIntrinsic<unknown>(a, Symbol.toStringTag) !== readViewIntrinsic<unknown>(b, Symbol.toStringTag)) return false;
-      if (readViewIntrinsic<number>(a, "length") !== readViewIntrinsic<number>(b, "length")) return false;
-    } else if (readViewIntrinsic<number>(a, "byteLength") !== readViewIntrinsic<number>(b, "byteLength")) {
-      return false;
+    const metaA = readViewMetadata(a, bufA);
+    const metaB = readViewMetadata(b, bufB);
+    if (metaA.byteOffset !== metaB.byteOffset) return false;
+    if (metaA.lengthTracking !== metaB.lengthTracking) return false;
+    if (!metaA.lengthTracking) {
+      if (!dataViewA) {
+        if (metaA.length !== metaB.length) return false;
+      } else if (metaA.byteLength !== metaB.byteLength) {
+        return false;
+      }
     }
     return sameInputNode(bufA, bufB, state) && sameOwnDescriptors(a, b, state);
   }
