@@ -47,32 +47,38 @@ export const getController = <W>(boundary: RuntimeBoundary<string, W>, name: str
 
 const ensureSpan = <W>(ctrl: BoundaryController<W>): BoundarySpan<W> => {
   if (!ctrl.span) {
-    const closing = ctrl.closing;
     const abortController = new AbortController();
     let spanRef: BoundarySpan<W> | undefined;
-    const opening = (closing ?? Promise.resolve())
-      .then(() => {
-        if (spanRef?.abandoned) return undefined as W;
-        if (spanRef) spanRef.state = "opening";
-        return ctrl.open(abortController.signal);
-      })
-      .then(
-        (value) => {
-          if (spanRef) spanRef.state = "resolved";
-          return value;
-        },
-        (err) => {
-          if (spanRef) spanRef.state = "rejected";
-          throw err;
+    const opening = (async (): Promise<W> => {
+      if (ctrl.closing === undefined) {
+        await Promise.resolve();
+      }
+      while (ctrl.closing !== undefined) {
+        if (spanRef && (spanRef.abandoned || spanRef.state !== "queued")) {
+          return undefined as W;
         }
-      );
+        await ctrl.closing;
+      }
+      if (spanRef && (spanRef.abandoned || spanRef.state !== "queued")) {
+        return undefined as W;
+      }
+      if (spanRef) spanRef.state = "opening";
+      try {
+        const value = await ctrl.open(abortController.signal);
+        if (spanRef) spanRef.state = "resolved";
+        return value;
+      } catch (err) {
+        if (spanRef) spanRef.state = "rejected";
+        throw err;
+      }
+    })();
     spanRef = {
       abortController,
       abandoned: false,
       activeCount: 0,
       closeRequested: false,
       opening,
-      state: closing ? "queued" : "opening",
+      state: "queued",
     };
     ctrl.span = spanRef;
   }

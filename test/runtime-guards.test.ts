@@ -1636,6 +1636,10 @@ scenario({
       const close1Started = new Promise<void>((resolve) => {
         markClose1Started = resolve;
       });
+      let markOpen1Started: (() => void) | undefined;
+      const open1Started = new Promise<void>((resolve) => {
+        markOpen1Started = resolve;
+      });
       let markOpen2Started: (() => void) | undefined;
       const open2Started = new Promise<void>((resolve) => {
         markOpen2Started = resolve;
@@ -1661,6 +1665,7 @@ scenario({
           const id = nextId;
           events.push(`open:${id}`);
           if (id === 1) {
+            markOpen1Started?.();
             return new Promise<{ readonly id: number }>((resolve) => {
               resolveOpen1 = resolve;
             });
@@ -1677,13 +1682,13 @@ scenario({
 
       const ctrl = getController(target, "opening-close-reject");
       const lease1 = enterBoundary(ctrl);
+      await open1Started;
       const lease1StateAtLeave = lease1.span.state;
       const leaving1 = leaveBoundary(ctrl, lease1).then(
         () => "ok",
         (err: unknown) => (err instanceof Error ? err.message : String(err))
       );
 
-      await Promise.resolve();
       resolveOpen1?.({ id: 1 });
       await close1Started;
 
@@ -1749,6 +1754,60 @@ scenario({
     openedBeforeReject: 1,
     unhandledCount: 0,
     w3Id: 3,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "abandons a queued span without invoking open or close when left synchronously before open starts",
+  run: async () => {
+    const events: string[] = [];
+    let nextId = 0;
+    const target = mintRuntimeBoundary({
+      close: (world: { readonly id: number }) => {
+        events.push(`close:${world.id}`);
+      },
+      kind: "pre-open-abandon",
+      open: (signal) => {
+        nextId += 1;
+        const id = nextId;
+        events.push(`open:${id}:${signal.aborted ? "aborted" : "active"}`);
+        return Promise.resolve({ id });
+      },
+    });
+
+    const ctrl = getController(target, "pre-open-abandon");
+    const lease1 = enterBoundary(ctrl);
+    const lease1StateAtLeave = lease1.span.state;
+    await leaveBoundary(ctrl, lease1);
+    const lease1Abandoned = lease1.span.abandoned;
+    await lease1.ready;
+    await Promise.resolve();
+    const openCountAfterAbandon = nextId;
+
+    const lease2 = enterBoundary(ctrl);
+    const w2 = await lease2.ready;
+    await leaveBoundary(ctrl, lease2);
+
+    return {
+      events,
+      finalBarriers: ctrl.closingBarriers.size,
+      hasClosingAfter: ctrl.closing !== undefined,
+      lease1Abandoned,
+      lease1StateAtLeave,
+      openCountAfterAbandon,
+      w2Id: w2.id,
+    };
+  },
+  spec: ["evidence.runtime.pre-open-abandon"],
+  want: () => ({
+    events: ["open:1:active", "close:1"],
+    finalBarriers: 0,
+    hasClosingAfter: false,
+    lease1Abandoned: true,
+    lease1StateAtLeave: "queued",
+    openCountAfterAbandon: 0,
+    w2Id: 1,
   }),
 });
 
@@ -2934,6 +2993,258 @@ scenario({
   },
   spec: ["evidence.runtime.close-barrier"],
   want: () => ({ events: ["open1:start", "leave1", "close1:start", "enter2", "close1:end", "open2:start", "close2:start", "close2:end"], openCount: 2 }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "waits for all overlapping closing barriers before opening a queued span",
+  run: async () => {
+    const events: string[] = [];
+    let resolveOpen1: ((w: { readonly id: number }) => void) | undefined;
+    let releaseClose1: (() => void) | undefined;
+    let releaseClose2: (() => void) | undefined;
+    let openCount = 0;
+    const target = mintRuntimeBoundary({
+      close: async (world: { readonly id: number }) => {
+        events.push(`close${world.id}:start`);
+        if (world.id === 1) {
+          await new Promise<void>((resolve) => { releaseClose1 = resolve; });
+        } else if (world.id === 2) {
+          await new Promise<void>((resolve) => { releaseClose2 = resolve; });
+        }
+        events.push(`close${world.id}:end`);
+      },
+      kind: "overlapping-close-barriers",
+      open: () => {
+        openCount += 1;
+        const id = openCount;
+        events.push(`open${id}:start`);
+        if (id === 1) {
+          return new Promise<{ readonly id: number }>((resolve) => { resolveOpen1 = resolve; });
+        }
+        return Promise.resolve({ id });
+      },
+    });
+    const ctrl = getController(target, "overlapping-close-barriers");
+
+    const lease1 = enterBoundary(ctrl);
+    await Promise.resolve();
+    const leaving1 = leaveBoundary(ctrl, lease1);
+
+    const lease2 = enterBoundary(ctrl);
+    await lease2.ready;
+    const leaving2 = leaveBoundary(ctrl, lease2);
+    for (let i = 0; i < 4; i += 1) await Promise.resolve();
+
+    const lease3 = enterBoundary(ctrl);
+    resolveOpen1?.({ id: 1 });
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+
+    releaseClose2?.();
+    await leaving2;
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    const open3StartedBeforeClose1End = events.includes("open3:start");
+
+    releaseClose1?.();
+    await leaving1;
+    const world3 = await lease3.ready;
+    await leaveBoundary(ctrl, lease3);
+
+    return {
+      events,
+      open3StartedBeforeClose1End,
+      openCount,
+      world3Id: world3.id,
+    };
+  },
+  spec: ["evidence.runtime.close-barrier-overlap"],
+  want: () => ({
+    events: [
+      "open1:start",
+      "open2:start",
+      "close2:start",
+      "close1:start",
+      "close2:end",
+      "close1:end",
+      "open3:start",
+      "close3:start",
+      "close3:end",
+    ],
+    open3StartedBeforeClose1End: false,
+    openCount: 3,
+    world3Id: 3,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "skips open when a queued span is abandoned while waiting on a second closing barrier",
+  run: async () => {
+    const events: string[] = [];
+    let resolveOpen1: ((w: { readonly id: number }) => void) | undefined;
+    let releaseClose1: (() => void) | undefined;
+    let releaseClose2: (() => void) | undefined;
+    let openCount = 0;
+    const target = mintRuntimeBoundary({
+      close: async (world: { readonly id: number }) => {
+        events.push(`close${world.id}:start`);
+        if (world.id === 1) {
+          await new Promise<void>((resolve) => { releaseClose1 = resolve; });
+        } else if (world.id === 2) {
+          await new Promise<void>((resolve) => { releaseClose2 = resolve; });
+        }
+        events.push(`close${world.id}:end`);
+      },
+      kind: "abandoned-overlapping-close-barriers",
+      open: () => {
+        openCount += 1;
+        const id = openCount;
+        events.push(`open${id}:start`);
+        if (id === 1) {
+          return new Promise<{ readonly id: number }>((resolve) => { resolveOpen1 = resolve; });
+        }
+        return Promise.resolve({ id });
+      },
+    });
+    const ctrl = getController(target, "abandoned-overlapping-close-barriers");
+
+    const lease1 = enterBoundary(ctrl);
+    await Promise.resolve();
+    const leaving1 = leaveBoundary(ctrl, lease1);
+
+    const lease2 = enterBoundary(ctrl);
+    await lease2.ready;
+    const leaving2 = leaveBoundary(ctrl, lease2);
+    for (let i = 0; i < 4; i += 1) await Promise.resolve();
+
+    const lease3 = enterBoundary(ctrl);
+    resolveOpen1?.({ id: 1 });
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+
+    releaseClose2?.();
+    await leaving2;
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+
+    await leaveBoundary(ctrl, lease3);
+    const lease3Abandoned = lease3.span.abandoned;
+
+    releaseClose1?.();
+    await leaving1;
+    await lease3.ready;
+
+    const lease4 = enterBoundary(ctrl);
+    const world4 = await lease4.ready;
+    await leaveBoundary(ctrl, lease4);
+
+    return {
+      events,
+      lease3Abandoned,
+      openCount,
+      world4Id: world4.id,
+    };
+  },
+  spec: ["evidence.runtime.close-barrier-abandoned"],
+  want: () => ({
+    events: [
+      "open1:start",
+      "open2:start",
+      "close2:start",
+      "close1:start",
+      "close2:end",
+      "close1:end",
+      "open3:start",
+      "close3:start",
+      "close3:end",
+    ],
+    lease3Abandoned: true,
+    openCount: 3,
+    world4Id: 3,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "skips open when a late closing barrier appears before an initially unqueued span begins and its lease leaves during close",
+  run: async () => {
+    const events: string[] = [];
+    let resolveOpen1: ((w: { readonly id: number }) => void) | undefined;
+    let releaseClose1: (() => void) | undefined;
+    let openCount = 0;
+    const target = mintRuntimeBoundary({
+      close: async (world: { readonly id: number }) => {
+        events.push(`close${world.id}:start`);
+        if (world.id === 1) {
+          await new Promise<void>((resolve) => {
+            releaseClose1 = resolve;
+          });
+        }
+        events.push(`close${world.id}:end`);
+      },
+      kind: "late-barrier-initially-unqueued-abandoned",
+      open: (signal) => {
+        openCount += 1;
+        const id = openCount;
+        events.push(`open${id}:start:${signal.aborted ? "aborted" : "active"}`);
+        if (id === 1) {
+          return new Promise<{ readonly id: number }>((resolve) => {
+            resolveOpen1 = resolve;
+          });
+        }
+        return Promise.resolve({ id });
+      },
+    });
+    const ctrl = getController(target, "late-barrier-initially-unqueued-abandoned");
+
+    const leaseA = enterBoundary(ctrl);
+    await Promise.resolve();
+    const leavingA = leaveBoundary(ctrl, leaseA);
+
+    resolveOpen1?.({ id: 1 });
+    await Promise.resolve();
+    const barriersAtBEnter = ctrl.closingBarriers.size;
+
+    const leaseB = enterBoundary(ctrl);
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    const openCountBeforeBLeave = openCount;
+    const bStateWhileWaiting = leaseB.span.state;
+
+    await leaveBoundary(ctrl, leaseB);
+    const bAbandoned = leaseB.span.abandoned;
+
+    const leaseC = enterBoundary(ctrl);
+    releaseClose1?.();
+    await leavingA;
+    await leaseB.ready;
+    const worldC = await leaseC.ready;
+    await leaveBoundary(ctrl, leaseC);
+
+    return {
+      bAbandoned,
+      bStateWhileWaiting,
+      barriersAtBEnter,
+      events,
+      openCount,
+      openCountBeforeBLeave,
+      worldCId: worldC.id,
+    };
+  },
+  spec: ["evidence.runtime.late-barrier-abandoned"],
+  want: () => ({
+    bAbandoned: true,
+    bStateWhileWaiting: "queued",
+    barriersAtBEnter: 0,
+    events: [
+      "open1:start:active",
+      "close1:start",
+      "close1:end",
+      "open2:start:active",
+      "close2:start",
+      "close2:end",
+    ],
+    openCount: 2,
+    openCountBeforeBLeave: 1,
+    worldCId: 2,
+  }),
 });
 
 property({
