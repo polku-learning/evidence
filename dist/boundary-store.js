@@ -17,33 +17,49 @@ export const getController = (boundary, name) => {
 };
 const ensureSpan = (ctrl) => {
     if (!ctrl.span) {
-        const closing = ctrl.closing;
+        const hasInitialClosing = ctrl.closing !== undefined;
         const abortController = new AbortController();
         let spanRef;
-        const opening = (closing ?? Promise.resolve())
-            .then(() => {
-            if (spanRef?.abandoned)
-                return undefined;
-            if (spanRef)
-                spanRef.state = "opening";
-            return ctrl.open(abortController.signal);
-        })
-            .then((value) => {
-            if (spanRef)
-                spanRef.state = "resolved";
-            return value;
-        }, (err) => {
-            if (spanRef)
-                spanRef.state = "rejected";
-            throw err;
-        });
+        const opening = (async () => {
+            if (hasInitialClosing) {
+                while (ctrl.closing !== undefined) {
+                    await ctrl.closing;
+                    if (spanRef && (spanRef.abandoned || spanRef.state !== "queued")) {
+                        return undefined;
+                    }
+                }
+                if (spanRef)
+                    spanRef.state = "opening";
+            }
+            else {
+                await Promise.resolve();
+                if (spanRef?.abandoned)
+                    return undefined;
+                while (ctrl.closing !== undefined) {
+                    await ctrl.closing;
+                    if (spanRef?.abandoned)
+                        return undefined;
+                }
+            }
+            try {
+                const value = await ctrl.open(abortController.signal);
+                if (spanRef)
+                    spanRef.state = "resolved";
+                return value;
+            }
+            catch (err) {
+                if (spanRef)
+                    spanRef.state = "rejected";
+                throw err;
+            }
+        })();
         spanRef = {
             abortController,
             abandoned: false,
             activeCount: 0,
             closeRequested: false,
             opening,
-            state: closing ? "queued" : "opening",
+            state: hasInitialClosing ? "queued" : "opening",
         };
         ctrl.span = spanRef;
     }
