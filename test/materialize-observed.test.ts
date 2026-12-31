@@ -644,7 +644,99 @@ describe("materializeObserved narrow non-enumerable tag and array-index observat
       // Inherited Symbol.toStringTag getter returning a thenable must be rejected with SyncOnlyError.
       const pending = new Promise<never>(() => {});
       expect(() => assertSyncWantValue(createObserved(pending))).toThrow(SyncOnlyError);
+
+      // Shared vs distinct ordinary object references as non-string Symbol.toStringTag:
+      // native strict tag comparison uses reference identity (Node 24) while eager snapshots
+      // must not retain mutable references to the original tag object.
+      const shared: Record<string, unknown> = { x: 1 };
+      const distinctA = { x: 1 };
+      const distinctB = { x: 1 };
+
+      // Shared object reference: oracle parity + identical inert snapshot tag token + 1+1=2 reads.
+      const sharedNativeEqual = isDeepStrictEqual(createOracle(shared), createOracle(shared));
+      reads = 0;
+      const sharedActual = createObserved(shared);
+      const sharedExpected = createObserved(shared);
+      const sharedExpectedSnap = assertSyncWantValue(sharedExpected) as object;
+      expect(reads).toBe(1);
+      if (sharedNativeEqual) {
+        assertEvidenceEqual(sharedActual, sharedExpectedSnap);
+      } else {
+        expect(() => assertEvidenceEqual(sharedActual, sharedExpectedSnap)).toThrow(/Evidence mismatch/);
+      }
+      expect(reads).toBe(2);
+
+      const sharedActualSnap = assertSyncWantValue(sharedActual) as object;
+      const sharedActualTagDesc = Object.getOwnPropertyDescriptor(sharedActualSnap, Symbol.toStringTag);
+      const sharedExpectedTagDesc = Object.getOwnPropertyDescriptor(sharedExpectedSnap, Symbol.toStringTag);
+      expect(sharedActualTagDesc).toBeDefined();
+      expect(sharedExpectedTagDesc).toBeDefined();
+      expect(sharedActualTagDesc!.enumerable).toBe(false);
+      expect(sharedExpectedTagDesc!.enumerable).toBe(false);
+      expect(Object.is(sharedActualTagDesc!.value, sharedExpectedTagDesc!.value)).toBe(true);
+      expect(sharedExpectedTagDesc!.value).not.toBe(shared);
+
+      // Eager snapshot immutability: mutating the shared tag object (including adding a `then` method)
+      // after assertSyncWantValue must not corrupt or turn the already-captured snapshot into a thenable.
+      shared.x = 2;
+      shared.then = () => {};
+      expect(() => assertSyncWantValue(sharedExpectedSnap)).not.toThrow();
+      expect(() => assertEvidenceEqual(createObserved("DifferentStringTag"), sharedExpectedSnap)).toThrow(
+        /Evidence mismatch/
+      );
+
+      // Distinct same-shape object references: oracle parity + distinct inert snapshot tag tokens + 1+1=2 reads.
+      const distinctNativeEqual = isDeepStrictEqual(createOracle(distinctA), createOracle(distinctB));
+      reads = 0;
+      const distinctActual = createObserved(distinctA);
+      const distinctExpected = createObserved(distinctB);
+      const distinctExpectedSnap = assertSyncWantValue(distinctExpected) as object;
+      expect(reads).toBe(1);
+      if (distinctNativeEqual) {
+        assertEvidenceEqual(distinctActual, distinctExpectedSnap);
+      } else {
+        expect(() => assertEvidenceEqual(distinctActual, distinctExpectedSnap)).toThrow(/Evidence mismatch/);
+      }
+      expect(reads).toBe(2);
+
+      const distinctActualSnap = assertSyncWantValue(distinctActual) as object;
+      const distinctActualTagDesc = Object.getOwnPropertyDescriptor(distinctActualSnap, Symbol.toStringTag);
+      const distinctExpectedTagDesc = Object.getOwnPropertyDescriptor(distinctExpectedSnap, Symbol.toStringTag);
+      expect(distinctActualTagDesc).toBeDefined();
+      expect(distinctExpectedTagDesc).toBeDefined();
+      expect(Object.is(distinctActualTagDesc!.value, distinctExpectedTagDesc!.value)).toBe(false);
     }
+
+    // Own non-enumerable object Symbol.toStringTag (data descriptor and getter) preserves shared vs distinct identity.
+    const ownShared: Record<string, unknown> = { x: 1 };
+    const ownA = [1, 2];
+    const ownB = [1, 2];
+    const ownC = [1, 2];
+    Object.defineProperty(ownA, Symbol.toStringTag, { configurable: true, enumerable: false, value: ownShared });
+    Object.defineProperty(ownB, Symbol.toStringTag, {
+      configurable: true,
+      enumerable: false,
+      get: () => ownShared,
+    });
+    Object.defineProperty(ownC, Symbol.toStringTag, { configurable: true, enumerable: false, value: { x: 1 } });
+    const ownSnapA = assertSyncWantValue(ownA) as object;
+    const ownSnapB = assertSyncWantValue(ownB) as object;
+    const ownSnapC = assertSyncWantValue(ownC) as object;
+    expect(
+      Object.is(
+        Object.getOwnPropertyDescriptor(ownSnapA, Symbol.toStringTag)?.value,
+        Object.getOwnPropertyDescriptor(ownSnapB, Symbol.toStringTag)?.value
+      )
+    ).toBe(true);
+    expect(
+      Object.is(
+        Object.getOwnPropertyDescriptor(ownSnapA, Symbol.toStringTag)?.value,
+        Object.getOwnPropertyDescriptor(ownSnapC, Symbol.toStringTag)?.value
+      )
+    ).toBe(false);
+    expect(Object.getOwnPropertyDescriptor(ownSnapA, Symbol.toStringTag)?.value).not.toBe(ownShared);
+    ownShared.then = () => {};
+    expect(() => assertSyncWantValue(ownSnapB)).not.toThrow();
   });
 
   it("reads own non-enumerable dense Array index accessors once and skips sparse/non-index hidden getters", () => {

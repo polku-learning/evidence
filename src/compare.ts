@@ -966,6 +966,24 @@ interface ObservedEvidence {
 
 const safeCollectionPrototypes = new WeakMap<object, WeakMap<object, object>>();
 const generatedSafeCollectionPrototypes = new WeakSet<object>();
+const observedToStringTagTokens = new WeakMap<object, symbol>();
+
+const getObservedToStringTagToken = (tag: object): symbol => {
+  let token = observedToStringTagTokens.get(tag);
+  if (token === undefined) {
+    token = Symbol("observed-toStringTag");
+    observedToStringTagTokens.set(tag, token);
+  }
+  return token;
+};
+
+const toObservedToStringTagValue = (raw: unknown, observed: unknown): unknown =>
+  typeof raw === "object" &&
+  raw !== null &&
+  observed !== raw &&
+  !containsOpaqueInstance(observed)
+    ? getObservedToStringTagToken(raw)
+    : observed;
 
 const getSafeConstructorName = (proto: object): string | undefined => {
   const ctorDesc = Object.getOwnPropertyDescriptor(proto, "constructor");
@@ -1107,10 +1125,14 @@ const observeEvidence = (root: unknown): ObservedEvidence => {
               : undefined;
       const observed = walk(raw);
       if (isAsyncInvalid()) return;
+      const materializedValue =
+        key === Symbol.toStringTag && !desc.enumerable
+          ? toObservedToStringTagValue(raw, observed)
+          : observed;
       Object.defineProperty(copy, key, {
         configurable: desc.configurable!,
         enumerable: desc.enumerable!,
-        value: observed,
+        value: materializedValue,
         writable: "value" in desc ? desc.writable! : true,
       });
     }
@@ -1133,7 +1155,7 @@ const observeEvidence = (root: unknown): ObservedEvidence => {
     Object.defineProperty(target, Symbol.toStringTag, {
       configurable: true,
       enumerable: false,
-      value: observed,
+      value: toObservedToStringTagValue(tag, observed),
       writable: true,
     });
   };
