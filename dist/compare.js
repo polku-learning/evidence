@@ -64,10 +64,24 @@ const containsOpaqueInstance = (root) => {
     };
     return walk(root);
 };
+const parseArrayIndexKey = (key, length) => {
+    if (typeof key !== "string")
+        return undefined;
+    const idx = Number(key);
+    return Number.isInteger(idx) && idx >= 0 && idx < length && idx < 0xffffffff && String(idx) === key
+        ? idx
+        : undefined;
+};
+const getDenseArrayPrefixLength = (arr) => {
+    let i = 0;
+    while (i < arr.length && Object.hasOwn(arr, i)) {
+        i += 1;
+    }
+    return i;
+};
 const hasObservedElement = (arr) => {
     for (const key of Object.keys(arr)) {
-        const idx = Number(key);
-        if (Number.isInteger(idx) && idx >= 0 && idx < arr.length && idx < 0xffffffff && String(idx) === key) {
+        if (parseArrayIndexKey(key, arr.length) !== undefined) {
             return true;
         }
     }
@@ -864,6 +878,78 @@ const collectDiffs = (actual, expected, path, out, seen = new WeakMap()) => {
         return;
     out.push(`  ${path}: expected ${inline(expected)}, received ${inline(actual)}`);
 };
+const safeCollectionPrototypes = new WeakMap();
+const generatedSafeCollectionPrototypes = new WeakSet();
+const observedToStringTagTokens = new WeakMap();
+const getObservedToStringTagToken = (tag) => {
+    let token = observedToStringTagTokens.get(tag);
+    if (token === undefined) {
+        token = Symbol("observed-toStringTag");
+        observedToStringTagTokens.set(tag, token);
+    }
+    return token;
+};
+const toObservedToStringTagValue = (raw, observed) => typeof raw === "object" &&
+    raw !== null &&
+    observed !== raw &&
+    !containsOpaqueInstance(observed)
+    ? getObservedToStringTagToken(raw)
+    : observed;
+const getSafeConstructorName = (proto) => {
+    const ctorDesc = Object.getOwnPropertyDescriptor(proto, "constructor");
+    if (!ctorDesc || !("value" in ctorDesc) || typeof ctorDesc.value !== "function") {
+        return undefined;
+    }
+    const nameDesc = Object.getOwnPropertyDescriptor(ctorDesc.value, "name");
+    return nameDesc && "value" in nameDesc && typeof nameDesc.value === "string" && nameDesc.value.length > 0
+        ? nameDesc.value
+        : undefined;
+};
+const getSafeCollectionPrototype = (origProto, baseProto) => {
+    if (origProto === baseProto || origProto === null)
+        return origProto;
+    if (generatedSafeCollectionPrototypes.has(origProto))
+        return origProto;
+    let byOrig = safeCollectionPrototypes.get(baseProto);
+    if (!byOrig) {
+        byOrig = new WeakMap();
+        safeCollectionPrototypes.set(baseProto, byOrig);
+    }
+    let safeProto = byOrig.get(origProto);
+    if (!safeProto) {
+        safeProto = Object.create(baseProto);
+        const ctor = function () { };
+        const ctorName = getSafeConstructorName(origProto);
+        if (ctorName !== undefined) {
+            Object.defineProperty(ctor, "name", { configurable: true, value: ctorName });
+        }
+        Object.defineProperty(safeProto, "constructor", {
+            configurable: true,
+            enumerable: false,
+            value: ctor,
+            writable: true,
+        });
+        generatedSafeCollectionPrototypes.add(safeProto);
+        byOrig.set(origProto, safeProto);
+    }
+    return safeProto;
+};
+const preserveSafeCollectionPrototype = (source, target, baseProto) => {
+    const origProto = Object.getPrototypeOf(source);
+    const safeProto = getSafeCollectionPrototype(origProto, baseProto);
+    if (safeProto !== baseProto) {
+        Object.setPrototypeOf(target, safeProto);
+    }
+};
+const hasInheritedToStringTagOverride = (origProto, baseProto) => {
+    let cur = origProto;
+    while (cur !== null && cur !== baseProto && cur !== Object.prototype) {
+        if (Object.hasOwn(cur, Symbol.toStringTag))
+            return true;
+        cur = Object.getPrototypeOf(cur);
+    }
+    return false;
+};
 const observeEvidence = (root) => {
     const seen = new WeakMap();
     const suppressed = new WeakSet();
@@ -907,15 +993,29 @@ const observeEvidence = (root) => {
         }
         return { hasOwnThen: false, isThenable: false, ownThenRaw: undefined };
     };
-    const materializeOwnProps = (value, copy, skipLength, thenInfo) => {
+    const materializeOwnProps = (value, copy, isArray, thenInfo) => {
+        const arrayLength = isArray ? value.length : 0;
+        let densePrefixLength;
         for (const key of Reflect.ownKeys(value)) {
             if (isAsyncInvalid())
                 return;
-            if (skipLength && key === "length")
+            if (isArray && key === "length")
                 continue;
             const desc = Object.getOwnPropertyDescriptor(value, key);
             if (!desc)
                 continue;
+            if (!("value" in desc) && !desc.enumerable) {
+                let observeHiddenAccessor = key === Symbol.toStringTag;
+                if (!observeHiddenAccessor && isArray) {
+                    const idx = parseArrayIndexKey(key, arrayLength);
+                    if (idx !== undefined) {
+                        densePrefixLength ??= getDenseArrayPrefixLength(value);
+                        observeHiddenAccessor = idx < densePrefixLength;
+                    }
+                }
+                if (!observeHiddenAccessor)
+                    continue;
+            }
             const raw = key === "then" && thenInfo.hasOwnThen
                 ? thenInfo.ownThenRaw
                 : "value" in desc
@@ -926,13 +1026,36 @@ const observeEvidence = (root) => {
             const observed = walk(raw);
             if (isAsyncInvalid())
                 return;
+            const materializedValue = key === Symbol.toStringTag && !desc.enumerable
+                ? toObservedToStringTagValue(raw, observed)
+                : observed;
             Object.defineProperty(copy, key, {
                 configurable: desc.configurable,
                 enumerable: desc.enumerable,
-                value: observed,
+                value: materializedValue,
                 writable: "value" in desc ? desc.writable : true,
             });
         }
+    };
+    const materializeInheritedToStringTag = (source, target, baseProto) => {
+        const origProto = Object.getPrototypeOf(source);
+        if (origProto === baseProto ||
+            origProto === null ||
+            generatedSafeCollectionPrototypes.has(origProto) ||
+            Object.hasOwn(source, Symbol.toStringTag) ||
+            !hasInheritedToStringTagOverride(origProto, baseProto)) {
+            return;
+        }
+        const tag = source[Symbol.toStringTag];
+        const observed = walk(tag);
+        if (isAsyncInvalid())
+            return;
+        Object.defineProperty(target, Symbol.toStringTag, {
+            configurable: true,
+            enumerable: false,
+            value: toObservedToStringTagValue(tag, observed),
+            writable: true,
+        });
     };
     const walk = (value) => {
         if (isAsyncInvalid())
@@ -959,15 +1082,20 @@ const observeEvidence = (root) => {
         }
         if (Array.isArray(value)) {
             const copy = new Array(value.length);
+            preserveSafeCollectionPrototype(value, copy, Array.prototype);
             seen.set(value, copy);
             const thenInfo = inspectOwnOrInheritedThen(value);
             if (thenInfo.isThenable)
                 return copy;
             materializeOwnProps(value, copy, true, thenInfo);
+            if (isAsyncInvalid())
+                return copy;
+            materializeInheritedToStringTag(value, copy, Array.prototype);
             return copy;
         }
         if (types.isMap(value)) {
             const copy = new Map();
+            preserveSafeCollectionPrototype(value, copy, Map.prototype);
             seen.set(value, copy);
             const thenInfo = inspectOwnOrInheritedThen(value);
             if (thenInfo.isThenable)
@@ -979,13 +1107,17 @@ const observeEvidence = (root) => {
                 const ov = walk(v);
                 if (isAsyncInvalid())
                     return copy;
-                copy.set(ok, ov);
+                Map.prototype.set.call(copy, ok, ov);
             }
             materializeOwnProps(value, copy, false, thenInfo);
+            if (isAsyncInvalid())
+                return copy;
+            materializeInheritedToStringTag(value, copy, Map.prototype);
             return copy;
         }
         if (types.isSet(value)) {
             const copy = new Set();
+            preserveSafeCollectionPrototype(value, copy, Set.prototype);
             seen.set(value, copy);
             const thenInfo = inspectOwnOrInheritedThen(value);
             if (thenInfo.isThenable)
@@ -994,9 +1126,12 @@ const observeEvidence = (root) => {
                 const oi = walk(item);
                 if (isAsyncInvalid())
                     return copy;
-                copy.add(oi);
+                Set.prototype.add.call(copy, oi);
             }
             materializeOwnProps(value, copy, false, thenInfo);
+            if (isAsyncInvalid())
+                return copy;
+            materializeInheritedToStringTag(value, copy, Set.prototype);
             return copy;
         }
         if (!isPlainObject(value)) {
