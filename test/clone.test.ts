@@ -1981,3 +1981,86 @@ property({
     u8TrackingDistinct: true,
   }),
 });
+
+const generatedKeyOrder = arb.uniqueArray(arb.integer({ min: 1, max: 5 }), {
+  minLength: 5,
+  maxLength: 5,
+});
+const generatedOrderedRecord = generatedKeyOrder.map((order) =>
+  Object.fromEntries(order.map((key) => [`k${key}`, key]))
+);
+
+property({
+  arb: generatedOrderedRecord,
+  name: "counts generated record insertion orders as distinct inputs",
+  run: (record) => ({ keys: Object.keys(record) }),
+  seed: 12345,
+  spec: ["evidence.clone.generated-record-order"],
+  want: (record) => ({ keys: Object.getOwnPropertyNames(record) }),
+});
+
+property({
+  arb: generatedKeyOrder.map((order) => new Map(order.map((key) => [key, key]))),
+  name: "counts generated Map insertion orders as distinct inputs",
+  run: (map) => ({ keys: [...map.keys()] }),
+  seed: 12345,
+  spec: ["evidence.clone.generated-map-order"],
+  want: (map) => ({ keys: Array.from(map.entries(), ([key]) => key) }),
+});
+
+property({
+  arb: generatedKeyOrder.map((order) => new Set(order)),
+  name: "counts generated Set insertion orders as distinct inputs",
+  run: (set) => ({ keys: [...set] }),
+  seed: 12345,
+  spec: ["evidence.clone.generated-set-order"],
+  want: (set) => ({ keys: Array.from(set.keys()) }),
+});
+
+scenario({
+  arb: generatedOrderedRecord,
+  boundary: cloneBoundary,
+  name: "counts generated record insertion orders in a scenario",
+  run: (_world, record) => ({ keys: Object.keys(record) }),
+  seed: 12345,
+  spec: ["evidence.clone.scenario-generated-record-order"],
+  want: (record) => ({ keys: Object.getOwnPropertyNames(record) }),
+});
+
+property({
+  cases: [false, true],
+  name: "distinguishes observable input order but not repeated or canonical orders",
+  run: (reverse) => {
+    const order = reverse ? [2, 1] : [1, 2];
+    const opposite = [...order].reverse();
+    const records = [order, opposite].map((keys) =>
+      Object.fromEntries(keys.map((key) => [`k${key}`, key]))
+    );
+    const maps = [order, opposite].map((keys) =>
+      new Map(keys.map((key) => [key, key]))
+    );
+    const sets = [order, opposite].map((keys) => new Set(keys));
+    const numericRecords = [order, opposite].map((keys) =>
+      Object.fromEntries(keys.map((key) => [key, key]))
+    );
+    return {
+      canonicalNumericOrder: new Set(numericRecords.map(stableKey)).size,
+      mapOrder: new Set(maps.map(stableKey)).size,
+      recordOrder: new Set(records.map(stableKey)).size,
+      repeatedMaps: maps.every((map) => stableKey(map) === stableKey(deepClone(map))),
+      repeatedRecords: records.every((record) => stableKey(record) === stableKey(deepClone(record))),
+      repeatedSets: sets.every((set) => stableKey(set) === stableKey(deepClone(set))),
+      setOrder: new Set(sets.map(stableKey)).size,
+    };
+  },
+  spec: ["evidence.clone.stablekey-order"],
+  want: () => ({
+    canonicalNumericOrder: 1,
+    mapOrder: 2,
+    recordOrder: 2,
+    repeatedMaps: true,
+    repeatedRecords: true,
+    repeatedSets: true,
+    setOrder: 2,
+  }),
+});
