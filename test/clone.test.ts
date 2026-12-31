@@ -790,7 +790,7 @@ property({
       mapValDistinct: stableKey(mapVal1) !== stableKey(mapVal2),
       setDistinct: stableKey(set1) !== stableKey(set2),
       symDistinct: stableKey(sym1) !== stableKey(sym2),
-      symKeepsSymbol: stableKey(sym1).includes("Symbol(nested): Scheduler#"),
+      symKeepsSymbol: /\[?Symbol\(nested\)\]?:\s*.*Scheduler#/.test(stableKey(sym1)),
     };
   },
   spec: ["evidence.clone.nested-scheduler-containers"],
@@ -1430,5 +1430,229 @@ property({
     nativeBuffer: kind === "buffer",
     byte: kind === "empty" ? -1 : 11,
     originalByte: kind === "empty" ? -1 : kind === "shared" ? 0 : 7,
+  }),
+});
+
+// 19. customInspect isolation and unforgeable scheduler sentinel in stableKey
+property({
+  cases: [707, 808],
+  name: "never invokes user [inspect.custom] when a nested scheduler is present and prevents sentinel forgery",
+  run: (seed) => {
+    const [s1, s2] = fc.sample(arb.scheduler(), { numRuns: 2, seed });
+    if (!s1 || !s2) throw new Error("expected 2 scheduler samples");
+
+    let throwingInspectCalls = 0;
+    const bad = {
+      value: 1,
+      [inspect.custom]() {
+        throwingInspectCalls += 1;
+        throw new Error("custom inspect must not be invoked");
+      },
+    };
+
+    let collidingInspectCalls = 0;
+    const c1 = {
+      field: "alpha",
+      [inspect.custom]() {
+        collidingInspectCalls += 1;
+        return "CONSTANT";
+      },
+    };
+    const c2 = {
+      field: "beta",
+      [inspect.custom]() {
+        collidingInspectCalls += 1;
+        return "CONSTANT";
+      },
+    };
+
+    const badKey1 = stableKey({ bad, s: s1 });
+    const badKey2 = stableKey({ bad, s: s1 });
+    const badKeyOther = stableKey({ bad, s: s2 });
+    const cKey1 = stableKey({ c: c1, s: s1 });
+    const cKey2 = stableKey({ c: c2, s: s1 });
+
+    // Unforgeability: user-crafted Symbol("Scheduler#...") must not collide with a real scheduler
+    const topKey = stableKey(s1);
+    const forgedKey = stableKey({ s: Symbol(topKey) });
+    const realKey = stableKey({ s: s1 });
+
+    return {
+      badDistinctByScheduler: badKey1 !== badKeyOther,
+      badIdempotent: badKey1 === badKey2 && badKey1.length > 0,
+      collidingDistinct: cKey1 !== cKey2,
+      collidingInspectNotCalled: collidingInspectCalls === 0,
+      sentinelUnforgeable: forgedKey !== realKey,
+      throwingInspectNotCalled: throwingInspectCalls === 0,
+    };
+  },
+  spec: ["evidence.clone.stablekey-custom-inspect"],
+  want: () => ({
+    badDistinctByScheduler: true,
+    badIdempotent: true,
+    collidingDistinct: true,
+    collidingInspectNotCalled: true,
+    sentinelUnforgeable: true,
+    throwingInspectNotCalled: true,
+  }),
+});
+
+// 20. Binary containers (ArrayBuffer, SharedArrayBuffer, DataView, TypedArray) with nested schedulers
+property({
+  cases: [909, 1010],
+  name: "preserves bytes, view bounds, prototypes, and buffer schedulers across binary containers in stableKey",
+  run: (seed) => {
+    const [s1, s2] = fc.sample(arb.scheduler(), { numRuns: 2, seed });
+    if (!s1 || !s2) throw new Error("expected 2 scheduler samples");
+
+    // ArrayBuffer with attached scheduler
+    const ab1 = new ArrayBuffer(4);
+    new Uint8Array(ab1).set([1, 2, 3, 4]);
+    const ab2 = new ArrayBuffer(4);
+    new Uint8Array(ab2).set([1, 2, 3, 5]);
+    Object.assign(ab1, { s: s1 });
+    Object.assign(ab2, { s: s1 });
+
+    // SharedArrayBuffer with attached scheduler
+    const sab1 = new SharedArrayBuffer(4);
+    new Uint8Array(sab1).set([10, 20, 30, 40]);
+    const sab2 = new SharedArrayBuffer(4);
+    new Uint8Array(sab2).set([10, 20, 30, 41]);
+    Object.assign(sab1, { s: s1 });
+    Object.assign(sab2, { s: s1 });
+
+    // DataView with attached scheduler and distinct offsets/bytes
+    const dvBuf1 = new ArrayBuffer(6);
+    new Uint8Array(dvBuf1).set([0, 1, 2, 3, 4, 5]);
+    const dvBuf2 = new ArrayBuffer(6);
+    new Uint8Array(dvBuf2).set([0, 1, 2, 9, 4, 5]);
+    const dv1 = Object.assign(new DataView(dvBuf1, 1, 3), { s: s1 });
+    const dv2 = Object.assign(new DataView(dvBuf2, 1, 3), { s: s1 });
+    const dvOffset = Object.assign(new DataView(dvBuf1, 2, 3), { s: s1 });
+
+    // TypedArray (Uint8Array) with attached scheduler vs plain object with Uint8Array.prototype
+    const taBuf1 = new ArrayBuffer(6);
+    new Uint8Array(taBuf1).set([9, 1, 2, 3, 8, 7]);
+    const taBuf2 = new ArrayBuffer(6);
+    new Uint8Array(taBuf2).set([9, 1, 2, 4, 8, 7]);
+    const ta1 = Object.assign(new Uint8Array(taBuf1, 1, 3), { s: s1 });
+    const ta2 = Object.assign(new Uint8Array(taBuf2, 1, 3), { s: s1 });
+    const fakeTa = Object.assign(Object.create(Uint8Array.prototype) as Record<PropertyKey, unknown>, {
+      0: 1,
+      1: 2,
+      2: 3,
+      s: s1,
+    });
+
+    // Scheduler attached to a view's backing .buffer (not on the view itself)
+    const backedA = new ArrayBuffer(4);
+    new Uint8Array(backedA).set([5, 6, 7, 8]);
+    Object.assign(backedA, { s: s1 });
+    const backedB = new ArrayBuffer(4);
+    new Uint8Array(backedB).set([5, 6, 7, 8]);
+    Object.assign(backedB, { s: s2 });
+    const dvBackedA = new DataView(backedA, 0, 4);
+    const dvBackedB = new DataView(backedB, 0, 4);
+    const taBackedA = new Uint8Array(backedA, 0, 4);
+    const taBackedB = new Uint8Array(backedB, 0, 4);
+
+    // Ensure own getters on binary containers are not invoked and inputs are not mutated
+    let getterCalled = false;
+    Object.defineProperty(ta1, "boom", {
+      enumerable: true,
+      get() {
+        getterCalled = true;
+        throw new Error("getter must not be called");
+      },
+    });
+    const ta1Key = stableKey(ta1);
+
+    return {
+      abDistinct: stableKey(ab1) !== stableKey(ab2),
+      abBytesIntact: new Uint8Array(ab1)[3] === 4 && new Uint8Array(ab2)[3] === 5,
+      dvBackedDistinct: stableKey(dvBackedA) !== stableKey(dvBackedB),
+      dvDistinctByBytes: stableKey(dv1) !== stableKey(dv2),
+      dvDistinctByOffset: stableKey(dv1) !== stableKey(dvOffset),
+      getterNotCalled: !getterCalled,
+      sabDistinct: stableKey(sab1) !== stableKey(sab2),
+      taBackedPairDistinct: stableKey({ b: backedA, v: taBackedA }) !== stableKey({ b: backedB, v: taBackedB }),
+      taDistinctByBytes: ta1Key !== stableKey(ta2),
+      taDistinctFromFakeProto: ta1Key !== stableKey(fakeTa),
+    };
+  },
+  spec: ["evidence.clone.stablekey-binary-containers"],
+  want: () => ({
+    abDistinct: true,
+    abBytesIntact: true,
+    dvBackedDistinct: true,
+    dvDistinctByBytes: true,
+    dvDistinctByOffset: true,
+    getterNotCalled: true,
+    sabDistinct: true,
+    taBackedPairDistinct: true,
+    taDistinctByBytes: true,
+    taDistinctFromFakeProto: true,
+  }),
+});
+
+// 21. Detached ArrayBuffer and views over detached ArrayBuffer with nested schedulers
+property({
+  cases: [1111, 1212],
+  name: "handles detached ArrayBuffers and views over detached ArrayBuffers safely in stableKey",
+  run: (seed) => {
+    const [s1, s2] = fc.sample(arb.scheduler(), { numRuns: 2, seed });
+    if (!s1 || !s2) throw new Error("expected 2 scheduler samples");
+
+    // Detached ArrayBuffer with scheduler attached directly
+    const ab1 = new ArrayBuffer(4);
+    const ab2 = new ArrayBuffer(4);
+    Object.assign(ab1, { s: s1 });
+    Object.assign(ab2, { s: s2 });
+    structuredClone(ab1, { transfer: [ab1] });
+    structuredClone(ab2, { transfer: [ab2] });
+
+    // Views over a detached ArrayBuffer where the scheduler is on the view
+    const rawViewBuf = new ArrayBuffer(4);
+    const detachedU8 = Object.assign(new Uint8Array(rawViewBuf), { s: s1 });
+    const detachedDv = Object.assign(new DataView(rawViewBuf), { s: s1 });
+    structuredClone(rawViewBuf, { transfer: [rawViewBuf] });
+
+    // Views over a detached ArrayBuffer where the scheduler is on the detached backing buffer
+    const backedDetached1 = new ArrayBuffer(4);
+    const backedDetached2 = new ArrayBuffer(4);
+    Object.assign(backedDetached1, { s: s1 });
+    Object.assign(backedDetached2, { s: s2 });
+    const dvOnDetached1 = new DataView(backedDetached1);
+    const dvOnDetached2 = new DataView(backedDetached2);
+    const u8OnDetached1 = new Uint8Array(backedDetached1);
+    structuredClone(backedDetached1, { transfer: [backedDetached1] });
+    structuredClone(backedDetached2, { transfer: [backedDetached2] });
+
+    const abKey1 = stableKey(ab1);
+    const abKey1Repeat = stableKey(ab1);
+    const abKey2 = stableKey(ab2);
+    const u8Key = stableKey(detachedU8);
+    const dvKey = stableKey(detachedDv);
+    const dvBackedKey1 = stableKey(dvOnDetached1);
+    const dvBackedKey2 = stableKey(dvOnDetached2);
+    const u8BackedKey = stableKey(u8OnDetached1);
+
+    return {
+      abDistinct: abKey1 !== abKey2,
+      abIdempotent: abKey1 === abKey1Repeat && abKey1.includes("detached"),
+      dvBackedDistinct: dvBackedKey1 !== dvBackedKey2,
+      dvKeyHasDetached: dvKey.includes("detached") && dvKey.includes("Scheduler#"),
+      u8BackedNonEmpty: u8BackedKey.length > 0,
+      u8KeyHasScheduler: u8Key.includes("Scheduler#"),
+    };
+  },
+  spec: ["evidence.clone.stablekey-detached-buffers"],
+  want: () => ({
+    abDistinct: true,
+    abIdempotent: true,
+    dvBackedDistinct: true,
+    dvKeyHasDetached: true,
+    u8BackedNonEmpty: true,
+    u8KeyHasScheduler: true,
   }),
 });
