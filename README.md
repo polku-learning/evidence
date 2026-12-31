@@ -62,6 +62,8 @@ property({
 });
 ```
 
+When every member of a known finite registry or Cartesian product must be checked, use `cases` regardless of its size. `arb.constantFrom(...values)` samples values, and `arb.tuple` does not guarantee every combination. For example, `arb.tuple(arb.constantFrom("a", "b", "c", "d"), arb.boolean())` has only eight distinct inputs, so it cannot satisfy the 20-distinct-input requirement. Enumerate the eight pairs as `cases` instead. Use `arb` when generated sampling is the intended contract.
+
 ### Synchronous `property` with `arb`, `seed`, and `timeout`
 
 ```ts
