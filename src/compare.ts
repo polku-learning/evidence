@@ -1515,8 +1515,8 @@ const sameOwnDescriptors = (a: object, b: object, state: InputPairState): boolea
   const keysA = Reflect.ownKeys(a);
   const keysB = Reflect.ownKeys(b);
   if (keysA.length !== keysB.length) return false;
-  for (const key of keysA) {
-    if (!Object.hasOwn(b, key)) return false;
+  for (const [index, key] of keysA.entries()) {
+    if (key !== keysB[index]) return false;
     if (!sameDescriptor(Object.getOwnPropertyDescriptor(a, key), Object.getOwnPropertyDescriptor(b, key), state)) {
       return false;
     }

@@ -1418,8 +1418,8 @@ const sameOwnDescriptors = (a, b, state) => {
     const keysB = Reflect.ownKeys(b);
     if (keysA.length !== keysB.length)
         return false;
-    for (const key of keysA) {
-        if (!Object.hasOwn(b, key))
+    for (const [index, key] of keysA.entries()) {
+        if (key !== keysB[index])
             return false;
         if (!sameDescriptor(Object.getOwnPropertyDescriptor(a, key), Object.getOwnPropertyDescriptor(b, key), state)) {
             return false;
