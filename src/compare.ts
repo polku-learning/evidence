@@ -189,9 +189,13 @@ const isGrowableSharedArrayBuffer = (value: SharedArrayBuffer): boolean => {
   return desc?.get ? Boolean(desc.get.call(value)) : false;
 };
 
-const isSharedViewLengthTracking = (view: ArrayBufferView): boolean => {
+const isViewLengthTracking = (view: ArrayBufferView, sourceBuffer: ArrayBufferLike): boolean => {
   const serializer = new Serializer() as Serializer & { _getSharedArrayBufferId?: () => number };
-  serializer._getSharedArrayBufferId = () => 0;
+  if (types.isSharedArrayBuffer(sourceBuffer)) {
+    serializer._getSharedArrayBufferId = () => 0;
+  } else {
+    serializer.transferArrayBuffer(0, sourceBuffer);
+  }
   serializer.writeHeader();
   serializer.writeValue(view);
   const bytes = serializer.releaseBuffer();
@@ -807,7 +811,7 @@ const cloneValue = <T>(
     const lengthTracking =
       types.isSharedArrayBuffer(sourceBuffer) &&
       isGrowableSharedArrayBuffer(sourceBuffer) &&
-      isSharedViewLengthTracking(value);
+      isViewLengthTracking(value, sourceBuffer);
     if (dataView) {
       const copy = lengthTracking
         ? new DataView(bufferCopy, byteOffset)
@@ -1037,9 +1041,15 @@ const sameInputNode = (a: unknown, b: unknown, state: InputPairState): boolean =
     const detachedB = types.isArrayBuffer(bufB) && isDetachedArrayBuffer(bufB);
     if (detachedA !== detachedB) return false;
     if (detachedA) return a === b;
-    const sharedLenA = types.isSharedArrayBuffer(bufA) && isGrowableSharedArrayBuffer(bufA) && isSharedViewLengthTracking(a);
-    const sharedLenB = types.isSharedArrayBuffer(bufB) && isGrowableSharedArrayBuffer(bufB) && isSharedViewLengthTracking(b);
-    if (sharedLenA !== sharedLenB) return false;
+    const trackingA =
+      ((types.isSharedArrayBuffer(bufA) && isGrowableSharedArrayBuffer(bufA)) ||
+        (types.isArrayBuffer(bufA) && isResizableArrayBuffer(bufA))) &&
+      isViewLengthTracking(a, bufA);
+    const trackingB =
+      ((types.isSharedArrayBuffer(bufB) && isGrowableSharedArrayBuffer(bufB)) ||
+        (types.isArrayBuffer(bufB) && isResizableArrayBuffer(bufB))) &&
+      isViewLengthTracking(b, bufB);
+    if (trackingA !== trackingB) return false;
     if (!dataViewA) {
       if (readViewIntrinsic<unknown>(a, Symbol.toStringTag) !== readViewIntrinsic<unknown>(b, Symbol.toStringTag)) return false;
       if (readViewIntrinsic<number>(a, "length") !== readViewIntrinsic<number>(b, "length")) return false;
