@@ -2933,7 +2933,12 @@ scenario({
 
 scenario({
   boundary: lifecycleCheckBoundary,
-  cases: ["top-level-rejected-expected", "nested-rejected-expected"] as const,
+  cases: [
+    "top-level-rejected-expected",
+    "nested-rejected-expected",
+    "throwing-then-vs-top-level-rejected-expected",
+    "throwing-then-vs-nested-rejected-expected",
+  ] as const,
   name: "suppresses rejected expected promises before materializing a throwing getter on actual",
   run: async (_world, mode) => {
     const unhandled: unknown[] = [];
@@ -2942,13 +2947,25 @@ scenario({
     };
     process.on("unhandledRejection", onUnhandled);
     try {
-      const actualWithThrowingGetter = {
-        get boom(): number {
-          throw new Error("actual getter boom");
-        },
-      };
+      let reads = 0;
+      const actualWithThrowingGetter =
+        mode === "throwing-then-vs-top-level-rejected-expected" ||
+        mode === "throwing-then-vs-nested-rejected-expected"
+          ? {
+              get then(): unknown {
+                reads += 1;
+                throw new Error("actual then getter boom");
+              },
+            }
+          : {
+              get boom(): number {
+                reads += 1;
+                throw new Error("actual getter boom");
+              },
+            };
       const expected =
-        mode === "top-level-rejected-expected"
+        mode === "top-level-rejected-expected" ||
+        mode === "throwing-then-vs-top-level-rejected-expected"
           ? Promise.reject(new Error("expected top-level rejection"))
           : {
               a: Promise.reject(new Error("expected nested rejection 1")),
@@ -2964,6 +2981,7 @@ scenario({
       return {
         message: caught instanceof Error ? caught.message : "",
         mode,
+        reads,
         unhandledCount: unhandled.length,
       };
     } finally {
@@ -2972,8 +2990,119 @@ scenario({
   },
   spec: ["evidence.runtime.throwing-getter-suppression"],
   want: (mode) => ({
-    message: "actual getter boom",
+    message:
+      mode === "throwing-then-vs-top-level-rejected-expected" ||
+      mode === "throwing-then-vs-nested-rejected-expected"
+        ? "actual then getter boom"
+        : "actual getter boom",
     mode,
+    reads: 1,
     unhandledCount: 0,
   }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  cases: ["actual-nested", "expected-nested"] as const,
+  name: "rejects one-shot nested thenable without re-reading then getter or false green",
+  run: async (_world, side) => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      let reads = 0;
+      let calls = 0;
+      const nested = {
+        get then(): unknown {
+          reads += 1;
+          return reads === 1
+            ? (_resolve: unknown, reject: (reason: unknown) => void) => {
+                calls += 1;
+                reject(new Error("synthetic"));
+              }
+            : 7;
+        },
+        value: "nested ordinary",
+      };
+      const ordinary = { nested: { then: 7, value: "nested ordinary" } };
+      let caught: unknown;
+      try {
+        if (side === "actual-nested") {
+          assertEvidenceEqual({ nested }, ordinary);
+        } else {
+          assertEvidenceEqual(ordinary, { nested });
+        }
+      } catch (err) {
+        caught = err;
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+      return {
+        calls,
+        isTypeError: caught instanceof TypeError,
+        message: caught instanceof Error ? caught.message : "",
+        reads,
+        side,
+        unhandledCount: unhandled.length,
+      };
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  },
+  spec: ["evidence.runtime.nested-thenable-single-read"],
+  want: (side) => ({
+    calls: 1,
+    isTypeError: true,
+    message: side === "actual-nested" ? "run() must be synchronous" : "want() must be synchronous",
+    reads: 1,
+    side,
+    unhandledCount: 0,
+  }),
+});
+
+property({
+  cases: ["actual-top", "actual-nested", "expected-top", "expected-nested"] as const,
+  name: "reads ordinary non-thenable then getters exactly once during assertEvidenceEqual",
+  run: (mode) => {
+    let n = 0;
+    const makeOrdinary = (): { readonly then: number; readonly value: string } => ({
+      get then(): number {
+        n += 1;
+        return n;
+      },
+      value: "ordinary",
+    });
+    const plain = { then: 1, value: "ordinary" };
+    if (mode === "actual-top") {
+      assertEvidenceEqual(makeOrdinary(), plain);
+    } else if (mode === "actual-nested") {
+      assertEvidenceEqual({ nested: makeOrdinary() }, { nested: plain });
+    } else if (mode === "expected-top") {
+      assertEvidenceEqual(plain, makeOrdinary());
+    } else {
+      assertEvidenceEqual({ nested: plain }, { nested: makeOrdinary() });
+    }
+    return { mode, reads: n };
+  },
+  spec: ["evidence.runtime.ordinary-then-getter-single-read"],
+  want: (mode) => ({ mode, reads: 1 }),
+});
+
+property({
+  cases: [1, 2] as const,
+  name: "reads ordinary non-thenable then getter in want() once through property()",
+  run: (id) => ({ id, then: 1, value: "ordinary" }),
+  spec: ["evidence.runtime.ordinary-then-getter-single-read"],
+  want: (id) => {
+    let n = 0;
+    return {
+      id,
+      get then(): number {
+        n += 1;
+        return n;
+      },
+      value: "ordinary",
+    };
+  },
 });

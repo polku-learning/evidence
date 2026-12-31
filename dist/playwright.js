@@ -282,8 +282,7 @@ function runWalk(options, defaultCaller) {
     }
     registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
         const ctx = { dom, page, testInfo: createWalkTestInfo(testInfo) };
-        const expected = options.want();
-        assertSyncWantValue(expected);
+        const expected = assertSyncWantValue(options.want());
         assertEvidenceEqual(await options.run(ctx), expected);
     }, options.timeout, options.caller ?? defaultCaller, runWalk);
 }

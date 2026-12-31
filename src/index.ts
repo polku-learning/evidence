@@ -359,8 +359,7 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
         }
         const singleRun = options.run as (w: W, s: AbortSignal) => Awaited<R> | PromiseLike<Awaited<R>>;
         const singleWant = options.want as () => unknown;
-        const expected = singleWant();
-        assertSyncWantValue(expected);
+        const expected = assertSyncWantValue(singleWant());
         assertEvidenceEqual(await awaitWithSignal(singleRun(world, signal), signal), expected);
       } finally {
         if (timer !== undefined) clearTimeout(timer);

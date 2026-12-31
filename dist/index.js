@@ -311,8 +311,7 @@ const runScenario = (options) => {
             }
             const singleRun = options.run;
             const singleWant = options.want;
-            const expected = singleWant();
-            assertSyncWantValue(expected);
+            const expected = assertSyncWantValue(singleWant());
             assertEvidenceEqual(await awaitWithSignal(singleRun(world, signal), signal), expected);
         }
         finally {

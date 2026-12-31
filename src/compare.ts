@@ -115,31 +115,78 @@ const containsNestedThenable = (root: unknown): boolean => {
   return found;
 };
 
-const suppressEvidenceThenables = (v: unknown): boolean => {
-  const then = getThenMethod(v);
-  if (then !== undefined) {
-    suppressRejectionWithThen(v, then);
+const getNonGetterThenMethod = (
+  v: unknown
+): ((...args: unknown[]) => unknown) | undefined => {
+  if ((typeof v !== "object" && typeof v !== "function") || v === null) {
+    return undefined;
   }
-  containsNestedThenable(v);
-  return then !== undefined;
+  try {
+    let cur: object | null = v;
+    while (cur !== null) {
+      const desc = Object.getOwnPropertyDescriptor(cur, "then");
+      if (desc !== undefined) {
+        return "value" in desc && typeof desc.value === "function"
+          ? (desc.value as (...args: unknown[]) => unknown)
+          : undefined;
+      }
+      cur = Object.getPrototypeOf(cur) as object | null;
+    }
+  } catch {
+    // Ignore proxy trap errors during best-effort suppression.
+  }
+  return undefined;
 };
 
-export const assertSyncWantValue = (v: unknown): void => {
-  const then = getThenMethod(v);
-  if (then !== undefined) {
-    suppressRejectionWithThen(v, then);
-    containsNestedThenable(v);
-    throw new SyncOnlyError("want() must be synchronous");
-  }
-  if (containsNestedThenable(v)) {
-    throw new SyncOnlyError("want() must be synchronous");
-  }
+const suppressKnownThenables = (root: unknown): void => {
+  const seen = new WeakSet<object>();
+  const walk = (value: unknown): void => {
+    if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
+    if (seen.has(value)) return;
+    seen.add(value);
+    const then = getNonGetterThenMethod(value);
+    if (then !== undefined) {
+      suppressRejectionWithThen(value, then);
+    } else if (types.isPromise(value)) {
+      suppressRejectionWithThen(value, Promise.prototype.then as (...args: unknown[]) => unknown);
+    }
+    try {
+      if (types.isMap(value)) {
+        for (const [k, v] of Map.prototype.entries.call(value)) {
+          walk(k);
+          walk(v);
+        }
+      } else if (types.isSet(value)) {
+        for (const item of Set.prototype.values.call(value)) {
+          walk(item);
+        }
+      }
+      for (const key of Reflect.ownKeys(value)) {
+        const desc = Object.getOwnPropertyDescriptor(value, key);
+        if (desc && "value" in desc) walk(desc.value);
+      }
+    } catch {
+      // Ignore proxy trap errors during best-effort suppression.
+    }
+  };
+  walk(root);
 };
 
-const assertValidEvidenceShape = (v: unknown, phase: "run" | "want"): void => {
-  if (containsNestedThenable(v)) {
-    throw new SyncOnlyError(phase === "want" ? "want() must be synchronous" : "run() must be synchronous");
+export const assertSyncWantValue = (v: unknown): unknown => {
+  let observed: ObservedEvidence;
+  try {
+    observed = observeEvidence(v);
+  } catch (err) {
+    suppressKnownThenables(v);
+    throw err;
   }
+  if (observed.isThenable || observed.hasNestedThenable) {
+    throw new SyncOnlyError("want() must be synchronous");
+  }
+  return observed.value;
+};
+
+const assertValidNonThenableShape = (v: unknown, phase: "run" | "want"): void => {
   if (containsOpaqueInstance(v)) throw new Error(phase === "run" ? MISSING_RUN_EVIDENCE : MISSING_WANT_EVIDENCE);
   const msg = phase === "run" ? MISSING_RUN_EVIDENCE : MISSING_WANT_EVIDENCE;
   if (
@@ -155,16 +202,30 @@ const assertValidEvidenceShape = (v: unknown, phase: "run" | "want"): void => {
   }
 };
 
-export const assertValidEvidence = (v: unknown, phase: "run" | "want"): void => {
-  const then = getThenMethod(v);
-  if (then !== undefined) {
-    suppressRejectionWithThen(v, then);
-    containsNestedThenable(v);
-    throw new SyncOnlyError(
-      phase === "want" ? "want() must be synchronous" : "run() must be synchronous"
-    );
+const assertValidEvidenceShape = (v: unknown, phase: "run" | "want"): void => {
+  if (containsNestedThenable(v)) {
+    throw new SyncOnlyError(phase === "want" ? "want() must be synchronous" : "run() must be synchronous");
   }
-  assertValidEvidenceShape(v, phase);
+  assertValidNonThenableShape(v, phase);
+};
+
+export const assertValidEvidence = (v: unknown, phase: "run" | "want"): void => {
+  try {
+    const then = getThenMethod(v);
+    if (then !== undefined) {
+      suppressRejectionWithThen(v, then);
+      containsNestedThenable(v);
+      throw new SyncOnlyError(
+        phase === "want" ? "want() must be synchronous" : "run() must be synchronous"
+      );
+    }
+    assertValidEvidenceShape(v, phase);
+  } catch (err) {
+    if (!(err instanceof SyncOnlyError)) {
+      suppressKnownThenables(v);
+    }
+    throw err;
+  }
 };
 
 const show = (v: unknown): string => inspect(v, { compact: false, depth: null, sorted: true });
@@ -628,76 +689,138 @@ const collectDiffs = (
   out.push(`  ${path}: expected ${inline(expected)}, received ${inline(actual)}`);
 };
 
-const materializeObserved = (root: unknown): unknown => {
+interface ObservedEvidence {
+  readonly value: unknown;
+  readonly isThenable: boolean;
+  readonly hasNestedThenable: boolean;
+}
+
+const observeEvidence = (root: unknown): ObservedEvidence => {
   const seen = new WeakMap<object, unknown>();
+  let isThenable = false;
+  let hasNestedThenable = false;
+
+  const markThenable = (value: unknown, then: (...args: unknown[]) => unknown): void => {
+    if (value === root) {
+      isThenable = true;
+    } else {
+      hasNestedThenable = true;
+    }
+    suppressRejectionWithThen(value, then);
+  };
+
+  const checkInheritedThen = (value: object): void => {
+    if (!Object.hasOwn(value, "then") && "then" in value) {
+      const then = (value as { then?: unknown }).then;
+      if (typeof then === "function") {
+        markThenable(value, then as (...args: unknown[]) => unknown);
+      }
+    }
+  };
+
+  const materializeOwnProps = (value: object, copy: object, skipLength: boolean): void => {
+    checkInheritedThen(value);
+    for (const key of Reflect.ownKeys(value)) {
+      if (skipLength && key === "length") continue;
+      const desc = Object.getOwnPropertyDescriptor(value, key);
+      if (!desc) continue;
+      const raw = "value" in desc ? desc.value : desc.get ? desc.get.call(value) : undefined;
+      if (key === "then" && typeof raw === "function") {
+        markThenable(value, raw as (...args: unknown[]) => unknown);
+      }
+      const observed = walk(raw);
+      Object.defineProperty(copy, key, {
+        configurable: desc.configurable!,
+        enumerable: desc.enumerable!,
+        value: observed,
+        writable: "value" in desc ? desc.writable! : true,
+      });
+    }
+  };
+
   const walk = (value: unknown): unknown => {
-    if (value === null || typeof value !== "object") return value;
+    if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
     if (seen.has(value)) return seen.get(value);
+    if (typeof value === "function") {
+      seen.set(value, value);
+      const then = getThenMethod(value);
+      if (then !== undefined) {
+        markThenable(value, then);
+      }
+      for (const key of Reflect.ownKeys(value)) {
+        const desc = Object.getOwnPropertyDescriptor(value, key);
+        if (desc && "value" in desc) walk(desc.value);
+      }
+      return value;
+    }
     if (Array.isArray(value)) {
       const copy: unknown[] = new Array(value.length);
       seen.set(value, copy);
-      for (const key of Reflect.ownKeys(value)) {
-        if (key === "length") continue;
-        const desc = Object.getOwnPropertyDescriptor(value, key);
-        if (!desc) continue;
-        const observed = "value" in desc ? walk(desc.value) : desc.get ? walk(desc.get.call(value)) : undefined;
-        Object.defineProperty(copy, key, { configurable: desc.configurable!, enumerable: desc.enumerable!, value: observed, writable: "value" in desc ? desc.writable! : true });
-      }
+      materializeOwnProps(value, copy, true);
       return copy;
     }
     if (types.isMap(value)) {
       const copy = new Map<unknown, unknown>();
       seen.set(value, copy);
       for (const [k, v] of Map.prototype.entries.call(value)) copy.set(walk(k), walk(v));
-      for (const key of Reflect.ownKeys(value)) {
-        const desc = Object.getOwnPropertyDescriptor(value, key);
-        if (!desc) continue;
-        const observed = "value" in desc ? walk(desc.value) : desc.get ? walk(desc.get.call(value)) : undefined;
-        Object.defineProperty(copy, key, { configurable: desc.configurable!, enumerable: desc.enumerable!, value: observed, writable: "value" in desc ? desc.writable! : true });
-      }
+      materializeOwnProps(value, copy, false);
       return copy;
     }
     if (types.isSet(value)) {
       const copy = new Set<unknown>();
       seen.set(value, copy);
       for (const item of Set.prototype.values.call(value)) copy.add(walk(item));
-      for (const key of Reflect.ownKeys(value)) {
-        const desc = Object.getOwnPropertyDescriptor(value, key);
-        if (!desc) continue;
-        const observed = "value" in desc ? walk(desc.value) : desc.get ? walk(desc.get.call(value)) : undefined;
-        Object.defineProperty(copy, key, { configurable: desc.configurable!, enumerable: desc.enumerable!, value: observed, writable: "value" in desc ? desc.writable! : true });
-      }
+      materializeOwnProps(value, copy, false);
       return copy;
     }
-    if (!isPlainObject(value)) return value;
+    if (!isPlainObject(value)) {
+      seen.set(value, value);
+      const then = getThenMethod(value);
+      if (then !== undefined) {
+        markThenable(value, then);
+      }
+      for (const key of Reflect.ownKeys(value)) {
+        const desc = Object.getOwnPropertyDescriptor(value, key);
+        if (desc && "value" in desc) walk(desc.value);
+      }
+      return value;
+    }
     const copy = Object.create(Object.getPrototypeOf(value) as object | null) as Record<PropertyKey, unknown>;
     seen.set(value, copy);
-    for (const key of Reflect.ownKeys(value)) {
-      const desc = Object.getOwnPropertyDescriptor(value, key);
-      if (!desc) continue;
-      const observed = "value" in desc ? walk(desc.value) : desc.get ? walk(desc.get.call(value)) : undefined;
-      Object.defineProperty(copy, key, { configurable: desc.configurable!, enumerable: desc.enumerable!, value: observed, writable: "value" in desc ? desc.writable! : true });
-    }
+    materializeOwnProps(value, copy, false);
     return copy;
   };
-  return walk(root);
+
+  const value = walk(root);
+  return { hasNestedThenable, isThenable, value };
 };
 
 export const assertEvidenceEqual = (actual: unknown, expected: unknown, input?: unknown): void => {
-  const actualIsThenable = suppressEvidenceThenables(actual);
-  const expectedIsThenable = suppressEvidenceThenables(expected);
-  const materializedActual = actualIsThenable ? actual : materializeObserved(actual);
-  if (!actualIsThenable) containsNestedThenable(materializedActual);
-  const materializedExpected = expectedIsThenable ? expected : materializeObserved(expected);
-  if (!expectedIsThenable) containsNestedThenable(materializedExpected);
-  if (actualIsThenable) {
+  let actualObserved: ObservedEvidence;
+  try {
+    actualObserved = observeEvidence(actual);
+  } catch (err) {
+    suppressKnownThenables(actual);
+    suppressKnownThenables(expected);
+    throw err;
+  }
+  let expectedObserved: ObservedEvidence;
+  try {
+    expectedObserved = observeEvidence(expected);
+  } catch (err) {
+    suppressKnownThenables(expected);
+    throw err;
+  }
+  if (actualObserved.isThenable || actualObserved.hasNestedThenable) {
     throw new SyncOnlyError("run() must be synchronous");
   }
-  assertValidEvidence(materializedActual, "run");
-  if (expectedIsThenable) {
+  assertValidNonThenableShape(actualObserved.value, "run");
+  if (expectedObserved.isThenable || expectedObserved.hasNestedThenable) {
     throw new SyncOnlyError("want() must be synchronous");
   }
-  assertValidEvidenceShape(materializedExpected, "want");
+  assertValidNonThenableShape(expectedObserved.value, "want");
+  const materializedActual = actualObserved.value;
+  const materializedExpected = expectedObserved.value;
   if (isDeepStrictEqual(materializedActual, materializedExpected)) return;
   const diffs: string[] = [];
   collectDiffs(materializedActual, materializedExpected, "$", diffs);
@@ -1125,8 +1248,7 @@ export const sameFiniteInput = (a: unknown, b: unknown): boolean => {
 export const prepareCase = <X>(input: X, want: (value: X) => unknown, source: "cases" | "arb") => {
   const owners = buildUrlOwners(input);
   const sample = cloneValue(input, new WeakMap<object, unknown>(), source === "arb", owners);
-  const expected = want(cloneValue(input, new WeakMap<object, unknown>(), false, owners));
-  assertSyncWantValue(expected);
+  const expected = assertSyncWantValue(want(cloneValue(input, new WeakMap<object, unknown>(), false, owners)));
   return {
     sample,
     check: (actual: unknown): void => assertEvidenceEqual(actual, expected, input),
