@@ -232,6 +232,20 @@ const inspectResizableArrayBufferView = (view, sourceBuffer) => {
         throw lastError;
     }
 };
+const readViewMetadata = (view, sourceBuffer) => {
+    if (types.isArrayBuffer(sourceBuffer) && isResizableArrayBuffer(sourceBuffer)) {
+        return inspectResizableArrayBufferView(view, sourceBuffer);
+    }
+    const dataView = types.isDataView(view);
+    return {
+        byteOffset: readViewIntrinsic(view, "byteOffset"),
+        byteLength: readViewIntrinsic(view, "byteLength"),
+        length: dataView ? undefined : readViewIntrinsic(view, "length"),
+        lengthTracking: types.isSharedArrayBuffer(sourceBuffer) &&
+            isGrowableSharedArrayBuffer(sourceBuffer) &&
+            isViewLengthTracking(view, sourceBuffer),
+    };
+};
 const cloneResizableArrayBufferView = (view, sourceBuffer, targetBuffer) => {
     const snapshot = inspectResizableArrayBufferView(view, sourceBuffer);
     const deserialize = () => {
@@ -1164,8 +1178,9 @@ const sameInputNode = (a, b, state) => {
         const dataViewA = types.isDataView(a);
         if (dataViewA !== types.isDataView(b))
             return false;
-        if (readViewIntrinsic(a, "byteOffset") !== readViewIntrinsic(b, "byteOffset"))
+        if (!dataViewA && readViewIntrinsic(a, Symbol.toStringTag) !== readViewIntrinsic(b, Symbol.toStringTag)) {
             return false;
+        }
         const bufA = readViewIntrinsic(a, "buffer");
         const bufB = readViewIntrinsic(b, "buffer");
         const detachedA = types.isArrayBuffer(bufA) && isDetachedArrayBuffer(bufA);
@@ -1174,22 +1189,20 @@ const sameInputNode = (a, b, state) => {
             return false;
         if (detachedA)
             return a === b;
-        const trackingA = ((types.isSharedArrayBuffer(bufA) && isGrowableSharedArrayBuffer(bufA)) ||
-            (types.isArrayBuffer(bufA) && isResizableArrayBuffer(bufA))) &&
-            isViewLengthTracking(a, bufA);
-        const trackingB = ((types.isSharedArrayBuffer(bufB) && isGrowableSharedArrayBuffer(bufB)) ||
-            (types.isArrayBuffer(bufB) && isResizableArrayBuffer(bufB))) &&
-            isViewLengthTracking(b, bufB);
-        if (trackingA !== trackingB)
+        const metaA = readViewMetadata(a, bufA);
+        const metaB = readViewMetadata(b, bufB);
+        if (metaA.byteOffset !== metaB.byteOffset)
             return false;
-        if (!dataViewA) {
-            if (readViewIntrinsic(a, Symbol.toStringTag) !== readViewIntrinsic(b, Symbol.toStringTag))
-                return false;
-            if (readViewIntrinsic(a, "length") !== readViewIntrinsic(b, "length"))
-                return false;
-        }
-        else if (readViewIntrinsic(a, "byteLength") !== readViewIntrinsic(b, "byteLength")) {
+        if (metaA.lengthTracking !== metaB.lengthTracking)
             return false;
+        if (!metaA.lengthTracking) {
+            if (!dataViewA) {
+                if (metaA.length !== metaB.length)
+                    return false;
+            }
+            else if (metaA.byteLength !== metaB.byteLength) {
+                return false;
+            }
         }
         return sameInputNode(bufA, bufB, state) && sameOwnDescriptors(a, b, state);
     }

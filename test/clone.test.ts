@@ -1234,6 +1234,202 @@ property({
 });
 
 property({
+  cases: [0, 2, 4],
+  name: "deepClone clones out-of-bounds fixed, partially out-of-bounds, and length-tracking views on shrunk resizable ArrayBuffers",
+  run: (shrunkSize) => {
+    const ArrayBufferCtor = ArrayBuffer as unknown as new (
+      byteLength: number,
+      options?: { readonly maxByteLength?: number }
+    ) => ArrayBuffer & { readonly maxByteLength: number; readonly resizable: boolean; resize(n: number): void };
+    const ab = new ArrayBufferCtor(8, { maxByteLength: 16 });
+    new Uint8Array(ab).set([10, 20, 30, 40, 50, 60, 70, 80]);
+
+    const u8Fixed = new Uint8Array(ab, 6, 2);
+    const u8Tracking = new Uint8Array(ab, 6);
+    const u8Partial = new Uint8Array(ab, 2, 4);
+    const dvFixed = new DataView(ab, 6, 2);
+    const dvTracking = new DataView(ab, 6);
+    const dvPartial = new DataView(ab, 2, 4);
+
+    ab.resize(shrunkSize);
+    Object.defineProperty(ab, "resize", {
+      configurable: true,
+      value: () => {
+        throw new Error("shadowed resize should not be called");
+      },
+    });
+
+    const cloned = deepClone({ ab, dvFixed, dvPartial, dvTracking, u8Fixed, u8Partial, u8Tracking });
+    const clonedAb = cloned.ab as ArrayBuffer & {
+      readonly maxByteLength: number;
+      readonly resizable: boolean;
+      resize(n: number): void;
+    };
+
+    const readDataViewBounds = (dv: DataView): { readonly byteLength: number; readonly byteOffset: number } | "oob" => {
+      try {
+        return { byteLength: dv.byteLength, byteOffset: dv.byteOffset };
+      } catch (err) {
+        return err instanceof TypeError ? "oob" : { byteLength: -1, byteOffset: -1 };
+      }
+    };
+
+    const before = {
+      abByteLength: clonedAb.byteLength,
+      dvFixed: readDataViewBounds(cloned.dvFixed),
+      dvPartial: readDataViewBounds(cloned.dvPartial),
+      dvTracking: readDataViewBounds(cloned.dvTracking),
+      preservedBytes: [...new Uint8Array(clonedAb)],
+      sourceByteLength: ab.byteLength,
+      u8Fixed: { byteOffset: cloned.u8Fixed.byteOffset, length: cloned.u8Fixed.length },
+      u8Partial: { byteOffset: cloned.u8Partial.byteOffset, length: cloned.u8Partial.length },
+      u8Tracking: { byteOffset: cloned.u8Tracking.byteOffset, length: cloned.u8Tracking.length },
+    };
+
+    const nativeResize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resize")!.value as (
+      this: ArrayBuffer,
+      n: number
+    ) => void;
+    nativeResize.call(clonedAb, 12);
+
+    const after = {
+      abByteLength: clonedAb.byteLength,
+      dvFixed: readDataViewBounds(cloned.dvFixed),
+      dvPartial: readDataViewBounds(cloned.dvPartial),
+      dvTracking: readDataViewBounds(cloned.dvTracking),
+      preservedPrefix: [...new Uint8Array(clonedAb, 0, shrunkSize)],
+      sourceByteLength: ab.byteLength,
+      u8Fixed: { byteOffset: cloned.u8Fixed.byteOffset, length: cloned.u8Fixed.length },
+      u8Partial: { byteOffset: cloned.u8Partial.byteOffset, length: cloned.u8Partial.length },
+      u8Tracking: { byteOffset: cloned.u8Tracking.byteOffset, length: cloned.u8Tracking.length },
+    };
+
+    const sharedBacking =
+      cloned.u8Fixed.buffer === clonedAb &&
+      cloned.u8Tracking.buffer === clonedAb &&
+      cloned.u8Partial.buffer === clonedAb &&
+      cloned.dvFixed.buffer === clonedAb &&
+      cloned.dvTracking.buffer === clonedAb &&
+      cloned.dvPartial.buffer === clonedAb;
+
+    return {
+      after,
+      before,
+      isolatedFromOriginal: clonedAb !== ab && ab.byteLength === shrunkSize,
+      maxByteLength: clonedAb.maxByteLength,
+      resizable: clonedAb.resizable,
+      sharedBacking,
+    };
+  },
+  spec: ["evidence.clone.resizable-buffer-oob"],
+  want: (shrunkSize) => ({
+    after: {
+      abByteLength: 12,
+      dvFixed: { byteLength: 2, byteOffset: 6 },
+      dvPartial: { byteLength: 4, byteOffset: 2 },
+      dvTracking: { byteLength: 6, byteOffset: 6 },
+      preservedPrefix: [10, 20, 30, 40].slice(0, shrunkSize),
+      sourceByteLength: shrunkSize,
+      u8Fixed: { byteOffset: 6, length: 2 },
+      u8Partial: { byteOffset: 2, length: 4 },
+      u8Tracking: { byteOffset: 6, length: 6 },
+    },
+    before: {
+      abByteLength: shrunkSize,
+      dvFixed: "oob",
+      dvPartial: "oob",
+      dvTracking: "oob",
+      preservedBytes: [10, 20, 30, 40].slice(0, shrunkSize),
+      sourceByteLength: shrunkSize,
+      u8Fixed: { byteOffset: 0, length: 0 },
+      u8Partial: { byteOffset: 0, length: 0 },
+      u8Tracking: { byteOffset: 0, length: 0 },
+    },
+    isolatedFromOriginal: true,
+    maxByteLength: 16,
+    resizable: true,
+    sharedBacking: true,
+  }),
+});
+
+property({
+  cases: ["shared-views", "large-max-capacity", "detached"],
+  name: "deepClone shares shrunk resizable backing across view-only clones and still rejects detached resizable buffers",
+  run: (mode) => {
+    const ArrayBufferCtor = ArrayBuffer as unknown as new (
+      byteLength: number,
+      options?: { readonly maxByteLength?: number }
+    ) => ArrayBuffer & {
+      readonly maxByteLength: number;
+      readonly resizable: boolean;
+      resize(n: number): void;
+      transfer(): ArrayBuffer;
+    };
+    const maxCapacity = mode === "large-max-capacity" ? 64 * 1024 * 1024 : 16;
+    const ab = new ArrayBufferCtor(8, { maxByteLength: maxCapacity });
+    new Uint8Array(ab).set([1, 2, 3, 4, 5, 6, 7, 8]);
+    const u8Fixed = new Uint8Array(ab, 4, 3);
+    const u8Tracking = new Uint8Array(ab, 4);
+    const dvFixed = new DataView(ab, 4, 3);
+    const dvTracking = new DataView(ab, 4);
+
+    if (mode === "detached") {
+      ab.transfer();
+      try {
+        deepClone(u8Fixed);
+        return { errorMessage: "none", errorName: "none" };
+      } catch (err) {
+        return {
+          errorMessage: err instanceof Error ? err.message : String(err),
+          errorName: err instanceof Error ? err.name : typeof err,
+        };
+      }
+    }
+
+    ab.resize(2);
+    const [cU8Fixed, cU8Tracking, cDvFixed, cDvTracking] = deepClone([u8Fixed, u8Tracking, dvFixed, dvTracking]);
+    const sharedAb = cU8Fixed.buffer as ArrayBuffer & {
+      readonly maxByteLength: number;
+      resize(n: number): void;
+    };
+    const sharedBacking =
+      cU8Tracking.buffer === sharedAb &&
+      cDvFixed.buffer === sharedAb &&
+      cDvTracking.buffer === sharedAb &&
+      sharedAb !== ab;
+    const beforeByteLength = sharedAb.byteLength;
+    sharedAb.resize(10);
+    return {
+      afterDvFixed: { byteLength: cDvFixed.byteLength, byteOffset: cDvFixed.byteOffset },
+      afterDvTracking: { byteLength: cDvTracking.byteLength, byteOffset: cDvTracking.byteOffset },
+      afterU8Fixed: { byteOffset: cU8Fixed.byteOffset, length: cU8Fixed.length },
+      afterU8Tracking: { byteOffset: cU8Tracking.byteOffset, length: cU8Tracking.length },
+      beforeByteLength,
+      maxByteLength: sharedAb.maxByteLength,
+      sharedBacking,
+      sourceByteLength: ab.byteLength,
+    };
+  },
+  spec: ["evidence.clone.resizable-buffer-oob-shared"],
+  want: (mode) =>
+    mode === "detached"
+      ? {
+          errorMessage: "Cannot clone a detached ArrayBuffer",
+          errorName: "TypeError",
+        }
+      : {
+          afterDvFixed: { byteLength: 3, byteOffset: 4 },
+          afterDvTracking: { byteLength: 6, byteOffset: 4 },
+          afterU8Fixed: { byteOffset: 4, length: 3 },
+          afterU8Tracking: { byteOffset: 4, length: 6 },
+          beforeByteLength: 2,
+          maxByteLength: mode === "large-max-capacity" ? 64 * 1024 * 1024 : 16,
+          sharedBacking: true,
+          sourceByteLength: 2,
+        },
+});
+
+property({
   cases: ["fixed", "growable"],
   name: "deepClone preserves growable SharedArrayBuffer capacity and length-tracking vs fixed views",
   run: (mode) => {
