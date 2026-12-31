@@ -208,15 +208,41 @@ const cloneResizableArrayBufferView = (
   sourceBuffer: ArrayBuffer,
   targetBuffer: ArrayBuffer
 ): ArrayBufferView => {
-  const serializer = new Serializer();
-  serializer.transferArrayBuffer(0, sourceBuffer);
-  serializer.writeHeader();
-  serializer.writeValue(view);
-  const bytes = serializer.releaseBuffer();
-  const deserializer = new Deserializer(bytes);
-  deserializer.transferArrayBuffer(0, targetBuffer);
-  deserializer.readHeader();
-  return deserializer.readValue() as ArrayBufferView;
+  const roundTrip = (): ArrayBufferView => {
+    const serializer = new Serializer();
+    serializer.transferArrayBuffer(0, sourceBuffer);
+    serializer.writeHeader();
+    serializer.writeValue(view);
+    const bytes = serializer.releaseBuffer();
+    const deserializer = new Deserializer(bytes);
+    deserializer.transferArrayBuffer(0, targetBuffer);
+    deserializer.readHeader();
+    return deserializer.readValue() as ArrayBufferView;
+  };
+
+  try {
+    return roundTrip();
+  } catch (err) {
+    const byteLength = readIntrinsic<number>(ArrayBuffer.prototype, "byteLength", sourceBuffer);
+    const maxByteLength = readIntrinsic<number>(ArrayBuffer.prototype, "maxByteLength", sourceBuffer);
+    const resize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resize")?.value as
+      | ((this: ArrayBuffer, newByteLength: number) => void)
+      | undefined;
+    if (byteLength === maxByteLength || typeof resize !== "function") {
+      throw err;
+    }
+    resize.call(sourceBuffer, maxByteLength);
+    try {
+      resize.call(targetBuffer, maxByteLength);
+      try {
+        return roundTrip();
+      } finally {
+        resize.call(targetBuffer, byteLength);
+      }
+    } finally {
+      resize.call(sourceBuffer, byteLength);
+    }
+  }
 };
 
 const cloneBoxedPrimitive = (value: object): { readonly baseProto: object; readonly copy: object } | undefined => {

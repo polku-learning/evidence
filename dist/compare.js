@@ -176,15 +176,41 @@ const isViewLengthTracking = (view, sourceBuffer) => {
     return (flags & 1) !== 0;
 };
 const cloneResizableArrayBufferView = (view, sourceBuffer, targetBuffer) => {
-    const serializer = new Serializer();
-    serializer.transferArrayBuffer(0, sourceBuffer);
-    serializer.writeHeader();
-    serializer.writeValue(view);
-    const bytes = serializer.releaseBuffer();
-    const deserializer = new Deserializer(bytes);
-    deserializer.transferArrayBuffer(0, targetBuffer);
-    deserializer.readHeader();
-    return deserializer.readValue();
+    const roundTrip = () => {
+        const serializer = new Serializer();
+        serializer.transferArrayBuffer(0, sourceBuffer);
+        serializer.writeHeader();
+        serializer.writeValue(view);
+        const bytes = serializer.releaseBuffer();
+        const deserializer = new Deserializer(bytes);
+        deserializer.transferArrayBuffer(0, targetBuffer);
+        deserializer.readHeader();
+        return deserializer.readValue();
+    };
+    try {
+        return roundTrip();
+    }
+    catch (err) {
+        const byteLength = readIntrinsic(ArrayBuffer.prototype, "byteLength", sourceBuffer);
+        const maxByteLength = readIntrinsic(ArrayBuffer.prototype, "maxByteLength", sourceBuffer);
+        const resize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resize")?.value;
+        if (byteLength === maxByteLength || typeof resize !== "function") {
+            throw err;
+        }
+        resize.call(sourceBuffer, maxByteLength);
+        try {
+            resize.call(targetBuffer, maxByteLength);
+            try {
+                return roundTrip();
+            }
+            finally {
+                resize.call(targetBuffer, byteLength);
+            }
+        }
+        finally {
+            resize.call(sourceBuffer, byteLength);
+        }
+    }
 };
 const cloneBoxedPrimitive = (value) => {
     if (types.isNumberObject(value)) {
