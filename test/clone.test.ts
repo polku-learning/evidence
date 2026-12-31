@@ -790,7 +790,7 @@ property({
       mapValDistinct: stableKey(mapVal1) !== stableKey(mapVal2),
       setDistinct: stableKey(set1) !== stableKey(set2),
       symDistinct: stableKey(sym1) !== stableKey(sym2),
-      symKeepsSymbol: stableKey(sym1).includes("Symbol(nested): Scheduler#"),
+      symKeepsSymbol: /(?<!\[)(\[Symbol\(nested\)\]|Symbol\(nested\)): Scheduler#\d+/.test(stableKey(sym1)),
     };
   },
   spec: ["evidence.clone.nested-scheduler-containers"],
