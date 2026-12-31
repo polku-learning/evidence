@@ -1433,10 +1433,10 @@ property({
   }),
 });
 
-// 19. customInspect isolation and unforgeable scheduler sentinel in stableKey
+// 19. customInspect isolation and nonce-tagged scheduler sentinel in stableKey
 property({
   cases: [707, 808],
-  name: "never invokes user [inspect.custom] when a nested scheduler is present and prevents sentinel forgery",
+  name: "never invokes user [inspect.custom] when a nested scheduler is present and avoids accidental Symbol collisions",
   run: (seed) => {
     const [s1, s2] = fc.sample(arb.scheduler(), { numRuns: 2, seed });
     if (!s1 || !s2) throw new Error("expected 2 scheduler samples");
@@ -1472,9 +1472,9 @@ property({
     const cKey1 = stableKey({ c: c1, s: s1 });
     const cKey2 = stableKey({ c: c2, s: s1 });
 
-    // Unforgeability: user-crafted Symbol("Scheduler#...") must not collide with a real scheduler
+    // Ordinary Symbol("Scheduler#...") must not accidentally collide with a real scheduler
     const topKey = stableKey(s1);
-    const forgedKey = stableKey({ s: Symbol(topKey) });
+    const ordinarySymbolKey = stableKey({ s: Symbol(topKey) });
     const realKey = stableKey({ s: s1 });
 
     return {
@@ -1482,7 +1482,7 @@ property({
       badIdempotent: badKey1 === badKey2 && badKey1.length > 0,
       collidingDistinct: cKey1 !== cKey2,
       collidingInspectNotCalled: collidingInspectCalls === 0,
-      sentinelUnforgeable: forgedKey !== realKey,
+      ordinarySymbolDistinct: ordinarySymbolKey !== realKey,
       throwingInspectNotCalled: throwingInspectCalls === 0,
     };
   },
@@ -1492,7 +1492,7 @@ property({
     badIdempotent: true,
     collidingDistinct: true,
     collidingInspectNotCalled: true,
-    sentinelUnforgeable: true,
+    ordinarySymbolDistinct: true,
     throwingInspectNotCalled: true,
   }),
 });
@@ -1654,5 +1654,134 @@ property({
     dvKeyHasDetached: true,
     u8BackedNonEmpty: true,
     u8KeyHasScheduler: true,
+  }),
+});
+
+// 22. Shrunk resizable ArrayBuffer views (fixed & length-tracking Uint8Array and DataView) with nested schedulers
+property({
+  cases: [1313, 1414],
+  name: "handles shrunk out-of-bounds resizable ArrayBuffer views with nested schedulers in stableKey and deepClone",
+  run: (seed) => {
+    const [s1, s2] = fc.sample(arb.scheduler(), { numRuns: 2, seed });
+    if (!s1 || !s2) throw new Error("expected 2 scheduler samples");
+
+    const ResizableArrayBufferCtor = ArrayBuffer as unknown as new (
+      byteLength: number,
+      options?: { readonly maxByteLength?: number }
+    ) => ArrayBuffer & { readonly maxByteLength: number; readonly resizable: boolean; resize(n: number): void };
+
+    const makeBuffer = () => {
+      const b = new ResizableArrayBufferCtor(32, { maxByteLength: 64 });
+      new Uint8Array(b).set([42, 7, 9]);
+      return b;
+    };
+
+    // Non-power-of-two offset (20) across fixed and length-tracking Uint8Array and DataView
+    const b1 = makeBuffer();
+    const u8Fixed1 = Object.assign(new Uint8Array(b1, 20, 8), { scheduler: s1 });
+    const u8Tracking1 = Object.assign(new Uint8Array(b1, 20), { scheduler: s1 });
+    const dvFixed1 = Object.assign(new DataView(b1, 20, 8), { scheduler: s1 });
+    const dvTracking1 = Object.assign(new DataView(b1, 20), { scheduler: s1 });
+    b1.resize(1);
+
+    let shadowedResizeCalls = 0;
+    Object.defineProperty(b1, "resize", {
+      configurable: true,
+      value: () => {
+        shadowedResizeCalls += 1;
+        throw new Error("shadowed resize must not be called");
+      },
+    });
+
+    const b2 = makeBuffer();
+    const u8Fixed2 = Object.assign(new Uint8Array(b2, 20, 8), { scheduler: s2 });
+    const u8Tracking2 = Object.assign(new Uint8Array(b2, 20), { scheduler: s2 });
+    const dvFixed2 = Object.assign(new DataView(b2, 20, 8), { scheduler: s2 });
+    const dvTracking2 = Object.assign(new DataView(b2, 20), { scheduler: s2 });
+    b2.resize(1);
+
+    // Scheduler attached to the shrunk backing buffer itself
+    const backedBuf1 = makeBuffer();
+    Object.assign(backedBuf1, { scheduler: s1 });
+    const backedU8Fixed1 = new Uint8Array(backedBuf1, 20, 8);
+    const backedDvTracking1 = new DataView(backedBuf1, 20);
+    backedBuf1.resize(1);
+
+    const backedBuf2 = makeBuffer();
+    Object.assign(backedBuf2, { scheduler: s2 });
+    const backedU8Fixed2 = new Uint8Array(backedBuf2, 20, 8);
+    const backedDvTracking2 = new DataView(backedBuf2, 20);
+    backedBuf2.resize(1);
+
+    const u8FixedKey1 = stableKey({ v: u8Fixed1 });
+    const u8FixedKey1Repeat = stableKey({ v: u8Fixed1 });
+    const u8FixedKey2 = stableKey({ v: u8Fixed2 });
+    const u8TrackingKey1 = stableKey({ v: u8Tracking1 });
+    const u8TrackingKey2 = stableKey({ v: u8Tracking2 });
+    const dvFixedKey1 = stableKey({ v: dvFixed1 });
+    const dvFixedKey2 = stableKey({ v: dvFixed2 });
+    const dvTrackingKey1 = stableKey({ v: dvTracking1 });
+    const dvTrackingKey2 = stableKey({ v: dvTracking2 });
+    const backedU8Key1 = stableKey({ v: backedU8Fixed1 });
+    const backedU8PairKey1 = stableKey({ b: backedBuf1, v: backedU8Fixed1 });
+    const backedU8PairKey2 = stableKey({ b: backedBuf2, v: backedU8Fixed2 });
+    const backedDvKey1 = stableKey({ v: backedDvTracking1 });
+    const backedDvKey2 = stableKey({ v: backedDvTracking2 });
+
+    // Also verify deepClone shares the same canonical helper for non-power-of-two OOB views
+    const cloneBuf = makeBuffer();
+    const cU8Fixed = new Uint8Array(cloneBuf, 20, 8);
+    const cU8Tracking = new Uint8Array(cloneBuf, 20);
+    const cDvFixed = new DataView(cloneBuf, 20, 8);
+    const cDvTracking = new DataView(cloneBuf, 20);
+    cloneBuf.resize(1);
+    const cloned = deepClone({ b: cloneBuf, dvFixed: cDvFixed, dvTracking: cDvTracking, u8Fixed: cU8Fixed, u8Tracking: cU8Tracking });
+    const clonedBeforeLen = cloned.b.byteLength;
+    (cloned.b as ArrayBuffer & { resize(n: number): void }).resize(36);
+
+    return {
+      backedDvDistinct: backedDvKey1 !== backedDvKey2 && backedDvKey1.includes("Scheduler#"),
+      backedU8NonEmpty: backedU8Key1.length > 0,
+      backedU8PairDistinct: backedU8PairKey1 !== backedU8PairKey2 && backedU8PairKey1.includes("Scheduler#"),
+      cloneAfterBounds: {
+        dvFixed: [cloned.dvFixed.byteOffset, cloned.dvFixed.byteLength],
+        dvTracking: [cloned.dvTracking.byteOffset, cloned.dvTracking.byteLength],
+        u8Fixed: [cloned.u8Fixed.byteOffset, cloned.u8Fixed.length],
+        u8Tracking: [cloned.u8Tracking.byteOffset, cloned.u8Tracking.length],
+      },
+      cloneBeforeLen: clonedBeforeLen,
+      dvFixedDistinct: dvFixedKey1 !== dvFixedKey2 && dvFixedKey1.includes("Scheduler#"),
+      dvTrackingDistinct: dvTrackingKey1 !== dvTrackingKey2 && dvTrackingKey1.includes("Scheduler#"),
+      shadowedResizeNotCalled: shadowedResizeCalls === 0,
+      sourceBuffersUnmodified:
+        b1.byteLength === 1 &&
+        b2.byteLength === 1 &&
+        backedBuf1.byteLength === 1 &&
+        cloneBuf.byteLength === 1 &&
+        new Uint8Array(b1)[0] === 42,
+      u8FixedDistinct: u8FixedKey1 !== u8FixedKey2 && u8FixedKey1.includes("Scheduler#"),
+      u8FixedIdempotent: u8FixedKey1 === u8FixedKey1Repeat,
+      u8TrackingDistinct: u8TrackingKey1 !== u8TrackingKey2 && u8TrackingKey1.includes("Scheduler#"),
+    };
+  },
+  spec: ["evidence.clone.stablekey-shrunk-resizable-views"],
+  want: () => ({
+    backedDvDistinct: true,
+    backedU8NonEmpty: true,
+    backedU8PairDistinct: true,
+    cloneAfterBounds: {
+      dvFixed: [20, 8],
+      dvTracking: [20, 16],
+      u8Fixed: [20, 8],
+      u8Tracking: [20, 16],
+    },
+    cloneBeforeLen: 1,
+    dvFixedDistinct: true,
+    dvTrackingDistinct: true,
+    shadowedResizeNotCalled: true,
+    sourceBuffersUnmodified: true,
+    u8FixedDistinct: true,
+    u8FixedIdempotent: true,
+    u8TrackingDistinct: true,
   }),
 });

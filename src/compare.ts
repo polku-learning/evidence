@@ -200,7 +200,7 @@ const isGrowableSharedArrayBuffer = (value: SharedArrayBuffer): boolean => {
   return desc?.get ? Boolean(desc.get.call(value)) : false;
 };
 
-const isViewLengthTracking = (view: ArrayBufferView, sourceBuffer: ArrayBufferLike): boolean => {
+const serializeBufferView = (view: ArrayBufferView, sourceBuffer: ArrayBufferLike): Buffer => {
   const serializer = new Serializer() as Serializer & { _getSharedArrayBufferId?: () => number };
   if (types.isSharedArrayBuffer(sourceBuffer)) {
     serializer._getSharedArrayBufferId = () => 0;
@@ -209,9 +209,70 @@ const isViewLengthTracking = (view: ArrayBufferView, sourceBuffer: ArrayBufferLi
   }
   serializer.writeHeader();
   serializer.writeValue(view);
-  const bytes = serializer.releaseBuffer();
+  return serializer.releaseBuffer();
+};
+
+interface ViewMetadata {
+  readonly byteOffset: number;
+  readonly byteLength: number;
+  readonly length: number | undefined;
+  readonly lengthTracking: boolean;
+}
+
+interface ResizableViewSnapshot extends ViewMetadata {
+  readonly serialized: Buffer;
+}
+
+const isViewLengthTracking = (view: ArrayBufferView, sourceBuffer: ArrayBufferLike): boolean => {
+  const bytes = serializeBufferView(view, sourceBuffer);
   const flags = bytes[bytes.length - 1] ?? 0;
   return (flags & 1) !== 0;
+};
+
+const readInBoundsViewSnapshot = (view: ArrayBufferView, serialized: Buffer): ResizableViewSnapshot => {
+  const dataView = types.isDataView(view);
+  const flags = serialized[serialized.length - 1] ?? 0;
+  return {
+    serialized,
+    byteOffset: readViewIntrinsic<number>(view, "byteOffset"),
+    byteLength: readViewIntrinsic<number>(view, "byteLength"),
+    length: dataView ? undefined : readViewIntrinsic<number>(view, "length"),
+    lengthTracking: (flags & 1) !== 0,
+  };
+};
+
+const inspectResizableArrayBufferView = (
+  view: ArrayBufferView,
+  sourceBuffer: ArrayBuffer
+): ResizableViewSnapshot => {
+  try {
+    return readInBoundsViewSnapshot(view, serializeBufferView(view, sourceBuffer));
+  } catch (err) {
+    const byteLength = readIntrinsic<number>(ArrayBuffer.prototype, "byteLength", sourceBuffer);
+    const maxByteLength = readIntrinsic<number>(ArrayBuffer.prototype, "maxByteLength", sourceBuffer);
+    const resize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resize")?.value as
+      | ((this: ArrayBuffer, newByteLength: number) => void)
+      | undefined;
+    if (byteLength >= maxByteLength || typeof resize !== "function") {
+      throw err;
+    }
+    let probe = byteLength;
+    let lastError: unknown = err;
+    try {
+      while (probe < maxByteLength) {
+        probe = Math.min(maxByteLength, Math.max(16, probe * 2));
+        resize.call(sourceBuffer, probe);
+        try {
+          return readInBoundsViewSnapshot(view, serializeBufferView(view, sourceBuffer));
+        } catch (probeErr) {
+          lastError = probeErr;
+        }
+      }
+    } finally {
+      resize.call(sourceBuffer, byteLength);
+    }
+    throw lastError;
+  }
 };
 
 const cloneResizableArrayBufferView = (
@@ -219,15 +280,32 @@ const cloneResizableArrayBufferView = (
   sourceBuffer: ArrayBuffer,
   targetBuffer: ArrayBuffer
 ): ArrayBufferView => {
-  const serializer = new Serializer();
-  serializer.transferArrayBuffer(0, sourceBuffer);
-  serializer.writeHeader();
-  serializer.writeValue(view);
-  const bytes = serializer.releaseBuffer();
-  const deserializer = new Deserializer(bytes);
-  deserializer.transferArrayBuffer(0, targetBuffer);
-  deserializer.readHeader();
-  return deserializer.readValue() as ArrayBufferView;
+  const snapshot = inspectResizableArrayBufferView(view, sourceBuffer);
+  const deserialize = (): ArrayBufferView => {
+    const deserializer = new Deserializer(snapshot.serialized);
+    deserializer.transferArrayBuffer(0, targetBuffer);
+    deserializer.readHeader();
+    return deserializer.readValue() as ArrayBufferView;
+  };
+  const targetByteLength = readIntrinsic<number>(ArrayBuffer.prototype, "byteLength", targetBuffer);
+  const requiredByteLength = snapshot.lengthTracking
+    ? snapshot.byteOffset
+    : snapshot.byteOffset + snapshot.byteLength;
+  if (requiredByteLength <= targetByteLength) {
+    return deserialize();
+  }
+  const resize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resize")?.value as
+    | ((this: ArrayBuffer, newByteLength: number) => void)
+    | undefined;
+  if (typeof resize !== "function") {
+    return deserialize();
+  }
+  resize.call(targetBuffer, requiredByteLength);
+  try {
+    return deserialize();
+  } finally {
+    resize.call(targetBuffer, targetByteLength);
+  }
 };
 
 const cloneLiveArrayBuffer = (value: ArrayBuffer): ArrayBuffer => {
