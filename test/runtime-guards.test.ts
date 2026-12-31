@@ -1611,6 +1611,141 @@ scenario({
 
 scenario({
   boundary: lifecycleCheckBoundary,
+  name: "propagates async and sync close errors when leaving an opening boundary and resets closing state",
+  run: async () => {
+    const events: string[] = [];
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      let nextId = 0;
+      let resolveOpen1: ((world: { readonly id: number }) => void) | undefined;
+      let resolveOpen2: ((world: { readonly id: number }) => void) | undefined;
+      let rejectClose1: ((err: Error) => void) | undefined;
+      let markClose1Started: (() => void) | undefined;
+      const close1Started = new Promise<void>((resolve) => {
+        markClose1Started = resolve;
+      });
+      let markOpen2Started: (() => void) | undefined;
+      const open2Started = new Promise<void>((resolve) => {
+        markOpen2Started = resolve;
+      });
+
+      const target = mintRuntimeBoundary({
+        close: (world: { readonly id: number }) => {
+          events.push(`close:${world.id}`);
+          if (world.id === 1) {
+            markClose1Started?.();
+            return new Promise<void>((_resolve, reject) => {
+              rejectClose1 = reject;
+            });
+          }
+          if (world.id === 2) {
+            throw new Error("opening-sync-close-boom");
+          }
+          return undefined;
+        },
+        kind: "opening-close-reject",
+        open: () => {
+          nextId += 1;
+          const id = nextId;
+          events.push(`open:${id}`);
+          if (id === 1) {
+            return new Promise<{ readonly id: number }>((resolve) => {
+              resolveOpen1 = resolve;
+            });
+          }
+          if (id === 2) {
+            markOpen2Started?.();
+            return new Promise<{ readonly id: number }>((resolve) => {
+              resolveOpen2 = resolve;
+            });
+          }
+          return Promise.resolve({ id });
+        },
+      });
+
+      const ctrl = getController(target, "opening-close-reject");
+      const lease1 = enterBoundary(ctrl);
+      const lease1StateAtLeave = lease1.span.state;
+      const leaving1 = leaveBoundary(ctrl, lease1).then(
+        () => "ok",
+        (err: unknown) => (err instanceof Error ? err.message : String(err))
+      );
+
+      await Promise.resolve();
+      resolveOpen1?.({ id: 1 });
+      await close1Started;
+
+      const lease2 = enterBoundary(ctrl);
+      await Promise.resolve();
+      const openedBeforeReject = nextId;
+      rejectClose1?.(new Error("opening-async-close-boom"));
+      const leave1Outcome = await leaving1;
+      const closingAfterLeave1 = ctrl.closing !== undefined;
+      const barriersAfterLeave1 = ctrl.closingBarriers.size;
+
+      await open2Started;
+      const lease2StateAtLeave = lease2.span.state;
+      const leaving2 = leaveBoundary(ctrl, lease2).then(
+        () => "ok",
+        (err: unknown) => (err instanceof Error ? err.message : String(err))
+      );
+      resolveOpen2?.({ id: 2 });
+      const leave2Outcome = await leaving2;
+      const closingAfterLeave2 = ctrl.closing !== undefined;
+      const barriersAfterLeave2 = ctrl.closingBarriers.size;
+
+      const lease3 = enterBoundary(ctrl);
+      const w3 = await lease3.ready;
+      await leaveBoundary(ctrl, lease3);
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+
+      return {
+        barriersAfterLeave1,
+        barriersAfterLeave2,
+        closingAfterLeave1,
+        closingAfterLeave2,
+        events,
+        finalBarriers: ctrl.closingBarriers.size,
+        hasClosingAfter: ctrl.closing !== undefined,
+        leave1Outcome,
+        leave2Outcome,
+        lease1StateAtLeave,
+        lease2StateAtLeave,
+        openedBeforeReject,
+        unhandledCount: unhandled.length,
+        w3Id: w3.id,
+      };
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  },
+  spec: ["evidence.runtime.opening-close-reject"],
+  want: () => ({
+    barriersAfterLeave1: 0,
+    barriersAfterLeave2: 0,
+    closingAfterLeave1: false,
+    closingAfterLeave2: false,
+    events: ["open:1", "close:1", "open:2", "close:2", "open:3", "close:3"],
+    finalBarriers: 0,
+    hasClosingAfter: false,
+    leave1Outcome: "opening-async-close-boom",
+    leave2Outcome: "opening-sync-close-boom",
+    lease1StateAtLeave: "opening",
+    lease2StateAtLeave: "opening",
+    openedBeforeReject: 1,
+    unhandledCount: 0,
+    w3Id: 3,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
   name: "skips abandoned span 2 and opens span 3 directly after span 1 closes", 
   run: async () => {
     const events: string[] = [];
