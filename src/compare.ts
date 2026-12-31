@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { inspect, isDeepStrictEqual, types } from "node:util";
 import { Deserializer, Serializer } from "node:v8";
 import * as fc from "fast-check";
@@ -83,34 +84,112 @@ const hasObservedElement = (arr: readonly unknown[]): boolean => {
 
 const containsNestedThenable = (root: unknown): boolean => {
   const seen = new WeakSet<object>();
-  const contains = (value: unknown): boolean => {
-    if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
-    if (seen.has(value)) return false;
+  let found = false;
+  const walk = (value: unknown): void => {
+    if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
+    if (seen.has(value)) return;
     seen.add(value);
     // The caller has already checked the root then method; do not read it again.
-    if (value !== root && getThenMethod(value) !== undefined) return true;
+    if (value !== root) {
+      const then = getThenMethod(value);
+      if (then !== undefined) {
+        found = true;
+        suppressRejectionWithThen(value, then);
+      }
+    }
     if (types.isMap(value)) {
       for (const [k, v] of Map.prototype.entries.call(value)) {
-        if (contains(k) || contains(v)) return true;
+        walk(k);
+        walk(v);
       }
     } else if (types.isSet(value)) {
       for (const item of Set.prototype.values.call(value)) {
-        if (contains(item)) return true;
+        walk(item);
       }
     }
     for (const key of Reflect.ownKeys(value)) {
       const desc = Object.getOwnPropertyDescriptor(value, key);
-      if (desc && "value" in desc && contains(desc.value)) return true;
+      if (desc && "value" in desc) walk(desc.value);
     }
-    return false;
   };
-  return contains(root);
+  walk(root);
+  return found;
 };
 
-const assertValidEvidenceShape = (v: unknown, phase: "run" | "want"): void => {
-  if (containsNestedThenable(v)) {
-    throw new SyncOnlyError(phase === "want" ? "want() must be synchronous" : "run() must be synchronous");
+const getNonGetterThenMethod = (
+  v: unknown
+): ((...args: unknown[]) => unknown) | undefined => {
+  if ((typeof v !== "object" && typeof v !== "function") || v === null) {
+    return undefined;
   }
+  try {
+    let cur: object | null = v;
+    while (cur !== null) {
+      const desc = Object.getOwnPropertyDescriptor(cur, "then");
+      if (desc !== undefined) {
+        return "value" in desc && typeof desc.value === "function"
+          ? (desc.value as (...args: unknown[]) => unknown)
+          : undefined;
+      }
+      cur = Object.getPrototypeOf(cur) as object | null;
+    }
+  } catch {
+    // Ignore proxy trap errors during best-effort suppression.
+  }
+  return undefined;
+};
+
+const suppressKnownThenables = (root: unknown, alreadySuppressed?: WeakSet<object>): void => {
+  const seen = new WeakSet<object>();
+  const walk = (value: unknown): void => {
+    if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
+    if (seen.has(value)) return;
+    seen.add(value);
+    if (!alreadySuppressed?.has(value)) {
+      const then = getNonGetterThenMethod(value);
+      if (then !== undefined) {
+        suppressRejectionWithThen(value, then);
+      } else if (types.isPromise(value)) {
+        suppressRejectionWithThen(value, Promise.prototype.then as (...args: unknown[]) => unknown);
+      }
+    }
+    try {
+      if (types.isMap(value)) {
+        for (const [k, v] of Map.prototype.entries.call(value)) {
+          walk(k);
+          walk(v);
+        }
+      } else if (types.isSet(value)) {
+        for (const item of Set.prototype.values.call(value)) {
+          walk(item);
+        }
+      }
+      for (const key of Reflect.ownKeys(value)) {
+        const desc = Object.getOwnPropertyDescriptor(value, key);
+        if (desc && "value" in desc) walk(desc.value);
+      }
+    } catch {
+      // Ignore proxy trap errors during best-effort suppression.
+    }
+  };
+  walk(root);
+};
+
+export const assertSyncWantValue = (v: unknown): unknown => {
+  let observed: ObservedEvidence;
+  try {
+    observed = observeEvidence(v);
+  } catch (err) {
+    suppressKnownThenables(v);
+    throw err;
+  }
+  if (observed.isThenable || observed.hasNestedThenable) {
+    throw new SyncOnlyError("want() must be synchronous");
+  }
+  return observed.value;
+};
+
+const assertValidNonThenableShape = (v: unknown, phase: "run" | "want"): void => {
   if (containsOpaqueInstance(v)) throw new Error(phase === "run" ? MISSING_RUN_EVIDENCE : MISSING_WANT_EVIDENCE);
   const msg = phase === "run" ? MISSING_RUN_EVIDENCE : MISSING_WANT_EVIDENCE;
   if (
@@ -126,15 +205,30 @@ const assertValidEvidenceShape = (v: unknown, phase: "run" | "want"): void => {
   }
 };
 
-export const assertValidEvidence = (v: unknown, phase: "run" | "want"): void => {
-  const then = getThenMethod(v);
-  if (then !== undefined) {
-    suppressRejectionWithThen(v, then);
-    throw new SyncOnlyError(
-      phase === "want" ? "want() must be synchronous" : "run() must be synchronous"
-    );
+const assertValidEvidenceShape = (v: unknown, phase: "run" | "want"): void => {
+  if (containsNestedThenable(v)) {
+    throw new SyncOnlyError(phase === "want" ? "want() must be synchronous" : "run() must be synchronous");
   }
-  assertValidEvidenceShape(v, phase);
+  assertValidNonThenableShape(v, phase);
+};
+
+export const assertValidEvidence = (v: unknown, phase: "run" | "want"): void => {
+  try {
+    const then = getThenMethod(v);
+    if (then !== undefined) {
+      suppressRejectionWithThen(v, then);
+      suppressKnownThenables(v, new WeakSet([v as object]));
+      throw new SyncOnlyError(
+        phase === "want" ? "want() must be synchronous" : "run() must be synchronous"
+      );
+    }
+    assertValidEvidenceShape(v, phase);
+  } catch (err) {
+    if (!(err instanceof SyncOnlyError)) {
+      suppressKnownThenables(v);
+    }
+    throw err;
+  }
 };
 
 const show = (v: unknown): string => inspect(v, { compact: false, depth: null, sorted: true });
@@ -181,7 +275,17 @@ const isResizableArrayBuffer = (value: ArrayBuffer): boolean => {
 
 const isDetachedArrayBuffer = (value: ArrayBuffer): boolean => {
   const desc = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "detached");
-  return desc?.get ? Boolean(desc.get.call(value)) : false;
+  if (desc?.get) return Boolean(desc.get.call(value));
+  try {
+    new Uint8Array(value);
+    return false;
+  } catch {
+    return true;
+  }
+};
+
+const detachArrayBuffer = (buffer: ArrayBuffer): void => {
+  structuredClone(buffer, { transfer: [buffer] });
 };
 
 const isGrowableSharedArrayBuffer = (value: SharedArrayBuffer): boolean => {
@@ -189,7 +293,7 @@ const isGrowableSharedArrayBuffer = (value: SharedArrayBuffer): boolean => {
   return desc?.get ? Boolean(desc.get.call(value)) : false;
 };
 
-const isViewLengthTracking = (view: ArrayBufferView, sourceBuffer: ArrayBufferLike): boolean => {
+const serializeBufferView = (view: ArrayBufferView, sourceBuffer: ArrayBufferLike): Buffer => {
   const serializer = new Serializer() as Serializer & { _getSharedArrayBufferId?: () => number };
   if (types.isSharedArrayBuffer(sourceBuffer)) {
     serializer._getSharedArrayBufferId = () => 0;
@@ -198,9 +302,86 @@ const isViewLengthTracking = (view: ArrayBufferView, sourceBuffer: ArrayBufferLi
   }
   serializer.writeHeader();
   serializer.writeValue(view);
-  const bytes = serializer.releaseBuffer();
+  return serializer.releaseBuffer();
+};
+
+interface ViewMetadata {
+  readonly byteOffset: number;
+  readonly byteLength: number;
+  readonly length: number | undefined;
+  readonly lengthTracking: boolean;
+}
+
+interface ResizableViewSnapshot extends ViewMetadata {
+  readonly serialized: Buffer;
+}
+
+const isViewLengthTracking = (view: ArrayBufferView, sourceBuffer: ArrayBufferLike): boolean => {
+  const bytes = serializeBufferView(view, sourceBuffer);
   const flags = bytes[bytes.length - 1] ?? 0;
   return (flags & 1) !== 0;
+};
+
+const readInBoundsViewSnapshot = (view: ArrayBufferView, serialized: Buffer): ResizableViewSnapshot => {
+  const dataView = types.isDataView(view);
+  const flags = serialized[serialized.length - 1] ?? 0;
+  return {
+    serialized,
+    byteOffset: readViewIntrinsic<number>(view, "byteOffset"),
+    byteLength: readViewIntrinsic<number>(view, "byteLength"),
+    length: dataView ? undefined : readViewIntrinsic<number>(view, "length"),
+    lengthTracking: (flags & 1) !== 0,
+  };
+};
+
+const inspectResizableArrayBufferView = (
+  view: ArrayBufferView,
+  sourceBuffer: ArrayBuffer
+): ResizableViewSnapshot => {
+  try {
+    return readInBoundsViewSnapshot(view, serializeBufferView(view, sourceBuffer));
+  } catch (err) {
+    const byteLength = readIntrinsic<number>(ArrayBuffer.prototype, "byteLength", sourceBuffer);
+    const maxByteLength = readIntrinsic<number>(ArrayBuffer.prototype, "maxByteLength", sourceBuffer);
+    const resize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resize")?.value as
+      | ((this: ArrayBuffer, newByteLength: number) => void)
+      | undefined;
+    if (byteLength >= maxByteLength || typeof resize !== "function") {
+      throw err;
+    }
+    let probe = byteLength;
+    let lastError: unknown = err;
+    try {
+      while (probe < maxByteLength) {
+        probe = Math.min(maxByteLength, Math.max(16, probe * 2));
+        resize.call(sourceBuffer, probe);
+        try {
+          return readInBoundsViewSnapshot(view, serializeBufferView(view, sourceBuffer));
+        } catch (probeErr) {
+          lastError = probeErr;
+        }
+      }
+    } finally {
+      resize.call(sourceBuffer, byteLength);
+    }
+    throw lastError;
+  }
+};
+
+const readViewMetadata = (view: ArrayBufferView, sourceBuffer: ArrayBufferLike): ViewMetadata => {
+  if (types.isArrayBuffer(sourceBuffer) && isResizableArrayBuffer(sourceBuffer)) {
+    return inspectResizableArrayBufferView(view, sourceBuffer);
+  }
+  const dataView = types.isDataView(view);
+  return {
+    byteOffset: readViewIntrinsic<number>(view, "byteOffset"),
+    byteLength: readViewIntrinsic<number>(view, "byteLength"),
+    length: dataView ? undefined : readViewIntrinsic<number>(view, "length"),
+    lengthTracking:
+      types.isSharedArrayBuffer(sourceBuffer) &&
+      isGrowableSharedArrayBuffer(sourceBuffer) &&
+      isViewLengthTracking(view, sourceBuffer),
+  };
 };
 
 const cloneResizableArrayBufferView = (
@@ -208,15 +389,109 @@ const cloneResizableArrayBufferView = (
   sourceBuffer: ArrayBuffer,
   targetBuffer: ArrayBuffer
 ): ArrayBufferView => {
-  const serializer = new Serializer();
-  serializer.transferArrayBuffer(0, sourceBuffer);
-  serializer.writeHeader();
-  serializer.writeValue(view);
-  const bytes = serializer.releaseBuffer();
-  const deserializer = new Deserializer(bytes);
-  deserializer.transferArrayBuffer(0, targetBuffer);
-  deserializer.readHeader();
-  return deserializer.readValue() as ArrayBufferView;
+  const snapshot = inspectResizableArrayBufferView(view, sourceBuffer);
+  const deserialize = (): ArrayBufferView => {
+    const deserializer = new Deserializer(snapshot.serialized);
+    deserializer.transferArrayBuffer(0, targetBuffer);
+    deserializer.readHeader();
+    return deserializer.readValue() as ArrayBufferView;
+  };
+  const targetByteLength = readIntrinsic<number>(ArrayBuffer.prototype, "byteLength", targetBuffer);
+  const requiredByteLength = snapshot.lengthTracking
+    ? snapshot.byteOffset
+    : snapshot.byteOffset + snapshot.byteLength;
+  if (requiredByteLength <= targetByteLength) {
+    return deserialize();
+  }
+  const resize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resize")?.value as
+    | ((this: ArrayBuffer, newByteLength: number) => void)
+    | undefined;
+  if (typeof resize !== "function") {
+    return deserialize();
+  }
+  resize.call(targetBuffer, requiredByteLength);
+  try {
+    return deserialize();
+  } finally {
+    resize.call(targetBuffer, targetByteLength);
+  }
+};
+
+const cloneLiveArrayBuffer = (value: ArrayBuffer): ArrayBuffer => {
+  const byteLength = readIntrinsic<number>(ArrayBuffer.prototype, "byteLength", value);
+  const ArrayBufferCtor = ArrayBuffer as new (
+    byteLength: number,
+    options?: { readonly maxByteLength?: number }
+  ) => ArrayBuffer;
+  const copy = isResizableArrayBuffer(value)
+    ? new ArrayBufferCtor(byteLength, { maxByteLength: readIntrinsic<number>(ArrayBuffer.prototype, "maxByteLength", value) })
+    : new ArrayBuffer(byteLength);
+  new Uint8Array(copy).set(new Uint8Array(value, 0, byteLength));
+  return copy;
+};
+
+const cloneSharedArrayBuffer = (value: SharedArrayBuffer): SharedArrayBuffer => {
+  const byteLength = readIntrinsic<number>(SharedArrayBuffer.prototype, "byteLength", value);
+  const SharedArrayBufferCtor = SharedArrayBuffer as new (
+    byteLength: number,
+    options?: { readonly maxByteLength?: number }
+  ) => SharedArrayBuffer;
+  const copy = isGrowableSharedArrayBuffer(value)
+    ? new SharedArrayBufferCtor(byteLength, { maxByteLength: readIntrinsic<number>(SharedArrayBuffer.prototype, "maxByteLength", value) })
+    : new SharedArrayBuffer(byteLength);
+  new Uint8Array(copy).set(new Uint8Array(value, 0, byteLength));
+  return copy;
+};
+
+const cloneLiveArrayBufferView = (
+  value: ArrayBufferView,
+  sourceBuffer: ArrayBufferLike,
+  bufferCopy: ArrayBufferLike
+): ArrayBufferView => {
+  if (types.isArrayBuffer(sourceBuffer) && isResizableArrayBuffer(sourceBuffer)) {
+    return cloneResizableArrayBufferView(value, sourceBuffer, bufferCopy as ArrayBuffer);
+  }
+  const dataView = types.isDataView(value);
+  const intrinsic = <R>(key: PropertyKey): R => readViewIntrinsic<R>(value, key);
+  const byteOffset = intrinsic<number>("byteOffset");
+  const lengthTracking =
+    types.isSharedArrayBuffer(sourceBuffer) &&
+    isGrowableSharedArrayBuffer(sourceBuffer) &&
+    isViewLengthTracking(value, sourceBuffer);
+  if (dataView) {
+    return lengthTracking
+      ? new DataView(bufferCopy, byteOffset)
+      : new DataView(bufferCopy, byteOffset, intrinsic<number>("byteLength"));
+  }
+  const tag = intrinsic<unknown>(Symbol.toStringTag);
+  const nativeConstructor: unknown = typeof tag === "string" ? Reflect.get(globalThis, tag) : undefined;
+  if (typeof nativeConstructor !== "function") {
+    throw new TypeError("Cannot clone typed array without its native constructor");
+  }
+  const TypedArray = nativeConstructor as new (
+    buffer: ArrayBufferLike,
+    byteOffset: number,
+    length?: number
+  ) => ArrayBufferView;
+  return lengthTracking
+    ? new TypedArray(bufferCopy, byteOffset)
+    : new TypedArray(bufferCopy, byteOffset, intrinsic<number>("length"));
+};
+
+const createDetachedViewShadow = (
+  value: ArrayBufferView,
+  liveZeroBuffer: ArrayBuffer
+): ArrayBufferView => {
+  if (types.isDataView(value)) {
+    return new DataView(liveZeroBuffer);
+  }
+  const tag = readViewIntrinsic<unknown>(value, Symbol.toStringTag);
+  const nativeConstructor: unknown = typeof tag === "string" ? Reflect.get(globalThis, tag) : undefined;
+  if (typeof nativeConstructor !== "function") {
+    throw new TypeError("Cannot clone typed array without its native constructor");
+  }
+  const TypedArray = nativeConstructor as new (buffer: ArrayBufferLike) => ArrayBufferView;
+  return new TypedArray(liveZeroBuffer);
 };
 
 const cloneBoxedPrimitive = (value: object): { readonly baseProto: object; readonly copy: object } | undefined => {
@@ -300,12 +575,10 @@ const getSchedulerId = (scheduler: object): number => {
   return id;
 };
 
-const createSchedulerSentinel = (scheduler: object): object => {
-  const label = `Scheduler#${getSchedulerId(scheduler)}`;
-  return {
-    [inspect.custom]: () => label,
-  };
-};
+const SCHEDULER_SENTINEL_TOKEN = randomBytes(8).toString("hex");
+
+const createSchedulerSentinel = (scheduler: object): symbol =>
+  Symbol(`Scheduler#${getSchedulerId(scheduler)}:${SCHEDULER_SENTINEL_TOKEN}`);
 
 const forEachObjectChild = (obj: object, visit: (child: object) => void): void => {
   if (types.isMap(obj)) {
@@ -317,6 +590,9 @@ const forEachObjectChild = (obj: object, visit: (child: object) => void): void =
     for (const item of Set.prototype.values.call(obj)) {
       if (typeof item === "object" && item !== null) visit(item);
     }
+  } else if (ArrayBuffer.isView(obj)) {
+    const buffer = readViewIntrinsic<ArrayBufferLike>(obj, "buffer");
+    if (typeof buffer === "object" && buffer !== null) visit(buffer);
   }
   for (const key of Reflect.ownKeys(obj)) {
     const desc = Object.getOwnPropertyDescriptor(obj, key);
@@ -399,7 +675,8 @@ const collectSchedulerAncestors = (root: object): Set<object> => {
 const shadowValue = (
   value: unknown,
   ancestors: ReadonlySet<object>,
-  seen: WeakMap<object, object>
+  seen: WeakMap<object, unknown>,
+  detachedBuffers: ArrayBuffer[]
 ): unknown => {
   if (value === null || typeof value !== "object") return value;
   const cached = seen.get(value);
@@ -413,7 +690,7 @@ const shadowValue = (
 
   if (!ancestors.has(value)) return value;
 
-  const transform = (v: unknown): unknown => shadowValue(v, ancestors, seen);
+  const transform = (v: unknown): unknown => shadowValue(v, ancestors, seen, detachedBuffers);
 
   if (Array.isArray(value)) {
     const shadow: unknown[] = new Array(value.length);
@@ -456,6 +733,67 @@ const shadowValue = (
   if (types.isRegExp(value)) {
     const shadow = new RegExp(readRegExpSource(value), readRegExpFlags(value));
     restorePrototype(value, shadow, RegExp.prototype);
+    seen.set(value, shadow);
+    copyOwnProperties(value, shadow, transform);
+    return shadow;
+  }
+
+  if (types.isArrayBuffer(value)) {
+    const detached = isDetachedArrayBuffer(value);
+    const shadow = detached ? new ArrayBuffer(0) : cloneLiveArrayBuffer(value);
+    if (detached) detachedBuffers.push(shadow);
+    restorePrototype(value, shadow, ArrayBuffer.prototype);
+    seen.set(value, shadow);
+    copyOwnProperties(value, shadow, transform);
+    return shadow;
+  }
+
+  if (types.isSharedArrayBuffer(value)) {
+    const shadow = cloneSharedArrayBuffer(value);
+    restorePrototype(value, shadow, SharedArrayBuffer.prototype);
+    seen.set(value, shadow);
+    copyOwnProperties(value, shadow, transform);
+    return shadow;
+  }
+
+  if (ArrayBuffer.isView(value)) {
+    const sourceBuffer = readViewIntrinsic<ArrayBufferLike>(value, "buffer");
+    const detached = types.isArrayBuffer(sourceBuffer) && isDetachedArrayBuffer(sourceBuffer);
+    let bufferShadow: ArrayBufferLike;
+    if (detached) {
+      if (ancestors.has(sourceBuffer)) {
+        const shadowed = shadowValue(sourceBuffer, ancestors, seen, detachedBuffers);
+        bufferShadow = types.isArrayBuffer(shadowed) ? shadowed : new ArrayBuffer(0);
+        if (bufferShadow !== shadowed) detachedBuffers.push(bufferShadow);
+      } else {
+        const cachedBuffer = seen.get(sourceBuffer);
+        if (types.isArrayBuffer(cachedBuffer)) {
+          bufferShadow = cachedBuffer;
+        } else {
+          const tmpBuffer = new ArrayBuffer(0);
+          detachedBuffers.push(tmpBuffer);
+          restorePrototype(sourceBuffer, tmpBuffer, ArrayBuffer.prototype);
+          seen.set(sourceBuffer, tmpBuffer);
+          copyOwnProperties(sourceBuffer, tmpBuffer, transform);
+          bufferShadow = tmpBuffer;
+        }
+      }
+    } else {
+      const shadowed = shadowValue(sourceBuffer, ancestors, seen, detachedBuffers);
+      if (types.isArrayBuffer(shadowed) || types.isSharedArrayBuffer(shadowed)) {
+        bufferShadow = shadowed;
+      } else {
+        bufferShadow = types.isSharedArrayBuffer(sourceBuffer)
+          ? cloneSharedArrayBuffer(sourceBuffer)
+          : cloneLiveArrayBuffer(sourceBuffer);
+      }
+    }
+    const cachedAfterBuffer = seen.get(value);
+    if (cachedAfterBuffer !== undefined) return cachedAfterBuffer;
+    const shadow = detached
+      ? createDetachedViewShadow(value, bufferShadow as ArrayBuffer)
+      : cloneLiveArrayBufferView(value, sourceBuffer, bufferShadow);
+    restorePrototype(value, shadow, Object.getPrototypeOf(shadow) as object);
     seen.set(value, shadow);
     copyOwnProperties(value, shadow, transform);
     return shadow;
@@ -520,8 +858,15 @@ export const stableKey = (v: unknown): string => {
     return `Scheduler#${getSchedulerId(v)}`;
   }
   const hasScheduler = typeof v === "object" && v !== null && hasNestedScheduler(v);
-  const target = hasScheduler ? shadowValue(v, collectSchedulerAncestors(v), new WeakMap<object, object>()) : v;
-  return inspect(target, { compact: true, customInspect: hasScheduler, depth: null, maxArrayLength: Infinity, maxStringLength: Infinity, sorted: true });
+  let target: unknown = v;
+  if (hasScheduler) {
+    const detachedBuffers: ArrayBuffer[] = [];
+    target = shadowValue(v, collectSchedulerAncestors(v), new WeakMap<object, unknown>(), detachedBuffers);
+    for (const buffer of detachedBuffers) {
+      detachArrayBuffer(buffer);
+    }
+  }
+  return inspect(target, { compact: true, customInspect: false, depth: null, maxArrayLength: Infinity, maxStringLength: Infinity, sorted: true });
 };
 
 const enterPair = (
@@ -598,74 +943,205 @@ const collectDiffs = (
   out.push(`  ${path}: expected ${inline(expected)}, received ${inline(actual)}`);
 };
 
-const materializeObserved = (root: unknown): unknown => {
+interface ObservedEvidence {
+  readonly value: unknown;
+  readonly isThenable: boolean;
+  readonly hasNestedThenable: boolean;
+}
+
+const observeEvidence = (root: unknown): ObservedEvidence => {
   const seen = new WeakMap<object, unknown>();
+  const suppressed = new WeakSet<object>();
+  let isThenable = false;
+  let hasNestedThenable = false;
+
+  const isAsyncInvalid = (): boolean => isThenable || hasNestedThenable;
+
+  const markThenable = (value: object, then: (...args: unknown[]) => unknown): void => {
+    if (value === root) {
+      isThenable = true;
+    } else {
+      hasNestedThenable = true;
+    }
+    if (!suppressed.has(value)) {
+      suppressed.add(value);
+      suppressRejectionWithThen(value, then);
+    }
+  };
+
+  type ThenInspection =
+    | { readonly isThenable: true }
+    | { readonly isThenable: false; readonly hasOwnThen: boolean; readonly ownThenRaw: unknown };
+
+  const inspectOwnOrInheritedThen = (value: object): ThenInspection => {
+    if (Object.hasOwn(value, "then")) {
+      const desc = Object.getOwnPropertyDescriptor(value, "then");
+      const raw = desc
+        ? "value" in desc
+          ? desc.value
+          : desc.get
+            ? desc.get.call(value)
+            : undefined
+        : undefined;
+      if (typeof raw === "function") {
+        markThenable(value, raw as (...args: unknown[]) => unknown);
+        return { isThenable: true };
+      }
+      return { hasOwnThen: true, isThenable: false, ownThenRaw: raw };
+    }
+    if ("then" in value) {
+      const then = (value as { then?: unknown }).then;
+      if (typeof then === "function") {
+        markThenable(value, then as (...args: unknown[]) => unknown);
+        return { isThenable: true };
+      }
+    }
+    return { hasOwnThen: false, isThenable: false, ownThenRaw: undefined };
+  };
+
+  const materializeOwnProps = (
+    value: object,
+    copy: object,
+    skipLength: boolean,
+    thenInfo: { readonly hasOwnThen: boolean; readonly ownThenRaw: unknown }
+  ): void => {
+    for (const key of Reflect.ownKeys(value)) {
+      if (isAsyncInvalid()) return;
+      if (skipLength && key === "length") continue;
+      const desc = Object.getOwnPropertyDescriptor(value, key);
+      if (!desc || (!("value" in desc) && !desc.enumerable)) continue;
+      const raw =
+        key === "then" && thenInfo.hasOwnThen
+          ? thenInfo.ownThenRaw
+          : "value" in desc
+            ? desc.value
+            : desc.get
+              ? desc.get.call(value)
+              : undefined;
+      const observed = walk(raw);
+      if (isAsyncInvalid()) return;
+      Object.defineProperty(copy, key, {
+        configurable: desc.configurable!,
+        enumerable: desc.enumerable!,
+        value: observed,
+        writable: "value" in desc ? desc.writable! : true,
+      });
+    }
+  };
+
   const walk = (value: unknown): unknown => {
-    if (value === null || typeof value !== "object") return value;
+    if (isAsyncInvalid()) return value;
+    if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
     if (seen.has(value)) return seen.get(value);
+    if (typeof value === "function") {
+      seen.set(value, value);
+      const then = getThenMethod(value);
+      if (then !== undefined) {
+        markThenable(value, then);
+        return value;
+      }
+      for (const key of Reflect.ownKeys(value)) {
+        if (isAsyncInvalid()) return value;
+        const desc = Object.getOwnPropertyDescriptor(value, key);
+        if (desc && "value" in desc) walk(desc.value);
+      }
+      return value;
+    }
     if (Array.isArray(value)) {
       const copy: unknown[] = new Array(value.length);
       restorePrototype(value, copy, Array.prototype);
       seen.set(value, copy);
-      for (const key of Reflect.ownKeys(value)) {
-        if (key === "length") continue;
-        const desc = Object.getOwnPropertyDescriptor(value, key);
-        if (!desc || (!("value" in desc) && !desc.enumerable)) continue;
-        const observed = "value" in desc ? walk(desc.value) : desc.get ? walk(desc.get.call(value)) : undefined;
-        Object.defineProperty(copy, key, { configurable: desc.configurable!, enumerable: desc.enumerable!, value: observed, writable: "value" in desc ? desc.writable! : true });
-      }
+      const thenInfo = inspectOwnOrInheritedThen(value);
+      if (thenInfo.isThenable) return copy;
+      materializeOwnProps(value, copy, true, thenInfo);
       return copy;
     }
     if (types.isMap(value)) {
       const copy = new Map<unknown, unknown>();
       restorePrototype(value, copy, Map.prototype);
       seen.set(value, copy);
-      for (const [k, v] of Map.prototype.entries.call(value)) Map.prototype.set.call(copy, walk(k), walk(v));
-      for (const key of Reflect.ownKeys(value)) {
-        const desc = Object.getOwnPropertyDescriptor(value, key);
-        if (!desc || (!("value" in desc) && !desc.enumerable)) continue;
-        const observed = "value" in desc ? walk(desc.value) : desc.get ? walk(desc.get.call(value)) : undefined;
-        Object.defineProperty(copy, key, { configurable: desc.configurable!, enumerable: desc.enumerable!, value: observed, writable: "value" in desc ? desc.writable! : true });
+      const thenInfo = inspectOwnOrInheritedThen(value);
+      if (thenInfo.isThenable) return copy;
+      for (const [k, v] of Map.prototype.entries.call(value)) {
+        const ok = walk(k);
+        if (isAsyncInvalid()) return copy;
+        const ov = walk(v);
+        if (isAsyncInvalid()) return copy;
+        Map.prototype.set.call(copy, ok, ov);
       }
+      materializeOwnProps(value, copy, false, thenInfo);
       return copy;
     }
     if (types.isSet(value)) {
       const copy = new Set<unknown>();
       restorePrototype(value, copy, Set.prototype);
       seen.set(value, copy);
-      for (const item of Set.prototype.values.call(value)) Set.prototype.add.call(copy, walk(item));
-      for (const key of Reflect.ownKeys(value)) {
-        const desc = Object.getOwnPropertyDescriptor(value, key);
-        if (!desc || (!("value" in desc) && !desc.enumerable)) continue;
-        const observed = "value" in desc ? walk(desc.value) : desc.get ? walk(desc.get.call(value)) : undefined;
-        Object.defineProperty(copy, key, { configurable: desc.configurable!, enumerable: desc.enumerable!, value: observed, writable: "value" in desc ? desc.writable! : true });
+      const thenInfo = inspectOwnOrInheritedThen(value);
+      if (thenInfo.isThenable) return copy;
+      for (const item of Set.prototype.values.call(value)) {
+        const oi = walk(item);
+        if (isAsyncInvalid()) return copy;
+        Set.prototype.add.call(copy, oi);
       }
+      materializeOwnProps(value, copy, false, thenInfo);
       return copy;
     }
-    if (!isPlainObject(value)) return value;
+    if (!isPlainObject(value)) {
+      seen.set(value, value);
+      const then = getThenMethod(value);
+      if (then !== undefined) {
+        markThenable(value, then);
+        return value;
+      }
+      for (const key of Reflect.ownKeys(value)) {
+        if (isAsyncInvalid()) return value;
+        const desc = Object.getOwnPropertyDescriptor(value, key);
+        if (desc && "value" in desc) walk(desc.value);
+      }
+      return value;
+    }
     const copy = Object.create(Object.getPrototypeOf(value) as object | null) as Record<PropertyKey, unknown>;
     seen.set(value, copy);
-    for (const key of Reflect.ownKeys(value)) {
-      const desc = Object.getOwnPropertyDescriptor(value, key);
-      if (!desc || (!("value" in desc) && !desc.enumerable)) continue;
-      const observed = "value" in desc ? walk(desc.value) : desc.get ? walk(desc.get.call(value)) : undefined;
-      Object.defineProperty(copy, key, { configurable: desc.configurable!, enumerable: desc.enumerable!, value: observed, writable: "value" in desc ? desc.writable! : true });
-    }
+    const thenInfo = inspectOwnOrInheritedThen(value);
+    if (thenInfo.isThenable) return copy;
+    materializeOwnProps(value, copy, false, thenInfo);
     return copy;
   };
-  return walk(root);
+
+  const value = walk(root);
+  if (isAsyncInvalid()) {
+    suppressKnownThenables(root, suppressed);
+  }
+  return { hasNestedThenable, isThenable, value };
 };
 
 export const assertEvidenceEqual = (actual: unknown, expected: unknown, input?: unknown): void => {
-  const materializedActual = materializeObserved(actual);
-  const materializedExpected = materializeObserved(expected);
-  const expectedThen = getThenMethod(materializedExpected);
-  if (expectedThen !== undefined) suppressRejectionWithThen(materializedExpected, expectedThen);
-  assertValidEvidence(materializedActual, "run");
-  if (expectedThen !== undefined) {
+  let actualObserved: ObservedEvidence;
+  try {
+    actualObserved = observeEvidence(actual);
+  } catch (err) {
+    suppressKnownThenables(actual);
+    suppressKnownThenables(expected);
+    throw err;
+  }
+  if (actualObserved.isThenable || actualObserved.hasNestedThenable) {
+    suppressKnownThenables(expected);
+    throw new SyncOnlyError("run() must be synchronous");
+  }
+  let expectedObserved: ObservedEvidence;
+  try {
+    expectedObserved = observeEvidence(expected);
+  } catch (err) {
+    suppressKnownThenables(expected);
+    throw err;
+  }
+  assertValidNonThenableShape(actualObserved.value, "run");
+  if (expectedObserved.isThenable || expectedObserved.hasNestedThenable) {
     throw new SyncOnlyError("want() must be synchronous");
   }
-  assertValidEvidenceShape(materializedExpected, "want");
+  assertValidNonThenableShape(expectedObserved.value, "want");
+  const materializedActual = actualObserved.value;
+  const materializedExpected = expectedObserved.value;
   if (isDeepStrictEqual(materializedActual, materializedExpected)) return;
   const diffs: string[] = [];
   collectDiffs(materializedActual, materializedExpected, "$", diffs);
@@ -763,15 +1239,7 @@ const cloneValue = <T>(
     if (isDetachedArrayBuffer(value)) {
       throw new TypeError("Cannot clone a detached ArrayBuffer");
     }
-    const byteLength = readIntrinsic<number>(ArrayBuffer.prototype, "byteLength", value);
-    const ArrayBufferCtor = ArrayBuffer as new (
-      byteLength: number,
-      options?: { readonly maxByteLength?: number }
-    ) => ArrayBuffer;
-    const copy = isResizableArrayBuffer(value)
-      ? new ArrayBufferCtor(byteLength, { maxByteLength: readIntrinsic<number>(ArrayBuffer.prototype, "maxByteLength", value) })
-      : new ArrayBuffer(byteLength);
-    new Uint8Array(copy).set(new Uint8Array(value, 0, byteLength));
+    const copy = cloneLiveArrayBuffer(value);
     restorePrototype(value, copy, ArrayBuffer.prototype);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
@@ -780,15 +1248,7 @@ const cloneValue = <T>(
   }
 
   if (types.isSharedArrayBuffer(value)) {
-    const byteLength = readIntrinsic<number>(SharedArrayBuffer.prototype, "byteLength", value);
-    const SharedArrayBufferCtor = SharedArrayBuffer as new (
-      byteLength: number,
-      options?: { readonly maxByteLength?: number }
-    ) => SharedArrayBuffer;
-    const copy = isGrowableSharedArrayBuffer(value)
-      ? new SharedArrayBufferCtor(byteLength, { maxByteLength: readIntrinsic<number>(SharedArrayBuffer.prototype, "maxByteLength", value) })
-      : new SharedArrayBuffer(byteLength);
-    new Uint8Array(copy).set(new Uint8Array(value, 0, byteLength));
+    const copy = cloneSharedArrayBuffer(value);
     restorePrototype(value, copy, SharedArrayBuffer.prototype);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
@@ -797,45 +1257,10 @@ const cloneValue = <T>(
   }
 
   if (ArrayBuffer.isView(value)) {
-    const dataView = types.isDataView(value);
-    const intrinsic = <R>(key: PropertyKey): R => readViewIntrinsic<R>(value, key);
-    const sourceBuffer = intrinsic<ArrayBufferLike>("buffer");
+    const sourceBuffer = readViewIntrinsic<ArrayBufferLike>(value, "buffer");
     const bufferCopy = cloneValue(sourceBuffer, seen, preserveReplayables, urlOwners);
     if (seen.has(value)) return seen.get(value) as T;
-    if (types.isArrayBuffer(sourceBuffer) && isResizableArrayBuffer(sourceBuffer)) {
-      const copy = cloneResizableArrayBufferView(value, sourceBuffer, bufferCopy as ArrayBuffer);
-      restorePrototype(value, copy, Object.getPrototypeOf(copy) as object);
-      seen.set(value, copy);
-      copyOwnProperties(value, copy, cloneChild);
-      preserveIntegrity(value, copy);
-      return copy as unknown as T;
-    }
-    const byteOffset = intrinsic<number>("byteOffset");
-    const lengthTracking =
-      types.isSharedArrayBuffer(sourceBuffer) &&
-      isGrowableSharedArrayBuffer(sourceBuffer) &&
-      isViewLengthTracking(value, sourceBuffer);
-    if (dataView) {
-      const copy = lengthTracking
-        ? new DataView(bufferCopy, byteOffset)
-        : new DataView(bufferCopy, byteOffset, intrinsic<number>("byteLength"));
-      restorePrototype(value, copy, DataView.prototype);
-      seen.set(value, copy);
-      copyOwnProperties(value, copy, cloneChild);
-      preserveIntegrity(value, copy);
-      return copy as unknown as T;
-    }
-    const tag = intrinsic<unknown>(Symbol.toStringTag);
-    const nativeConstructor: unknown = typeof tag === "string" ? Reflect.get(globalThis, tag) : undefined;
-    if (typeof nativeConstructor !== "function") throw new TypeError("Cannot clone typed array without its native constructor");
-    const TypedArray = nativeConstructor as new (
-      buffer: ArrayBufferLike,
-      byteOffset: number,
-      length?: number
-    ) => ArrayBufferView;
-    const copy = lengthTracking
-      ? new TypedArray(bufferCopy, byteOffset)
-      : new TypedArray(bufferCopy, byteOffset, intrinsic<number>("length"));
+    const copy = cloneLiveArrayBufferView(value, sourceBuffer, bufferCopy);
     restorePrototype(value, copy, Object.getPrototypeOf(copy) as object);
     seen.set(value, copy);
     copyOwnProperties(value, copy, cloneChild);
@@ -1037,27 +1462,25 @@ const sameInputNode = (a: unknown, b: unknown, state: InputPairState): boolean =
   if (ArrayBuffer.isView(a) && ArrayBuffer.isView(b)) {
     const dataViewA = types.isDataView(a);
     if (dataViewA !== types.isDataView(b)) return false;
-    if (readViewIntrinsic<number>(a, "byteOffset") !== readViewIntrinsic<number>(b, "byteOffset")) return false;
+    if (!dataViewA && readViewIntrinsic<unknown>(a, Symbol.toStringTag) !== readViewIntrinsic<unknown>(b, Symbol.toStringTag)) {
+      return false;
+    }
     const bufA = readViewIntrinsic<ArrayBufferLike>(a, "buffer");
     const bufB = readViewIntrinsic<ArrayBufferLike>(b, "buffer");
     const detachedA = types.isArrayBuffer(bufA) && isDetachedArrayBuffer(bufA);
     const detachedB = types.isArrayBuffer(bufB) && isDetachedArrayBuffer(bufB);
     if (detachedA !== detachedB) return false;
     if (detachedA) return a === b;
-    const trackingA =
-      ((types.isSharedArrayBuffer(bufA) && isGrowableSharedArrayBuffer(bufA)) ||
-        (types.isArrayBuffer(bufA) && isResizableArrayBuffer(bufA))) &&
-      isViewLengthTracking(a, bufA);
-    const trackingB =
-      ((types.isSharedArrayBuffer(bufB) && isGrowableSharedArrayBuffer(bufB)) ||
-        (types.isArrayBuffer(bufB) && isResizableArrayBuffer(bufB))) &&
-      isViewLengthTracking(b, bufB);
-    if (trackingA !== trackingB) return false;
-    if (!dataViewA) {
-      if (readViewIntrinsic<unknown>(a, Symbol.toStringTag) !== readViewIntrinsic<unknown>(b, Symbol.toStringTag)) return false;
-      if (readViewIntrinsic<number>(a, "length") !== readViewIntrinsic<number>(b, "length")) return false;
-    } else if (readViewIntrinsic<number>(a, "byteLength") !== readViewIntrinsic<number>(b, "byteLength")) {
-      return false;
+    const metaA = readViewMetadata(a, bufA);
+    const metaB = readViewMetadata(b, bufB);
+    if (metaA.byteOffset !== metaB.byteOffset) return false;
+    if (metaA.lengthTracking !== metaB.lengthTracking) return false;
+    if (!metaA.lengthTracking) {
+      if (!dataViewA) {
+        if (metaA.length !== metaB.length) return false;
+      } else if (metaA.byteLength !== metaB.byteLength) {
+        return false;
+      }
     }
     return sameInputNode(bufA, bufB, state) && sameOwnDescriptors(a, b, state);
   }
@@ -1093,7 +1516,7 @@ export const sameFiniteInput = (a: unknown, b: unknown): boolean => {
 export const prepareCase = <X>(input: X, want: (value: X) => unknown, source: "cases" | "arb") => {
   const owners = buildUrlOwners(input);
   const sample = cloneValue(input, new WeakMap<object, unknown>(), source === "arb", owners);
-  const expected = want(cloneValue(input, new WeakMap<object, unknown>(), false, owners));
+  const expected = assertSyncWantValue(want(cloneValue(input, new WeakMap<object, unknown>(), false, owners)));
   return {
     sample,
     check: (actual: unknown): void => assertEvidenceEqual(actual, expected, input),

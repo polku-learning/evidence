@@ -952,4 +952,175 @@ registerWalkNested("nested shared helper with caller");
       rmSync(tmpRoot, { force: true, recursive: true });
     }
   }, 45_000);
+
+  it("binds walk() to the active Playwright runner after top-level await for direct specs and shared root helpers in a dual-instance monorepo", () => {
+    const tmpRoot = mkdtempSync(path.join(tmpdir(), "evidence-pw-mono-tla-"));
+    try {
+      const monorepoRoot = path.join(tmpRoot, "monorepo");
+      const webPkgDir = path.join(monorepoRoot, "packages", "web");
+      const webSpecDir = path.join(webPkgDir, "e2e");
+      mkdirSync(webSpecDir, { recursive: true });
+      writeFileSync(path.join(monorepoRoot, "package.json"), '{"name":"monorepo","private":true,"type":"module"}\n');
+      writeFileSync(path.join(webPkgDir, "package.json"), '{"name":"web","private":true,"type":"module"}\n');
+
+      const rootCli = installPlaywrightCopy(path.join(monorepoRoot, "node_modules"));
+      const webCli = installPlaywrightCopy(path.join(webPkgDir, "node_modules"));
+
+      const helperFile = path.join(monorepoRoot, "test-helpers.ts");
+      writeFileSync(
+        helperFile,
+        `import { walk } from ${JSON.stringify(DIST_PLAYWRIGHT)};
+export function registerWalkPlain(name: string) {
+  walk({
+    spec: ["demo.spec.tla.helper"],
+    name,
+    run: () => ({ ok: 1 }),
+    want: () => ({ ok: 1 }),
+  });
+}
+export function registerWalkWithCaller(name: string) {
+  walk({
+    caller: registerWalkWithCaller,
+    spec: ["demo.spec.tla.helper"],
+    name,
+    run: () => ({ ok: 1 }),
+    want: () => ({ ok: 1 }),
+  });
+}
+`
+      );
+
+      const directSpecFile = path.join(webSpecDir, "tla-direct.walk.spec.ts");
+      writeFileSync(
+        directSpecFile,
+        `import { walk } from ${JSON.stringify(DIST_PLAYWRIGHT)};
+await Promise.resolve();
+walk({
+  spec: ["demo.spec.tla.direct"],
+  name: "tla direct walk",
+  run: () => ({ ok: 1 }),
+  want: () => ({ ok: 1 }),
+});
+`
+      );
+
+      const helperSpecFile = path.join(webSpecDir, "tla-helper.walk.spec.ts");
+      writeFileSync(
+        helperSpecFile,
+        `import { registerWalkPlain, registerWalkWithCaller } from "../../../test-helpers.ts";
+await Promise.resolve();
+registerWalkPlain("tla shared helper plain");
+registerWalkWithCaller("tla shared helper with caller");
+`
+      );
+
+      const configFile = path.join(webPkgDir, "playwright.config.mjs");
+      writeFileSync(
+        configFile,
+        `export default { testDir: ${JSON.stringify(webSpecDir)}, testMatch: "**/*.walk.spec.ts", workers: 1 };\n`
+      );
+
+      for (const [cwd, cli] of [[monorepoRoot, webCli], [webPkgDir, rootCli], [monorepoRoot, rootCli], [webPkgDir, webCli]] as const) {
+        const listResult = spawnSync(
+          process.execPath,
+          [cli, "test", `--config=${configFile}`, "--list"],
+          { cwd, encoding: "utf8" }
+        );
+        expect(listResult.status, `${listResult.stdout}\n${listResult.stderr}`).toBe(0);
+        expect(listResult.stdout).toContain("tla-direct.walk.spec.ts:3:1");
+        expect(listResult.stdout).toContain("tla direct walk");
+        expect(listResult.stdout).toContain("test-helpers.ts:3:3");
+        expect(listResult.stdout).toContain("tla shared helper plain");
+        expect(listResult.stdout).toContain("tla-helper.walk.spec.ts:4:1");
+        expect(listResult.stdout).toContain("tla shared helper with caller");
+        expect(listResult.stdout).toContain("Total: 3 tests in 3 files");
+        expect(listResult.stderr).not.toContain("Playwright Test did not expect test() to be called here");
+
+        const runResult = spawnSync(
+          process.execPath,
+          [cli, "test", `--config=${configFile}`, "--reporter=list"],
+          { cwd, encoding: "utf8" }
+        );
+        expect(runResult.status, `${runResult.stdout}\n${runResult.stderr}`).toBe(0);
+        expect(runResult.stdout).toContain("3 passed");
+        expect(runResult.stderr).not.toContain("Playwright Test did not expect test() to be called here");
+      }
+    } finally {
+      rmSync(tmpRoot, { force: true, recursive: true });
+    }
+  }, 60_000);
+
+  it("binds walk() to the active Playwright runner through >30 nested synchronous helper frames in a dual-instance monorepo", () => {
+    const tmpRoot = mkdtempSync(path.join(tmpdir(), "evidence-pw-mono-deep-"));
+    try {
+      const monorepoRoot = path.join(tmpRoot, "monorepo");
+      const webPkgDir = path.join(monorepoRoot, "packages", "web");
+      const webSpecDir = path.join(webPkgDir, "e2e");
+      mkdirSync(webSpecDir, { recursive: true });
+      writeFileSync(path.join(monorepoRoot, "package.json"), '{"name":"monorepo","private":true,"type":"module"}\n');
+      writeFileSync(path.join(webPkgDir, "package.json"), '{"name":"web","private":true,"type":"module"}\n');
+
+      const rootCli = installPlaywrightCopy(path.join(monorepoRoot, "node_modules"));
+      const webCli = installPlaywrightCopy(path.join(webPkgDir, "node_modules"));
+
+      const helperFile = path.join(monorepoRoot, "deep-helpers.ts");
+      writeFileSync(
+        helperFile,
+        `import { walk } from ${JSON.stringify(DIST_PLAYWRIGHT)};
+function recurse(depth: number, name: string): void {
+  if (depth > 0) {
+    recurse(depth - 1, name);
+    return;
+  }
+  walk({
+    spec: ["demo.spec.deep"],
+    name,
+    run: () => ({ ok: 1 }),
+    want: () => ({ ok: 1 }),
+  });
+}
+export function registerDeepWalk(name: string): void {
+  recurse(35, name);
+}
+`
+      );
+
+      const specFile = path.join(webSpecDir, "deep.walk.spec.ts");
+      writeFileSync(
+        specFile,
+        `import { registerDeepWalk } from "../../../deep-helpers.ts";
+registerDeepWalk("deep helper walk");
+`
+      );
+
+      const configFile = path.join(webPkgDir, "playwright.config.mjs");
+      writeFileSync(
+        configFile,
+        `export default { testDir: ${JSON.stringify(webSpecDir)}, testMatch: "**/*.walk.spec.ts", workers: 1 };\n`
+      );
+
+      for (const [cwd, cli] of [[monorepoRoot, webCli], [webPkgDir, rootCli]] as const) {
+        const listResult = spawnSync(
+          process.execPath,
+          [cli, "test", `--config=${configFile}`, "--list"],
+          { cwd, encoding: "utf8" }
+        );
+        expect(listResult.status, `${listResult.stdout}\n${listResult.stderr}`).toBe(0);
+        expect(listResult.stdout).toContain("deep helper walk");
+        expect(listResult.stdout).toContain("Total: 1 test in 1 file");
+        expect(listResult.stderr).not.toContain("Playwright Test did not expect test() to be called here");
+
+        const runResult = spawnSync(
+          process.execPath,
+          [cli, "test", `--config=${configFile}`, "--reporter=list"],
+          { cwd, encoding: "utf8" }
+        );
+        expect(runResult.status, `${runResult.stdout}\n${runResult.stderr}`).toBe(0);
+        expect(runResult.stdout).toContain("1 passed");
+        expect(runResult.stderr).not.toContain("Playwright Test did not expect test() to be called here");
+      }
+    } finally {
+      rmSync(tmpRoot, { force: true, recursive: true });
+    }
+  }, 45_000);
 });

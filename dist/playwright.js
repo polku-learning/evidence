@@ -1,7 +1,8 @@
+import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertEvidenceEqual, prepareCase } from "./compare.js";
+import { assertEvidenceEqual, assertSyncWantValue, prepareCase } from "./compare.js";
 import { validateHeader } from "./types.js";
 const CURRENT_FILE = fileURLToPath(import.meta.url);
 const localRequire = createRequire(import.meta.url);
@@ -9,8 +10,67 @@ const playwrightByContext = new Map();
 const WINDOWS_DRIVE_PATH_RE = /^[A-Za-z]:[\\/]/;
 const WINDOWS_UNC_PATH_RE = /^\\\\[^\\]+[\\/][^\\]+/;
 const PLAYWRIGHT_RUNNER_RE = /[\\/]node_modules[\\/](?:@playwright[\\/]test|playwright)[\\/]/;
+const PLAYWRIGHT_PACKAGE_ROOT_RE = /^(.*[\\/]node_modules)[\\/](?:@playwright[\\/]test|playwright)[\\/]/;
 const isWindowsPath = (value) => WINDOWS_DRIVE_PATH_RE.test(value) || WINDOWS_UNC_PATH_RE.test(value);
 const getCallerDir = (callerFile) => isWindowsPath(callerFile) ? path.win32.dirname(callerFile) : path.dirname(callerFile);
+const getPlaywrightPackageRoot = (fileName) => {
+    const match = PLAYWRIGHT_PACKAGE_ROOT_RE.exec(fileName);
+    const nodeModulesDir = match?.[1];
+    if (nodeModulesDir === undefined)
+        return undefined;
+    const siblingPlaywrightDir = isWindowsPath(nodeModulesDir)
+        ? path.win32.join(nodeModulesDir, "playwright")
+        : path.join(nodeModulesDir, "playwright");
+    try {
+        return realpathSync(siblingPlaywrightDir);
+    }
+    catch {
+        return siblingPlaywrightDir;
+    }
+};
+const detectRunnerFromArgv = () => {
+    const entry = process.argv[1];
+    if (typeof entry !== "string" || entry.length === 0 || entry.includes("\0"))
+        return undefined;
+    const normalized = normalizeCallerFileName(entry) ?? path.resolve(entry);
+    if (PLAYWRIGHT_RUNNER_RE.test(normalized)) {
+        return normalized;
+    }
+    try {
+        const resolved = realpathSync(normalized);
+        if (PLAYWRIGHT_RUNNER_RE.test(resolved)) {
+            return resolved;
+        }
+    }
+    catch {
+        // Entry script may be virtual or non-existent on disk.
+    }
+    return undefined;
+};
+const detectRunnerFromRequireCache = () => {
+    const cache = localRequire.cache;
+    if (typeof cache !== "object" || cache === null)
+        return undefined;
+    let runnerFile;
+    let runnerRoot;
+    for (const key of Object.keys(cache)) {
+        const fileName = normalizeCallerFileName(key);
+        if (fileName === undefined || !PLAYWRIGHT_RUNNER_RE.test(fileName))
+            continue;
+        const packageRoot = getPlaywrightPackageRoot(fileName);
+        if (packageRoot === undefined)
+            continue;
+        if (runnerRoot === undefined) {
+            runnerRoot = packageRoot;
+            runnerFile = fileName;
+        }
+        else if (packageRoot !== runnerRoot) {
+            return undefined;
+        }
+    }
+    return runnerFile;
+};
+const detectProcessRunnerFile = () => detectRunnerFromArgv() ?? detectRunnerFromRequireCache();
 const normalizeCallerFileName = (fileName) => {
     if (typeof fileName !== "string" || fileName.length === 0)
         return undefined;
@@ -36,7 +96,7 @@ const normalizeCallerFileName = (fileName) => {
 const captureCallerContext = (caller, fallback = runWalk) => {
     const captureStackTrace = Error.captureStackTrace;
     if (typeof captureStackTrace !== "function") {
-        return { callerFile: undefined, runnerFile: undefined, runnerCandidates: [] };
+        return { callerFile: undefined, runnerFile: detectProcessRunnerFile(), runnerCandidates: [] };
     }
     const currentPrepare = Error.prepareStackTrace;
     const currentLimit = Error.stackTraceLimit;
@@ -47,8 +107,11 @@ const captureCallerContext = (caller, fallback = runWalk) => {
         captureStackTrace(tempObj, anchor);
         return Array.isArray(tempObj.stack) ? tempObj.stack : [];
     };
+    let explicitCallerFile;
+    let firstUserFile;
+    let entrySpecFile;
+    let runnerFile;
     try {
-        let explicitCallerFile;
         if (caller !== undefined) {
             const callerFrames = getFrames(caller, 1);
             if (callerFrames.length > 0) {
@@ -57,9 +120,6 @@ const captureCallerContext = (caller, fallback = runWalk) => {
         }
         const fallbackFrames = getFrames(fallback, 30);
         let firstNonCurrentSeen = false;
-        let firstUserFile;
-        let entrySpecFile;
-        let runnerFile;
         for (const frame of fallbackFrames) {
             const fileName = normalizeCallerFileName(frame.getFileName());
             if (fileName === CURRENT_FILE)
@@ -76,23 +136,26 @@ const captureCallerContext = (caller, fallback = runWalk) => {
             }
             entrySpecFile = fileName;
         }
-        const callerFile = explicitCallerFile ?? firstUserFile;
-        const runnerCandidates = [];
-        const pushUnique = (file) => {
-            if (file !== undefined && !runnerCandidates.includes(file)) {
-                runnerCandidates.push(file);
-            }
-        };
-        if (runnerFile !== undefined)
-            pushUnique(entrySpecFile);
-        pushUnique(explicitCallerFile);
-        pushUnique(callerFile);
-        return { callerFile, runnerFile, runnerCandidates };
     }
     finally {
         Error.prepareStackTrace = currentPrepare;
         Error.stackTraceLimit = currentLimit;
     }
+    if (runnerFile === undefined) {
+        runnerFile = detectProcessRunnerFile();
+    }
+    const callerFile = explicitCallerFile ?? firstUserFile;
+    const runnerCandidates = [];
+    const pushUnique = (file) => {
+        if (file !== undefined && !runnerCandidates.includes(file)) {
+            runnerCandidates.push(file);
+        }
+    };
+    if (runnerFile !== undefined)
+        pushUnique(entrySpecFile);
+    pushUnique(explicitCallerFile);
+    pushUnique(callerFile);
+    return { callerFile, runnerFile, runnerCandidates };
 };
 const isModuleNotFound = (err) => typeof err === "object" && err !== null && "code" in err && err.code === "MODULE_NOT_FOUND";
 const loadPlaywright = (context) => {
@@ -282,7 +345,7 @@ function runWalk(options, defaultCaller) {
     }
     registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
         const ctx = { dom, page, testInfo: createWalkTestInfo(testInfo) };
-        const expected = options.want();
+        const expected = assertSyncWantValue(options.want());
         assertEvidenceEqual(await options.run(ctx), expected);
     }, options.timeout, options.caller ?? defaultCaller, runWalk);
 }
