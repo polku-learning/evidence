@@ -106,20 +106,20 @@ export const leaveBoundary = async (ctrl, lease) => {
     if (lease.span.state === "opening") {
         const span = lease.span;
         span.closeRequested = true;
-        const completion = span.opening.then((value) => {
+        const completion = span.opening.then(async (value) => {
             if (!span.closeRequested)
                 return undefined;
             const teardown = Promise.resolve().then(() => close(value));
             const barrier = teardown.then(() => undefined, () => undefined);
             ctrl.closingBarriers.add(barrier);
             syncClosing(ctrl);
-            return teardown.then(() => {
+            try {
+                await teardown;
+            }
+            finally {
                 ctrl.closingBarriers.delete(barrier);
                 syncClosing(ctrl);
-            }, () => {
-                ctrl.closingBarriers.delete(barrier);
-                syncClosing(ctrl);
-            });
+            }
         }, () => undefined);
         await completion;
         return;
