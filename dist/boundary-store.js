@@ -17,30 +17,23 @@ export const getController = (boundary, name) => {
 };
 const ensureSpan = (ctrl) => {
     if (!ctrl.span) {
-        const hasInitialClosing = ctrl.closing !== undefined;
         const abortController = new AbortController();
         let spanRef;
         const opening = (async () => {
-            if (hasInitialClosing) {
-                while (ctrl.closing !== undefined) {
-                    await ctrl.closing;
-                    if (spanRef && (spanRef.abandoned || spanRef.state !== "queued")) {
-                        return undefined;
-                    }
-                }
-                if (spanRef)
-                    spanRef.state = "opening";
-            }
-            else {
+            if (ctrl.closing === undefined) {
                 await Promise.resolve();
-                if (spanRef?.abandoned)
-                    return undefined;
-                while (ctrl.closing !== undefined) {
-                    await ctrl.closing;
-                    if (spanRef?.abandoned)
-                        return undefined;
-                }
             }
+            while (ctrl.closing !== undefined) {
+                if (spanRef && (spanRef.abandoned || spanRef.state !== "queued")) {
+                    return undefined;
+                }
+                await ctrl.closing;
+            }
+            if (spanRef && (spanRef.abandoned || spanRef.state !== "queued")) {
+                return undefined;
+            }
+            if (spanRef)
+                spanRef.state = "opening";
             try {
                 const value = await ctrl.open(abortController.signal);
                 if (spanRef)
@@ -59,7 +52,7 @@ const ensureSpan = (ctrl) => {
             activeCount: 0,
             closeRequested: false,
             opening,
-            state: hasInitialClosing ? "queued" : "opening",
+            state: "queued",
         };
         ctrl.span = spanRef;
     }

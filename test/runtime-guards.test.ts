@@ -2968,6 +2968,91 @@ scenario({
   }),
 });
 
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "skips open when a late closing barrier appears before an initially unqueued span begins and its lease leaves during close",
+  run: async () => {
+    const events: string[] = [];
+    let resolveOpen1: ((w: { readonly id: number }) => void) | undefined;
+    let releaseClose1: (() => void) | undefined;
+    let openCount = 0;
+    const target = mintRuntimeBoundary({
+      close: async (world: { readonly id: number }) => {
+        events.push(`close${world.id}:start`);
+        if (world.id === 1) {
+          await new Promise<void>((resolve) => {
+            releaseClose1 = resolve;
+          });
+        }
+        events.push(`close${world.id}:end`);
+      },
+      kind: "late-barrier-initially-unqueued-abandoned",
+      open: (signal) => {
+        openCount += 1;
+        const id = openCount;
+        events.push(`open${id}:start:${signal.aborted ? "aborted" : "active"}`);
+        if (id === 1) {
+          return new Promise<{ readonly id: number }>((resolve) => {
+            resolveOpen1 = resolve;
+          });
+        }
+        return Promise.resolve({ id });
+      },
+    });
+    const ctrl = getController(target, "late-barrier-initially-unqueued-abandoned");
+
+    const leaseA = enterBoundary(ctrl);
+    await Promise.resolve();
+    const leavingA = leaveBoundary(ctrl, leaseA);
+
+    resolveOpen1?.({ id: 1 });
+    await Promise.resolve();
+    const barriersAtBEnter = ctrl.closingBarriers.size;
+
+    const leaseB = enterBoundary(ctrl);
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    const openCountBeforeBLeave = openCount;
+    const bStateWhileWaiting = leaseB.span.state;
+
+    await leaveBoundary(ctrl, leaseB);
+    const bAbandoned = leaseB.span.abandoned;
+
+    const leaseC = enterBoundary(ctrl);
+    releaseClose1?.();
+    await leavingA;
+    await leaseB.ready;
+    const worldC = await leaseC.ready;
+    await leaveBoundary(ctrl, leaseC);
+
+    return {
+      bAbandoned,
+      bStateWhileWaiting,
+      barriersAtBEnter,
+      events,
+      openCount,
+      openCountBeforeBLeave,
+      worldCId: worldC.id,
+    };
+  },
+  spec: ["evidence.runtime.late-barrier-abandoned"],
+  want: () => ({
+    bAbandoned: true,
+    bStateWhileWaiting: "queued",
+    barriersAtBEnter: 0,
+    events: [
+      "open1:start:active",
+      "close1:start",
+      "close1:end",
+      "open2:start:active",
+      "close2:start",
+      "close2:end",
+    ],
+    openCount: 2,
+    openCountBeforeBLeave: 1,
+    worldCId: 2,
+  }),
+});
+
 property({
   cases: [
     {
