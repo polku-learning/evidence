@@ -189,7 +189,7 @@ const isGrowableSharedArrayBuffer = (value: SharedArrayBuffer): boolean => {
   return desc?.get ? Boolean(desc.get.call(value)) : false;
 };
 
-const isViewLengthTracking = (view: ArrayBufferView, sourceBuffer: ArrayBufferLike): boolean => {
+const serializeBufferView = (view: ArrayBufferView, sourceBuffer: ArrayBufferLike): Buffer => {
   const serializer = new Serializer() as Serializer & { _getSharedArrayBufferId?: () => number };
   if (types.isSharedArrayBuffer(sourceBuffer)) {
     serializer._getSharedArrayBufferId = () => 0;
@@ -198,9 +198,86 @@ const isViewLengthTracking = (view: ArrayBufferView, sourceBuffer: ArrayBufferLi
   }
   serializer.writeHeader();
   serializer.writeValue(view);
-  const bytes = serializer.releaseBuffer();
+  return serializer.releaseBuffer();
+};
+
+interface ViewMetadata {
+  readonly byteOffset: number;
+  readonly byteLength: number;
+  readonly length: number | undefined;
+  readonly lengthTracking: boolean;
+}
+
+interface ResizableViewSnapshot extends ViewMetadata {
+  readonly serialized: Buffer;
+}
+
+const isViewLengthTracking = (view: ArrayBufferView, sourceBuffer: ArrayBufferLike): boolean => {
+  const bytes = serializeBufferView(view, sourceBuffer);
   const flags = bytes[bytes.length - 1] ?? 0;
   return (flags & 1) !== 0;
+};
+
+const readInBoundsViewSnapshot = (view: ArrayBufferView, serialized: Buffer): ResizableViewSnapshot => {
+  const dataView = types.isDataView(view);
+  const flags = serialized[serialized.length - 1] ?? 0;
+  return {
+    serialized,
+    byteOffset: readViewIntrinsic<number>(view, "byteOffset"),
+    byteLength: readViewIntrinsic<number>(view, "byteLength"),
+    length: dataView ? undefined : readViewIntrinsic<number>(view, "length"),
+    lengthTracking: (flags & 1) !== 0,
+  };
+};
+
+const inspectResizableArrayBufferView = (
+  view: ArrayBufferView,
+  sourceBuffer: ArrayBuffer
+): ResizableViewSnapshot => {
+  try {
+    return readInBoundsViewSnapshot(view, serializeBufferView(view, sourceBuffer));
+  } catch (err) {
+    const byteLength = readIntrinsic<number>(ArrayBuffer.prototype, "byteLength", sourceBuffer);
+    const maxByteLength = readIntrinsic<number>(ArrayBuffer.prototype, "maxByteLength", sourceBuffer);
+    const resize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resize")?.value as
+      | ((this: ArrayBuffer, newByteLength: number) => void)
+      | undefined;
+    if (byteLength >= maxByteLength || typeof resize !== "function") {
+      throw err;
+    }
+    let probe = byteLength;
+    let lastError: unknown = err;
+    try {
+      while (probe < maxByteLength) {
+        probe = Math.min(maxByteLength, Math.max(16, probe * 2));
+        resize.call(sourceBuffer, probe);
+        try {
+          return readInBoundsViewSnapshot(view, serializeBufferView(view, sourceBuffer));
+        } catch (probeErr) {
+          lastError = probeErr;
+        }
+      }
+    } finally {
+      resize.call(sourceBuffer, byteLength);
+    }
+    throw lastError;
+  }
+};
+
+const readViewMetadata = (view: ArrayBufferView, sourceBuffer: ArrayBufferLike): ViewMetadata => {
+  if (types.isArrayBuffer(sourceBuffer) && isResizableArrayBuffer(sourceBuffer)) {
+    return inspectResizableArrayBufferView(view, sourceBuffer);
+  }
+  const dataView = types.isDataView(view);
+  return {
+    byteOffset: readViewIntrinsic<number>(view, "byteOffset"),
+    byteLength: readViewIntrinsic<number>(view, "byteLength"),
+    length: dataView ? undefined : readViewIntrinsic<number>(view, "length"),
+    lengthTracking:
+      types.isSharedArrayBuffer(sourceBuffer) &&
+      isGrowableSharedArrayBuffer(sourceBuffer) &&
+      isViewLengthTracking(view, sourceBuffer),
+  };
 };
 
 const cloneResizableArrayBufferView = (
@@ -208,40 +285,31 @@ const cloneResizableArrayBufferView = (
   sourceBuffer: ArrayBuffer,
   targetBuffer: ArrayBuffer
 ): ArrayBufferView => {
-  const roundTrip = (): ArrayBufferView => {
-    const serializer = new Serializer();
-    serializer.transferArrayBuffer(0, sourceBuffer);
-    serializer.writeHeader();
-    serializer.writeValue(view);
-    const bytes = serializer.releaseBuffer();
-    const deserializer = new Deserializer(bytes);
+  const snapshot = inspectResizableArrayBufferView(view, sourceBuffer);
+  const deserialize = (): ArrayBufferView => {
+    const deserializer = new Deserializer(snapshot.serialized);
     deserializer.transferArrayBuffer(0, targetBuffer);
     deserializer.readHeader();
     return deserializer.readValue() as ArrayBufferView;
   };
-
+  const targetByteLength = readIntrinsic<number>(ArrayBuffer.prototype, "byteLength", targetBuffer);
+  const requiredByteLength = snapshot.lengthTracking
+    ? snapshot.byteOffset
+    : snapshot.byteOffset + snapshot.byteLength;
+  if (requiredByteLength <= targetByteLength) {
+    return deserialize();
+  }
+  const resize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resize")?.value as
+    | ((this: ArrayBuffer, newByteLength: number) => void)
+    | undefined;
+  if (typeof resize !== "function") {
+    return deserialize();
+  }
+  resize.call(targetBuffer, requiredByteLength);
   try {
-    return roundTrip();
-  } catch (err) {
-    const byteLength = readIntrinsic<number>(ArrayBuffer.prototype, "byteLength", sourceBuffer);
-    const maxByteLength = readIntrinsic<number>(ArrayBuffer.prototype, "maxByteLength", sourceBuffer);
-    const resize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resize")?.value as
-      | ((this: ArrayBuffer, newByteLength: number) => void)
-      | undefined;
-    if (byteLength === maxByteLength || typeof resize !== "function") {
-      throw err;
-    }
-    resize.call(sourceBuffer, maxByteLength);
-    try {
-      resize.call(targetBuffer, maxByteLength);
-      try {
-        return roundTrip();
-      } finally {
-        resize.call(targetBuffer, byteLength);
-      }
-    } finally {
-      resize.call(sourceBuffer, byteLength);
-    }
+    return deserialize();
+  } finally {
+    resize.call(targetBuffer, targetByteLength);
   }
 };
 
@@ -1060,27 +1128,25 @@ const sameInputNode = (a: unknown, b: unknown, state: InputPairState): boolean =
   if (ArrayBuffer.isView(a) && ArrayBuffer.isView(b)) {
     const dataViewA = types.isDataView(a);
     if (dataViewA !== types.isDataView(b)) return false;
-    if (readViewIntrinsic<number>(a, "byteOffset") !== readViewIntrinsic<number>(b, "byteOffset")) return false;
+    if (!dataViewA && readViewIntrinsic<unknown>(a, Symbol.toStringTag) !== readViewIntrinsic<unknown>(b, Symbol.toStringTag)) {
+      return false;
+    }
     const bufA = readViewIntrinsic<ArrayBufferLike>(a, "buffer");
     const bufB = readViewIntrinsic<ArrayBufferLike>(b, "buffer");
     const detachedA = types.isArrayBuffer(bufA) && isDetachedArrayBuffer(bufA);
     const detachedB = types.isArrayBuffer(bufB) && isDetachedArrayBuffer(bufB);
     if (detachedA !== detachedB) return false;
     if (detachedA) return a === b;
-    const trackingA =
-      ((types.isSharedArrayBuffer(bufA) && isGrowableSharedArrayBuffer(bufA)) ||
-        (types.isArrayBuffer(bufA) && isResizableArrayBuffer(bufA))) &&
-      isViewLengthTracking(a, bufA);
-    const trackingB =
-      ((types.isSharedArrayBuffer(bufB) && isGrowableSharedArrayBuffer(bufB)) ||
-        (types.isArrayBuffer(bufB) && isResizableArrayBuffer(bufB))) &&
-      isViewLengthTracking(b, bufB);
-    if (trackingA !== trackingB) return false;
-    if (!dataViewA) {
-      if (readViewIntrinsic<unknown>(a, Symbol.toStringTag) !== readViewIntrinsic<unknown>(b, Symbol.toStringTag)) return false;
-      if (readViewIntrinsic<number>(a, "length") !== readViewIntrinsic<number>(b, "length")) return false;
-    } else if (readViewIntrinsic<number>(a, "byteLength") !== readViewIntrinsic<number>(b, "byteLength")) {
-      return false;
+    const metaA = readViewMetadata(a, bufA);
+    const metaB = readViewMetadata(b, bufB);
+    if (metaA.byteOffset !== metaB.byteOffset) return false;
+    if (metaA.lengthTracking !== metaB.lengthTracking) return false;
+    if (!metaA.lengthTracking) {
+      if (!dataViewA) {
+        if (metaA.length !== metaB.length) return false;
+      } else if (metaA.byteLength !== metaB.byteLength) {
+        return false;
+      }
     }
     return sameInputNode(bufA, bufB, state) && sameOwnDescriptors(a, b, state);
   }

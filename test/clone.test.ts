@@ -1353,7 +1353,7 @@ property({
 });
 
 property({
-  cases: ["shared-views", "detached"],
+  cases: ["shared-views", "large-max-capacity", "detached"],
   name: "deepClone shares shrunk resizable backing across view-only clones and still rejects detached resizable buffers",
   run: (mode) => {
     const ArrayBufferCtor = ArrayBuffer as unknown as new (
@@ -1365,7 +1365,8 @@ property({
       resize(n: number): void;
       transfer(): ArrayBuffer;
     };
-    const ab = new ArrayBufferCtor(8, { maxByteLength: 16 });
+    const maxCapacity = mode === "large-max-capacity" ? 64 * 1024 * 1024 : 16;
+    const ab = new ArrayBufferCtor(8, { maxByteLength: maxCapacity });
     new Uint8Array(ab).set([1, 2, 3, 4, 5, 6, 7, 8]);
     const u8Fixed = new Uint8Array(ab, 4, 3);
     const u8Tracking = new Uint8Array(ab, 4);
@@ -1387,7 +1388,10 @@ property({
 
     ab.resize(2);
     const [cU8Fixed, cU8Tracking, cDvFixed, cDvTracking] = deepClone([u8Fixed, u8Tracking, dvFixed, dvTracking]);
-    const sharedAb = cU8Fixed.buffer as ArrayBuffer & { resize(n: number): void };
+    const sharedAb = cU8Fixed.buffer as ArrayBuffer & {
+      readonly maxByteLength: number;
+      resize(n: number): void;
+    };
     const sharedBacking =
       cU8Tracking.buffer === sharedAb &&
       cDvFixed.buffer === sharedAb &&
@@ -1401,6 +1405,7 @@ property({
       afterU8Fixed: { byteOffset: cU8Fixed.byteOffset, length: cU8Fixed.length },
       afterU8Tracking: { byteOffset: cU8Tracking.byteOffset, length: cU8Tracking.length },
       beforeByteLength,
+      maxByteLength: sharedAb.maxByteLength,
       sharedBacking,
       sourceByteLength: ab.byteLength,
     };
@@ -1418,6 +1423,7 @@ property({
           afterU8Fixed: { byteOffset: 4, length: 3 },
           afterU8Tracking: { byteOffset: 4, length: 6 },
           beforeByteLength: 2,
+          maxByteLength: mode === "large-max-capacity" ? 64 * 1024 * 1024 : 16,
           sharedBacking: true,
           sourceByteLength: 2,
         },

@@ -2651,11 +2651,23 @@ property({
     const ResizableAB = ArrayBuffer as unknown as new (
       byteLength: number,
       options?: { readonly maxByteLength?: number }
-    ) => ArrayBuffer;
+    ) => ArrayBuffer & { resize(n: number): void };
     const GrowableSAB = SharedArrayBuffer as unknown as new (
       byteLength: number,
       options?: { readonly maxByteLength?: number }
     ) => SharedArrayBuffer;
+    const shrunkDataView = (byteOffset: number, byteLength?: number): DataView => {
+      const ab = new ResizableAB(8, { maxByteLength: 16 });
+      const view = byteLength === undefined ? new DataView(ab, byteOffset) : new DataView(ab, byteOffset, byteLength);
+      ab.resize(2);
+      return view;
+    };
+    const shrunkUint8 = (byteOffset: number, length?: number): Uint8Array => {
+      const ab = new ResizableAB(8, { maxByteLength: 16 });
+      const view = length === undefined ? new Uint8Array(ab, byteOffset) : new Uint8Array(ab, byteOffset, length);
+      ab.resize(2);
+      return view;
+    };
     return {
       primitive: expectRejected(["same", "same"]),
       date: expectRejected([new Date(0), new Date(0)]),
@@ -2681,6 +2693,10 @@ property({
         new DataView(new ResizableAB(4, { maxByteLength: 8 }), 0, 4),
         new DataView(new ResizableAB(4, { maxByteLength: 8 }), 0, 4),
       ]),
+      oobDataViewFixedDup: expectRejected([shrunkDataView(4, 3), shrunkDataView(4, 3)]),
+      oobDataViewTrackingDup: expectRejected([shrunkDataView(4), shrunkDataView(4)]),
+      oobUint8FixedDup: expectRejected([shrunkUint8(4, 3), shrunkUint8(4, 3)]),
+      oobUint8TrackingDup: expectRejected([shrunkUint8(4), shrunkUint8(4)]),
       growableUint8TrackingDup: expectRejected([
         new Uint8Array(new GrowableSAB(4, { maxByteLength: 8 })),
         new Uint8Array(new GrowableSAB(4, { maxByteLength: 8 })),
@@ -2717,6 +2733,10 @@ property({
     resizableUint8FixedDup: true,
     resizableDataViewTrackingDup: true,
     resizableDataViewFixedDup: true,
+    oobDataViewFixedDup: true,
+    oobDataViewTrackingDup: true,
+    oobUint8FixedDup: true,
+    oobUint8TrackingDup: true,
     growableUint8TrackingDup: true,
     growableUint8FixedDup: true,
     ordinaryFixedBufferDup: true,
