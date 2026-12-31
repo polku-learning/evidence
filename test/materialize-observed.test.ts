@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it } from "vitest";
 import { SyncOnlyError, assertEvidenceEqual, assertSyncWantValue } from "../src/compare.js";
 import { mintRuntimeBoundary } from "../src/harness.js";
@@ -466,28 +467,183 @@ describe("materializeObserved narrow non-enumerable tag and array-index observat
       assertEvidenceEqual(c, dSnapshot);
       expect(sameReads).toBe(2);
 
-      // Non-string Symbol.toStringTag values are ignored by Object.prototype.toString (native parity).
-      let nonStringReads = 0;
-      const e = create();
-      const f = create();
-      Object.defineProperty(e, Symbol.toStringTag, {
-        configurable: true,
-        enumerable: false,
-        get() {
-          nonStringReads += 1;
-          return 123;
+      // Non-string Symbol.toStringTag values: compare against an independent native oracle
+      // using equivalent non-accessor data descriptors so behavior matches both Node 22 and Node 24.
+      const nonStringPairs: readonly (readonly [unknown, unknown])[] = [
+        [123, 456],
+        [123, 123],
+        [false, 0],
+      ];
+      for (const [tagA, tagB] of nonStringPairs) {
+        const oracleA = create();
+        const oracleB = create();
+        Object.defineProperty(oracleA, Symbol.toStringTag, {
+          configurable: true,
+          enumerable: false,
+          value: tagA,
+          writable: true,
+        });
+        Object.defineProperty(oracleB, Symbol.toStringTag, {
+          configurable: true,
+          enumerable: false,
+          value: tagB,
+          writable: true,
+        });
+        const nativeEqual = isDeepStrictEqual(oracleA, oracleB);
+
+        let nonStringReads = 0;
+        const e = attachThrowingNonEnumerableGetters(create());
+        const f = attachThrowingNonEnumerableGetters(create());
+        Object.defineProperty(e, Symbol.toStringTag, {
+          configurable: true,
+          enumerable: false,
+          get() {
+            nonStringReads += 1;
+            return tagA;
+          },
+        });
+        Object.defineProperty(f, Symbol.toStringTag, {
+          configurable: true,
+          enumerable: false,
+          get() {
+            nonStringReads += 1;
+            return tagB;
+          },
+        });
+        const fSnapshot = assertSyncWantValue(f);
+        expect(nonStringReads).toBe(1);
+        if (nativeEqual) {
+          assertEvidenceEqual(e, fSnapshot);
+        } else {
+          expect(() => assertEvidenceEqual(e, fSnapshot)).toThrow(/Evidence mismatch/);
+        }
+        expect(nonStringReads).toBe(2);
+      }
+    }
+  });
+
+  it("preserves non-string inherited Symbol.toStringTag metadata with single read on Array, Map, and Set subclasses", () => {
+    let reads = 0;
+
+    class AnyTagArray<T> extends Array<T> {
+      #tag: unknown;
+      constructor(tag: unknown, ...items: T[]) {
+        super(...items);
+        this.#tag = tag;
+      }
+      get [Symbol.toStringTag](): unknown {
+        reads += 1;
+        return this.#tag;
+      }
+    }
+
+    class AnyTagMap<K, V> extends Map<K, V> {
+      #tag: unknown;
+      constructor(tag: unknown, entries?: readonly (readonly [K, V])[] | null) {
+        super(entries);
+        this.#tag = tag;
+      }
+      override get [Symbol.toStringTag](): string {
+        reads += 1;
+        return this.#tag as string;
+      }
+    }
+
+    class AnyTagSet<T> extends Set<T> {
+      #tag: unknown;
+      constructor(tag: unknown, values?: readonly T[] | null) {
+        super(values);
+        this.#tag = tag;
+      }
+      override get [Symbol.toStringTag](): string {
+        reads += 1;
+        return this.#tag as string;
+      }
+    }
+
+    class OracleTagArray<T> extends Array<T> {}
+    class OracleTagMap<K, V> extends Map<K, V> {}
+    class OracleTagSet<T> extends Set<T> {}
+
+    const specs: readonly {
+      readonly createObserved: (tag: unknown) => object;
+      readonly createOracle: (tag: unknown) => object;
+    }[] = [
+      {
+        createObserved: (tag) => new AnyTagArray(tag, 1, 2),
+        createOracle: (tag) => {
+          const obj = new OracleTagArray(1, 2);
+          Object.defineProperty(obj, Symbol.toStringTag, {
+            configurable: true,
+            enumerable: false,
+            value: tag,
+            writable: true,
+          });
+          return obj;
         },
-      });
-      Object.defineProperty(f, Symbol.toStringTag, {
-        configurable: true,
-        enumerable: false,
-        get() {
-          nonStringReads += 1;
-          return 456;
+      },
+      {
+        createObserved: (tag) => new AnyTagMap(tag, [["k", 1]]),
+        createOracle: (tag) => {
+          const obj = new OracleTagMap([["k", 1]]);
+          Object.defineProperty(obj, Symbol.toStringTag, {
+            configurable: true,
+            enumerable: false,
+            value: tag,
+            writable: true,
+          });
+          return obj;
         },
-      });
-      assertEvidenceEqual(e, f);
-      expect(nonStringReads).toBe(2);
+      },
+      {
+        createObserved: (tag) => new AnyTagSet(tag, [1]),
+        createOracle: (tag) => {
+          const obj = new OracleTagSet([1]);
+          Object.defineProperty(obj, Symbol.toStringTag, {
+            configurable: true,
+            enumerable: false,
+            value: tag,
+            writable: true,
+          });
+          return obj;
+        },
+      },
+    ];
+
+    const pairs: readonly (readonly [unknown, unknown])[] = [
+      [123, 456],
+      [123, 123],
+      [false, 0],
+      [null, undefined],
+    ];
+
+    for (const { createObserved, createOracle } of specs) {
+      for (const [tagA, tagB] of pairs) {
+        const nativeEqual = isDeepStrictEqual(createOracle(tagA), createOracle(tagB));
+        reads = 0;
+        const actual = createObserved(tagA);
+        const expected = createObserved(tagB);
+        const expectedSnapshot = assertSyncWantValue(expected) as object;
+        expect(reads).toBe(1);
+
+        // Verify exact non-string tag value is preserved as a non-enumerable data property on the snapshot.
+        const tagDesc = Object.getOwnPropertyDescriptor(expectedSnapshot, Symbol.toStringTag);
+        expect(tagDesc).toBeDefined();
+        expect("value" in tagDesc!).toBe(true);
+        expect(tagDesc!.enumerable).toBe(false);
+        expect(Object.is(tagDesc!.value, tagB)).toBe(true);
+
+        if (nativeEqual) {
+          assertEvidenceEqual(actual, expectedSnapshot);
+        } else {
+          expect(() => assertEvidenceEqual(actual, expectedSnapshot)).toThrow(/Evidence mismatch/);
+        }
+        expect(reads).toBe(2);
+      }
+
+      // Inherited Symbol.toStringTag getter returning a thenable must be rejected with SyncOnlyError.
+      const pending = new Promise<never>(() => {});
+      expect(() => assertSyncWantValue(createObserved(pending))).toThrow(SyncOnlyError);
     }
   });
 

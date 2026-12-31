@@ -935,23 +935,6 @@ const hasInheritedToStringTagOverride = (origProto, baseProto) => {
     }
     return false;
 };
-const materializeInheritedToStringTag = (source, target, baseProto) => {
-    const origProto = Object.getPrototypeOf(source);
-    if (origProto === baseProto ||
-        origProto === null ||
-        generatedSafeCollectionPrototypes.has(origProto) ||
-        Object.hasOwn(source, Symbol.toStringTag) ||
-        !hasInheritedToStringTagOverride(origProto, baseProto)) {
-        return;
-    }
-    const tag = source[Symbol.toStringTag];
-    Object.defineProperty(target, Symbol.toStringTag, {
-        configurable: true,
-        enumerable: false,
-        value: typeof tag === "string" ? tag : undefined,
-        writable: true,
-    });
-};
 const observeEvidence = (root) => {
     const seen = new WeakMap();
     const suppressed = new WeakSet();
@@ -1035,6 +1018,26 @@ const observeEvidence = (root) => {
                 writable: "value" in desc ? desc.writable : true,
             });
         }
+    };
+    const materializeInheritedToStringTag = (source, target, baseProto) => {
+        const origProto = Object.getPrototypeOf(source);
+        if (origProto === baseProto ||
+            origProto === null ||
+            generatedSafeCollectionPrototypes.has(origProto) ||
+            Object.hasOwn(source, Symbol.toStringTag) ||
+            !hasInheritedToStringTagOverride(origProto, baseProto)) {
+            return;
+        }
+        const tag = source[Symbol.toStringTag];
+        const observed = walk(tag);
+        if (isAsyncInvalid())
+            return;
+        Object.defineProperty(target, Symbol.toStringTag, {
+            configurable: true,
+            enumerable: false,
+            value: observed,
+            writable: true,
+        });
     };
     const walk = (value) => {
         if (isAsyncInvalid())
