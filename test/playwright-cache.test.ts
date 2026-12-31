@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runInThisContext } from "node:vm";
@@ -665,5 +665,226 @@ scenario({
     registeredCwd: 4,
     registeredFileUrl: 2,
     registeredWin: 1,
+  }),
+});
+
+scenario({
+  boundary,
+  name: "falls back to process.argv[1] and .bin/playwright symlink realpath when stack frames lack a runner, isolating cache per runnerFile",
+  run: async () => {
+    const tmpRoot = mkdtempSync(path.join(tmpdir(), "evidence-pw-argv-"));
+    const originalArgv1 = process.argv[1];
+    try {
+      const cliDir = path.join(tmpRoot, "node_modules", "@playwright", "test");
+      const binDir = path.join(tmpRoot, "node_modules", ".bin");
+      mkdirSync(cliDir, { recursive: true });
+      mkdirSync(binDir, { recursive: true });
+      const cliFile = path.join(cliDir, "cli.js");
+      writeFileSync(cliFile, "// fake cli\n");
+      const binSymlink = path.join(binDir, "playwright");
+      symlinkSync(path.join("..", "@playwright", "test", "cli.js"), binSymlink);
+      const cliRealPath = realpathSync(cliFile);
+
+      const workerPath = "/monorepo/packages/web/node_modules/playwright/lib/common/process.js";
+      const cliPw = makeFakePlaywright("cli-pw");
+      const workerPw = makeFakePlaywright("worker-pw");
+      const callerPw = makeFakePlaywright("caller-pw");
+      let cliRunnerLoads = 0;
+      let workerRunnerLoads = 0;
+
+      const createRequireMock = vi.fn((target: string | URL) => {
+        const targetStr = String(target);
+        if (targetStr.startsWith("file://") || targetStr.endsWith("playwright.ts") || targetStr.endsWith("playwright.js")) {
+          return makeMockRequire(
+            () => {
+              throw moduleNotFound("local missing");
+            },
+            () => {
+              throw new Error("should not load local");
+            }
+          );
+        }
+        if (targetStr === cliRealPath) {
+          return makeMockRequire(
+            () => {
+              throw new Error("unexpected resolve on cli runner");
+            },
+            (specifier) => {
+              if (specifier !== "playwright/test") throw new Error(`unexpected specifier: ${specifier}`);
+              cliRunnerLoads += 1;
+              return cliPw;
+            }
+          );
+        }
+        if (targetStr === workerPath) {
+          return makeMockRequire(
+            () => {
+              throw new Error("unexpected resolve on worker runner");
+            },
+            (specifier) => {
+              if (specifier !== "playwright/test") throw new Error(`unexpected specifier: ${specifier}`);
+              workerRunnerLoads += 1;
+              return workerPw;
+            }
+          );
+        }
+        return makeMockRequire(
+          () => "caller:@playwright/test",
+          () => callerPw
+        );
+      });
+
+      vi.resetModules();
+      vi.doMock("node:module", () => ({ createRequire: createRequireMock }));
+
+      try {
+        const { walk } = await import("../src/playwright.js");
+        const specPath = "/monorepo/packages/web/e2e/tla.spec.ts";
+
+        // .bin/playwright symlink resolves via realpathSync to cliRealPath and caches per runnerFile.
+        process.argv[1] = binSymlink;
+        registerDummyWalkFromFilename(walk, specPath, "symlink 1");
+        registerDummyWalkFromFilename(walk, specPath, "symlink 2");
+
+        // Changing process.argv[1] to a different runner produces a distinct cache entry.
+        process.argv[1] = workerPath;
+        registerDummyWalkFromFilename(walk, specPath, "worker 1");
+        registerDummyWalkFromFilename(walk, specPath, "worker 2");
+
+        // Returning to the first runner hits the original cached entry.
+        process.argv[1] = binSymlink;
+        registerDummyWalkFromFilename(walk, specPath, "symlink 3");
+
+        return {
+          cliRunnerLoads,
+          workerRunnerLoads,
+          registeredCli: cliPw.test.mock.calls.length,
+          registeredWorker: workerPw.test.mock.calls.length,
+          registeredCaller: callerPw.test.mock.calls.length,
+        };
+      } finally {
+        vi.doUnmock("node:module");
+        vi.resetModules();
+      }
+    } finally {
+      if (originalArgv1 === undefined) {
+        process.argv.splice(1, 1);
+      } else {
+        process.argv[1] = originalArgv1;
+      }
+      rmSync(tmpRoot, { force: true, recursive: true });
+    }
+  },
+  spec: ["evidence.playwright.cache.process-argv-fallback"],
+  want: () => ({
+    cliRunnerLoads: 1,
+    workerRunnerLoads: 1,
+    registeredCli: 3,
+    registeredWorker: 2,
+    registeredCaller: 0,
+  }),
+});
+
+scenario({
+  boundary,
+  name: "falls back to unambiguous localRequire.cache runner and ignores ambiguous or missing .cache",
+  run: async () => {
+    const originalArgv1 = process.argv[1];
+    process.argv[1] = "/tmp/custom-non-playwright-launcher.mjs";
+
+    const runWithCache = async (cache: Record<string, unknown> | undefined) => {
+      const runnerPw = makeFakePlaywright("cache-runner-pw");
+      const callerPw = makeFakePlaywright("caller-pw");
+      const loadedRunnerTargets: string[] = [];
+
+      const createRequireMock = vi.fn((target: string | URL) => {
+        const targetStr = String(target);
+        if (targetStr.startsWith("file://") || targetStr.endsWith("playwright.ts") || targetStr.endsWith("playwright.js")) {
+          const mockReq = makeMockRequire(
+            () => {
+              throw moduleNotFound("local missing");
+            },
+            () => {
+              throw new Error("should not load local");
+            }
+          ) as ReturnType<typeof makeMockRequire> & { cache?: Record<string, unknown> };
+          if (cache !== undefined) {
+            mockReq.cache = cache;
+          }
+          return mockReq;
+        }
+        if (targetStr.includes("/node_modules/@playwright/test/") || targetStr.includes("/node_modules/playwright/")) {
+          loadedRunnerTargets.push(targetStr);
+          return makeMockRequire(
+            () => {
+              throw new Error("unexpected resolve on cache runner");
+            },
+            (specifier) => {
+              if (specifier !== "playwright/test") throw new Error(`unexpected specifier: ${specifier}`);
+              return runnerPw;
+            }
+          );
+        }
+        return makeMockRequire(
+          () => "caller:@playwright/test",
+          () => callerPw
+        );
+      });
+
+      vi.resetModules();
+      vi.doMock("node:module", () => ({ createRequire: createRequireMock }));
+
+      try {
+        const { walk } = await import("../src/playwright.js");
+        registerDummyWalkFromFilename(walk, "/monorepo/test-helpers.ts", "cache fallback walk");
+        return {
+          loadedRunnerTargets,
+          registeredRunner: runnerPw.test.mock.calls.length,
+          registeredCaller: callerPw.test.mock.calls.length,
+        };
+      } finally {
+        vi.doUnmock("node:module");
+        vi.resetModules();
+      }
+    };
+
+    try {
+      const unambiguous = await runWithCache({
+        "/monorepo/node_modules/fast-check/lib/index.js": {},
+        "/monorepo/packages/web/node_modules/@playwright/test/cli.js": {},
+        "/monorepo/packages/web/node_modules/playwright/lib/runner/testRunner.js": {},
+      });
+      const ambiguous = await runWithCache({
+        "/monorepo/node_modules/playwright/lib/runner/testRunner.js": {},
+        "/monorepo/packages/web/node_modules/playwright/lib/runner/testRunner.js": {},
+      });
+      const missingCache = await runWithCache(undefined);
+
+      return { unambiguous, ambiguous, missingCache };
+    } finally {
+      if (originalArgv1 === undefined) {
+        process.argv.splice(1, 1);
+      } else {
+        process.argv[1] = originalArgv1;
+      }
+    }
+  },
+  spec: ["evidence.playwright.cache.require-cache-fallback"],
+  want: () => ({
+    unambiguous: {
+      loadedRunnerTargets: ["/monorepo/packages/web/node_modules/@playwright/test/cli.js"],
+      registeredRunner: 1,
+      registeredCaller: 0,
+    },
+    ambiguous: {
+      loadedRunnerTargets: [],
+      registeredRunner: 0,
+      registeredCaller: 1,
+    },
+    missingCache: {
+      loadedRunnerTargets: [],
+      registeredRunner: 0,
+      registeredCaller: 1,
+    },
   }),
 });
