@@ -1636,6 +1636,10 @@ scenario({
       const close1Started = new Promise<void>((resolve) => {
         markClose1Started = resolve;
       });
+      let markOpen1Started: (() => void) | undefined;
+      const open1Started = new Promise<void>((resolve) => {
+        markOpen1Started = resolve;
+      });
       let markOpen2Started: (() => void) | undefined;
       const open2Started = new Promise<void>((resolve) => {
         markOpen2Started = resolve;
@@ -1661,6 +1665,7 @@ scenario({
           const id = nextId;
           events.push(`open:${id}`);
           if (id === 1) {
+            markOpen1Started?.();
             return new Promise<{ readonly id: number }>((resolve) => {
               resolveOpen1 = resolve;
             });
@@ -1677,13 +1682,13 @@ scenario({
 
       const ctrl = getController(target, "opening-close-reject");
       const lease1 = enterBoundary(ctrl);
+      await open1Started;
       const lease1StateAtLeave = lease1.span.state;
       const leaving1 = leaveBoundary(ctrl, lease1).then(
         () => "ok",
         (err: unknown) => (err instanceof Error ? err.message : String(err))
       );
 
-      await Promise.resolve();
       resolveOpen1?.({ id: 1 });
       await close1Started;
 
@@ -1749,6 +1754,60 @@ scenario({
     openedBeforeReject: 1,
     unhandledCount: 0,
     w3Id: 3,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  name: "abandons a queued span without invoking open or close when left synchronously before open starts",
+  run: async () => {
+    const events: string[] = [];
+    let nextId = 0;
+    const target = mintRuntimeBoundary({
+      close: (world: { readonly id: number }) => {
+        events.push(`close:${world.id}`);
+      },
+      kind: "pre-open-abandon",
+      open: (signal) => {
+        nextId += 1;
+        const id = nextId;
+        events.push(`open:${id}:${signal.aborted ? "aborted" : "active"}`);
+        return Promise.resolve({ id });
+      },
+    });
+
+    const ctrl = getController(target, "pre-open-abandon");
+    const lease1 = enterBoundary(ctrl);
+    const lease1StateAtLeave = lease1.span.state;
+    await leaveBoundary(ctrl, lease1);
+    const lease1Abandoned = lease1.span.abandoned;
+    await lease1.ready;
+    await Promise.resolve();
+    const openCountAfterAbandon = nextId;
+
+    const lease2 = enterBoundary(ctrl);
+    const w2 = await lease2.ready;
+    await leaveBoundary(ctrl, lease2);
+
+    return {
+      events,
+      finalBarriers: ctrl.closingBarriers.size,
+      hasClosingAfter: ctrl.closing !== undefined,
+      lease1Abandoned,
+      lease1StateAtLeave,
+      openCountAfterAbandon,
+      w2Id: w2.id,
+    };
+  },
+  spec: ["evidence.runtime.pre-open-abandon"],
+  want: () => ({
+    events: ["open:1:active", "close:1"],
+    finalBarriers: 0,
+    hasClosingAfter: false,
+    lease1Abandoned: true,
+    lease1StateAtLeave: "queued",
+    openCountAfterAbandon: 0,
+    w2Id: 1,
   }),
 });
 
