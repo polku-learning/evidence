@@ -605,11 +605,12 @@ const materializeObserved = (root: unknown): unknown => {
     if (seen.has(value)) return seen.get(value);
     if (Array.isArray(value)) {
       const copy: unknown[] = new Array(value.length);
+      restorePrototype(value, copy, Array.prototype);
       seen.set(value, copy);
       for (const key of Reflect.ownKeys(value)) {
         if (key === "length") continue;
         const desc = Object.getOwnPropertyDescriptor(value, key);
-        if (!desc) continue;
+        if (!desc || (!("value" in desc) && !desc.enumerable)) continue;
         const observed = "value" in desc ? walk(desc.value) : desc.get ? walk(desc.get.call(value)) : undefined;
         Object.defineProperty(copy, key, { configurable: desc.configurable!, enumerable: desc.enumerable!, value: observed, writable: "value" in desc ? desc.writable! : true });
       }
@@ -617,11 +618,12 @@ const materializeObserved = (root: unknown): unknown => {
     }
     if (types.isMap(value)) {
       const copy = new Map<unknown, unknown>();
+      restorePrototype(value, copy, Map.prototype);
       seen.set(value, copy);
-      for (const [k, v] of Map.prototype.entries.call(value)) copy.set(walk(k), walk(v));
+      for (const [k, v] of Map.prototype.entries.call(value)) Map.prototype.set.call(copy, walk(k), walk(v));
       for (const key of Reflect.ownKeys(value)) {
         const desc = Object.getOwnPropertyDescriptor(value, key);
-        if (!desc) continue;
+        if (!desc || (!("value" in desc) && !desc.enumerable)) continue;
         const observed = "value" in desc ? walk(desc.value) : desc.get ? walk(desc.get.call(value)) : undefined;
         Object.defineProperty(copy, key, { configurable: desc.configurable!, enumerable: desc.enumerable!, value: observed, writable: "value" in desc ? desc.writable! : true });
       }
@@ -629,11 +631,12 @@ const materializeObserved = (root: unknown): unknown => {
     }
     if (types.isSet(value)) {
       const copy = new Set<unknown>();
+      restorePrototype(value, copy, Set.prototype);
       seen.set(value, copy);
-      for (const item of Set.prototype.values.call(value)) copy.add(walk(item));
+      for (const item of Set.prototype.values.call(value)) Set.prototype.add.call(copy, walk(item));
       for (const key of Reflect.ownKeys(value)) {
         const desc = Object.getOwnPropertyDescriptor(value, key);
-        if (!desc) continue;
+        if (!desc || (!("value" in desc) && !desc.enumerable)) continue;
         const observed = "value" in desc ? walk(desc.value) : desc.get ? walk(desc.get.call(value)) : undefined;
         Object.defineProperty(copy, key, { configurable: desc.configurable!, enumerable: desc.enumerable!, value: observed, writable: "value" in desc ? desc.writable! : true });
       }
@@ -644,7 +647,7 @@ const materializeObserved = (root: unknown): unknown => {
     seen.set(value, copy);
     for (const key of Reflect.ownKeys(value)) {
       const desc = Object.getOwnPropertyDescriptor(value, key);
-      if (!desc) continue;
+      if (!desc || (!("value" in desc) && !desc.enumerable)) continue;
       const observed = "value" in desc ? walk(desc.value) : desc.get ? walk(desc.get.call(value)) : undefined;
       Object.defineProperty(copy, key, { configurable: desc.configurable!, enumerable: desc.enumerable!, value: observed, writable: "value" in desc ? desc.writable! : true });
     }
