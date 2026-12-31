@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertEvidenceEqual, prepareCase } from "./compare.js";
+import { assertEvidenceEqual, assertSyncWantValue, prepareCase } from "./compare.js";
 import { validateHeader } from "./types.js";
 const CURRENT_FILE = fileURLToPath(import.meta.url);
 const localRequire = createRequire(import.meta.url);
@@ -283,6 +283,7 @@ function runWalk(options, defaultCaller) {
     registerPlaywrightTest(pw, title, async ({ page }, testInfo) => {
         const ctx = { dom, page, testInfo: createWalkTestInfo(testInfo) };
         const expected = options.want();
+        assertSyncWantValue(expected);
         assertEvidenceEqual(await options.run(ctx), expected);
     }, options.timeout, options.caller ?? defaultCaller, runWalk);
 }

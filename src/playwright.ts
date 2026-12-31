@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type * as PlaywrightModule from "@playwright/test";
 import type { Locator, Page, TestInfo } from "@playwright/test";
-import { assertEvidenceEqual, prepareCase } from "./compare.js";
+import { assertEvidenceEqual, assertSyncWantValue, prepareCase } from "./compare.js";
 import type { SpecId } from "./index.js";
 import { validateHeader } from "./types.js";
 import type { Evidence, ExactWantBase, Immutable, NoExtraKeys, NonEmptySpec, RejectAnyRun, RejectNever, SyncOnly, ValidSpecArgs, WantBase, WantResult } from "./types.js";
@@ -403,6 +403,7 @@ function runWalk<Spec extends string, R, E extends WantBase<Awaited<R>> & ExactW
     async ({ page }: { readonly page: Page }, testInfo: TestInfo): Promise<void> => {
       const ctx: WalkContext = { dom, page, testInfo: createWalkTestInfo(testInfo) };
       const expected = options.want();
+      assertSyncWantValue(expected);
       assertEvidenceEqual(await options.run(ctx), expected);
     },
     options.timeout,

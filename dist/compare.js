@@ -74,35 +74,59 @@ const hasObservedElement = (arr) => {
 };
 const containsNestedThenable = (root) => {
     const seen = new WeakSet();
-    const contains = (value) => {
+    let found = false;
+    const walk = (value) => {
         if (value === null || (typeof value !== "object" && typeof value !== "function"))
-            return false;
+            return;
         if (seen.has(value))
-            return false;
+            return;
         seen.add(value);
         // The caller has already checked the root then method; do not read it again.
-        if (value !== root && getThenMethod(value) !== undefined)
-            return true;
+        if (value !== root) {
+            const then = getThenMethod(value);
+            if (then !== undefined) {
+                found = true;
+                suppressRejectionWithThen(value, then);
+            }
+        }
         if (types.isMap(value)) {
             for (const [k, v] of Map.prototype.entries.call(value)) {
-                if (contains(k) || contains(v))
-                    return true;
+                walk(k);
+                walk(v);
             }
         }
         else if (types.isSet(value)) {
             for (const item of Set.prototype.values.call(value)) {
-                if (contains(item))
-                    return true;
+                walk(item);
             }
         }
         for (const key of Reflect.ownKeys(value)) {
             const desc = Object.getOwnPropertyDescriptor(value, key);
-            if (desc && "value" in desc && contains(desc.value))
-                return true;
+            if (desc && "value" in desc)
+                walk(desc.value);
         }
-        return false;
     };
-    return contains(root);
+    walk(root);
+    return found;
+};
+const suppressEvidenceThenables = (v) => {
+    const then = getThenMethod(v);
+    if (then !== undefined) {
+        suppressRejectionWithThen(v, then);
+    }
+    containsNestedThenable(v);
+    return then !== undefined;
+};
+export const assertSyncWantValue = (v) => {
+    const then = getThenMethod(v);
+    if (then !== undefined) {
+        suppressRejectionWithThen(v, then);
+        containsNestedThenable(v);
+        throw new SyncOnlyError("want() must be synchronous");
+    }
+    if (containsNestedThenable(v)) {
+        throw new SyncOnlyError("want() must be synchronous");
+    }
 };
 const assertValidEvidenceShape = (v, phase) => {
     if (containsNestedThenable(v)) {
@@ -125,6 +149,7 @@ export const assertValidEvidence = (v, phase) => {
     const then = getThenMethod(v);
     if (then !== undefined) {
         suppressRejectionWithThen(v, then);
+        containsNestedThenable(v);
         throw new SyncOnlyError(phase === "want" ? "want() must be synchronous" : "run() must be synchronous");
     }
     assertValidEvidenceShape(v, phase);
@@ -621,13 +646,19 @@ const materializeObserved = (root) => {
     return walk(root);
 };
 export const assertEvidenceEqual = (actual, expected, input) => {
-    const materializedActual = materializeObserved(actual);
-    const materializedExpected = materializeObserved(expected);
-    const expectedThen = getThenMethod(materializedExpected);
-    if (expectedThen !== undefined)
-        suppressRejectionWithThen(materializedExpected, expectedThen);
+    const actualIsThenable = suppressEvidenceThenables(actual);
+    const expectedIsThenable = suppressEvidenceThenables(expected);
+    const materializedActual = actualIsThenable ? actual : materializeObserved(actual);
+    if (!actualIsThenable)
+        containsNestedThenable(materializedActual);
+    const materializedExpected = expectedIsThenable ? expected : materializeObserved(expected);
+    if (!expectedIsThenable)
+        containsNestedThenable(materializedExpected);
+    if (actualIsThenable) {
+        throw new SyncOnlyError("run() must be synchronous");
+    }
     assertValidEvidence(materializedActual, "run");
-    if (expectedThen !== undefined) {
+    if (expectedIsThenable) {
         throw new SyncOnlyError("want() must be synchronous");
     }
     assertValidEvidenceShape(materializedExpected, "want");
@@ -1071,6 +1102,7 @@ export const prepareCase = (input, want, source) => {
     const owners = buildUrlOwners(input);
     const sample = cloneValue(input, new WeakMap(), source === "arb", owners);
     const expected = want(cloneValue(input, new WeakMap(), false, owners));
+    assertSyncWantValue(expected);
     return {
         sample,
         check: (actual) => assertEvidenceEqual(actual, expected, input),

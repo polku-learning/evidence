@@ -2772,3 +2772,208 @@ scenario({
   spec: ["evidence.runtime.close-barrier"],
   want: () => ({ events: ["open1:start", "leave1", "close1:start", "enter2", "close1:end", "open2:start", "close2:start", "close2:end"], openCount: 2 }),
 });
+
+property({
+  cases: [
+    {
+      runCountKey: "eagerPropertyCasesRunCalls",
+      testName: "eager want validation suppresses rejected promise in property cases without invoking async run",
+      wantCountKey: "eagerPropertyCasesWantCalls",
+    },
+    {
+      runCountKey: "eagerPropertyArbRunCalls",
+      testName: "eager want validation suppresses rejected promise in property arb without invoking async run",
+      wantCountKey: "eagerPropertyArbWantCalls",
+    },
+    {
+      runCountKey: "eagerScenarioSingleRunCalls",
+      testName: "eager want validation suppresses rejected promise in scenario single without invoking delayed run",
+      wantCountKey: "eagerScenarioSingleWantCalls",
+    },
+    {
+      runCountKey: "eagerScenarioCasesRunCalls",
+      testName: "eager want validation suppresses rejected promise in scenario cases without invoking delayed run",
+      wantCountKey: "eagerScenarioCasesWantCalls",
+    },
+    {
+      runCountKey: "eagerScenarioArbRunCalls",
+      testName: "eager want validation suppresses rejected promise in scenario arb without invoking delayed run",
+      wantCountKey: "eagerScenarioArbWantCalls",
+    },
+    {
+      runCountKey: "eagerScenarioNestedRunCalls",
+      testName: "eager want validation suppresses nested rejected promises in scenario single without invoking delayed run",
+      wantCountKey: "eagerScenarioNestedWantCalls",
+    },
+  ],
+  name: "eagerly validates rejected want() promises before invoking run() without unhandled rejections",
+  run: (entry) => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const res = spawnSync(
+      vitestBin,
+      [
+        "run",
+        "--config",
+        "test/fixtures/negative/vitest.fixture.config.ts",
+        "-t",
+        entry.testName,
+      ],
+      { cwd: root, encoding: "utf8" }
+    );
+    const output = stripVTControlCharacters(`${res.stdout ?? ""}${res.stderr ?? ""}`);
+    const countsMatch = /COUNTS:(\{[^\n]+\})/.exec(output);
+    const counts = countsMatch
+      ? (JSON.parse(countsMatch[1] ?? "{}") as Record<string, number>)
+      : {};
+    return {
+      exitZero: res.status === 0,
+      hasExpectedError: output.includes("TypeError: want() must be synchronous"),
+      hasShrunk: output.includes("Shrunk") || output.includes("Property failed after"),
+      hasUnhandled:
+        output.includes("Unhandled Rejection") || output.includes("Unhandled Errors"),
+      runCalls: counts[entry.runCountKey] ?? -1,
+      wantCalls: counts[entry.wantCountKey] ?? -1,
+    };
+  },
+  spec: ["evidence.runtime.eager-want-validation"],
+  timeout: 30_000,
+  want: () => ({
+    exitZero: false,
+    hasExpectedError: true,
+    hasShrunk: false,
+    hasUnhandled: false,
+    runCalls: 0,
+    wantCalls: 1,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  cases: [
+    "assertValidEvidence-object",
+    "assertValidEvidence-containers",
+    "assertEvidenceEqual-nested-actual",
+    "assertEvidenceEqual-nested-expected",
+  ] as const,
+  name: "suppresses all nested rejected thenables in assertValidEvidence and assertEvidenceEqual",
+  run: async (_world, mode) => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      let caught: unknown;
+      try {
+        if (mode === "assertValidEvidence-object") {
+          assertValidEvidence(
+            {
+              a: Promise.reject(new Error("nested-a")),
+              b: Promise.reject(new Error("nested-b")),
+            },
+            "want"
+          );
+        } else if (mode === "assertValidEvidence-containers") {
+          assertValidEvidence(
+            {
+              arr: [Promise.reject(new Error("arr-1")), Promise.reject(new Error("arr-2"))],
+              map: new Map<unknown, unknown>([
+                [Promise.reject(new Error("map-k")), Promise.reject(new Error("map-v"))],
+              ]),
+              set: new Set<unknown>([
+                Promise.reject(new Error("set-1")),
+                Promise.reject(new Error("set-2")),
+              ]),
+            },
+            "run"
+          );
+        } else if (mode === "assertEvidenceEqual-nested-actual") {
+          assertEvidenceEqual(
+            {
+              first: Promise.reject(new Error("actual-1")),
+              second: Promise.reject(new Error("actual-2")),
+            },
+            { first: 1, second: 2 }
+          );
+        } else {
+          assertEvidenceEqual(
+            { first: 1, second: 2 },
+            {
+              first: Promise.reject(new Error("expected-1")),
+              second: Promise.reject(new Error("expected-2")),
+            }
+          );
+        }
+      } catch (err) {
+        caught = err;
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+      return {
+        isTypeError: caught instanceof TypeError,
+        message: caught instanceof Error ? caught.message : "",
+        mode,
+        unhandledCount: unhandled.length,
+      };
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  },
+  spec: ["evidence.runtime.nested-thenable-suppression"],
+  want: (mode) => ({
+    isTypeError: true,
+    message:
+      mode === "assertValidEvidence-object" || mode === "assertEvidenceEqual-nested-expected"
+        ? "want() must be synchronous"
+        : "run() must be synchronous",
+    mode,
+    unhandledCount: 0,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  cases: ["top-level-rejected-expected", "nested-rejected-expected"] as const,
+  name: "suppresses rejected expected promises before materializing a throwing getter on actual",
+  run: async (_world, mode) => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const actualWithThrowingGetter = {
+        get boom(): number {
+          throw new Error("actual getter boom");
+        },
+      };
+      const expected =
+        mode === "top-level-rejected-expected"
+          ? Promise.reject(new Error("expected top-level rejection"))
+          : {
+              a: Promise.reject(new Error("expected nested rejection 1")),
+              b: Promise.reject(new Error("expected nested rejection 2")),
+            };
+      let caught: unknown;
+      try {
+        assertEvidenceEqual(actualWithThrowingGetter, expected);
+      } catch (err) {
+        caught = err;
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+      return {
+        message: caught instanceof Error ? caught.message : "",
+        mode,
+        unhandledCount: unhandled.length,
+      };
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  },
+  spec: ["evidence.runtime.throwing-getter-suppression"],
+  want: (mode) => ({
+    message: "actual getter boom",
+    mode,
+    unhandledCount: 0,
+  }),
+});

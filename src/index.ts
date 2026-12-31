@@ -3,7 +3,7 @@ import { afterAll, test } from "vitest";
 import type { TestContext } from "vitest";
 import { arb, type Arb } from "./arb.js";
 import { type BoundaryLease, enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
-import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, prepareCase, sameFiniteInput, stableKey, suppressRejection } from "./compare.js";
+import { SyncOnlyError, assertEvidenceEqual, assertSyncWantValue, isPromiseLike, prepareCase, sameFiniteInput, stableKey, suppressRejection } from "./compare.js";
 import { validateHeader } from "./types.js";
 import type {
   AsyncUnionScenarioOptions, Evidence, ExactWantBase, Immutable, NoExtraKeys, NonBlankSpec, NonEmptySpec, PropertyOptions, RuntimeBoundary, ScenarioOptions, SyncOnly, ValidSpec, ValidSpecArgs, WantBase,
@@ -360,6 +360,7 @@ const runScenario = <Spec extends string, W, R, E extends WantBase<Awaited<R>> &
         const singleRun = options.run as (w: W, s: AbortSignal) => Awaited<R> | PromiseLike<Awaited<R>>;
         const singleWant = options.want as () => unknown;
         const expected = singleWant();
+        assertSyncWantValue(expected);
         assertEvidenceEqual(await awaitWithSignal(singleRun(world, signal), signal), expected);
       } finally {
         if (timer !== undefined) clearTimeout(timer);
