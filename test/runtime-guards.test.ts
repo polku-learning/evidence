@@ -436,6 +436,72 @@ scenario({
 
 scenario({
   boundary: lifecycleCheckBoundary,
+  name: "keeps abandoned queued span idle and opens next active span after preceding close ends",
+  run: async () => {
+    const events: string[] = [];
+    let resolveCloseA: (() => void) | undefined;
+    let markCloseAStarted: (() => void) | undefined;
+    let openCount = 0;
+    const closeAStarted = new Promise<void>((resolve) => {
+      markCloseAStarted = resolve;
+    });
+    const target = mintRuntimeBoundary({
+      close: async (world) => {
+        events.push(`close:start:${world.id}`);
+        if (world.id === 1) {
+          markCloseAStarted?.();
+          await new Promise<void>((resolve) => {
+            resolveCloseA = resolve;
+          });
+        }
+        events.push(`close:end:${world.id}`);
+      },
+      kind: "abandoned-queued-span-issue-45",
+      open: (signal) => {
+        openCount += 1;
+        const id = openCount;
+        events.push(`open:start:${id}:${signal.aborted ? "aborted" : "active"}`);
+        return Promise.resolve({ id });
+      },
+    });
+    const ctrl = getController(target, "abandoned-queued-span-issue-45");
+    const leaseA = enterBoundary(ctrl);
+    await leaseA.ready;
+    const leavingA = leaveBoundary(ctrl, leaseA);
+    await closeAStarted;
+    const leaseB = enterBoundary(ctrl);
+    events.push("B:enter");
+    await leaveBoundary(ctrl, leaseB);
+    events.push("B:leave");
+    const leaseC = enterBoundary(ctrl);
+    events.push("C:enter");
+    resolveCloseA?.();
+    await leavingA;
+    await leaseB.ready;
+    const worldC = await leaseC.ready;
+    await leaveBoundary(ctrl, leaseC);
+    return { events, openCount, worldCId: worldC.id };
+  },
+  spec: ["evidence.runtime.abandoned-queued-span-issue-45"],
+  want: () => ({
+    events: [
+      "open:start:1:active",
+      "close:start:1",
+      "B:enter",
+      "B:leave",
+      "C:enter",
+      "close:end:1",
+      "open:start:2:active",
+      "close:start:2",
+      "close:end:2",
+    ],
+    openCount: 2,
+    worldCId: 2,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
   name: "closes a timed-out span that eventually resolves without affecting the newer span",
   run: async () => {
     const closedIds: number[] = [];
