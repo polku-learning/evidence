@@ -601,3 +601,102 @@ scenario({
     wantCalls: 1,
   }),
 });
+
+scenario({
+  boundary: playwrightRuntimeBoundary,
+  cases: [
+    { kind: "single" as const, nested: false },
+    { kind: "single" as const, nested: true },
+    { kind: "cases" as const, nested: false },
+    { kind: "cases" as const, nested: true },
+  ],
+  name: "eagerly rejects rejected want() promises in walk() before invoking delayed async run() without unhandled rejections",
+  run: async (_world, item) =>
+    withTempCwd(setupStubPlaywright, async (dir) => {
+      const stub = loadStubModule(dir);
+      let wantCalls = 0;
+      let runCalls = 0;
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown): void => {
+        unhandled.push(reason);
+      };
+      process.on("unhandledRejection", onUnhandled);
+      const makeRejectedWant = (): unknown =>
+        item.nested
+          ? {
+              first: Promise.reject(new Error("walk nested want boom 1")),
+              second: Promise.reject(new Error("walk nested want boom 2")),
+            }
+          : Promise.reject(new Error("walk want boom"));
+      try {
+        if (item.kind === "single") {
+          walkFromEval({
+            name: "single rejected want",
+            run: async () => {
+              runCalls += 1;
+              await new Promise((resolve) => setTimeout(resolve, 20));
+              return { value: 1 };
+            },
+            spec: ["evidence.playwright.sync-only"],
+            want: (() => {
+              wantCalls += 1;
+              return makeRejectedWant();
+            }) as unknown as () => { readonly value: number },
+          });
+        } else {
+          walkFromEval({
+            cases: [1],
+            name: "cases rejected want",
+            run: async (_ctx, n) => {
+              runCalls += 1;
+              await new Promise((resolve) => setTimeout(resolve, 20));
+              return { value: n };
+            },
+            spec: ["evidence.playwright.sync-only"],
+            want: ((_n: number) => {
+              wantCalls += 1;
+              return makeRejectedWant();
+            }) as unknown as (n: number) => { readonly value: number },
+          });
+        }
+
+        const entry = stub.registered[0];
+        if (!entry) {
+          return {
+            errorMessage: "",
+            errorName: "",
+            kind: item.kind,
+            nested: item.nested,
+            runCalls,
+            unhandledCount: unhandled.length,
+            wantCalls,
+          };
+        }
+        const err = await captureAsyncError(() =>
+          entry.fn({ page: {} }, { setTimeout: () => {} })
+        );
+        await new Promise((resolve) => setImmediate(resolve));
+        return {
+          errorMessage: err.message,
+          errorName: err.name,
+          kind: item.kind,
+          nested: item.nested,
+          runCalls,
+          unhandledCount: unhandled.length,
+          wantCalls,
+        };
+      } finally {
+        process.off("unhandledRejection", onUnhandled);
+      }
+    }),
+  spec: ["evidence.playwright.sync-only"],
+  want: (item) => ({
+    errorMessage: "want() must be synchronous",
+    errorName: "TypeError",
+    kind: item.kind,
+    nested: item.nested,
+    runCalls: 0,
+    unhandledCount: 0,
+    wantCalls: 1,
+  }),
+});

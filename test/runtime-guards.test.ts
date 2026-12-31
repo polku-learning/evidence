@@ -6,7 +6,15 @@ import { stripVTControlCharacters } from "node:util";
 import { beforeAll, describe } from "vitest";
 
 import { enterBoundary, getController, leaveBoundary } from "../src/boundary-store.js";
-import { assertEvidenceEqual, assertValidEvidence, deepClone, prepareCase, stableKey } from "../src/compare.js";
+import {
+  SyncOnlyError,
+  assertEvidenceEqual,
+  assertSyncWantValue,
+  assertValidEvidence,
+  deepClone,
+  prepareCase,
+  stableKey,
+} from "../src/compare.js";
 import { mintRuntimeBoundary } from "../src/harness.js";
 import type { ValidSpec } from "../src/harness.js";
 import { arb, property, scenario } from "../src/index.js";
@@ -2651,11 +2659,23 @@ property({
     const ResizableAB = ArrayBuffer as unknown as new (
       byteLength: number,
       options?: { readonly maxByteLength?: number }
-    ) => ArrayBuffer;
+    ) => ArrayBuffer & { resize(n: number): void };
     const GrowableSAB = SharedArrayBuffer as unknown as new (
       byteLength: number,
       options?: { readonly maxByteLength?: number }
     ) => SharedArrayBuffer;
+    const shrunkDataView = (byteOffset: number, byteLength?: number): DataView => {
+      const ab = new ResizableAB(8, { maxByteLength: 16 });
+      const view = byteLength === undefined ? new DataView(ab, byteOffset) : new DataView(ab, byteOffset, byteLength);
+      ab.resize(2);
+      return view;
+    };
+    const shrunkUint8 = (byteOffset: number, length?: number): Uint8Array => {
+      const ab = new ResizableAB(8, { maxByteLength: 16 });
+      const view = length === undefined ? new Uint8Array(ab, byteOffset) : new Uint8Array(ab, byteOffset, length);
+      ab.resize(2);
+      return view;
+    };
     return {
       primitive: expectRejected(["same", "same"]),
       date: expectRejected([new Date(0), new Date(0)]),
@@ -2681,6 +2701,10 @@ property({
         new DataView(new ResizableAB(4, { maxByteLength: 8 }), 0, 4),
         new DataView(new ResizableAB(4, { maxByteLength: 8 }), 0, 4),
       ]),
+      oobDataViewFixedDup: expectRejected([shrunkDataView(4, 3), shrunkDataView(4, 3)]),
+      oobDataViewTrackingDup: expectRejected([shrunkDataView(4), shrunkDataView(4)]),
+      oobUint8FixedDup: expectRejected([shrunkUint8(4, 3), shrunkUint8(4, 3)]),
+      oobUint8TrackingDup: expectRejected([shrunkUint8(4), shrunkUint8(4)]),
       growableUint8TrackingDup: expectRejected([
         new Uint8Array(new GrowableSAB(4, { maxByteLength: 8 })),
         new Uint8Array(new GrowableSAB(4, { maxByteLength: 8 })),
@@ -2717,6 +2741,10 @@ property({
     resizableUint8FixedDup: true,
     resizableDataViewTrackingDup: true,
     resizableDataViewFixedDup: true,
+    oobDataViewFixedDup: true,
+    oobDataViewTrackingDup: true,
+    oobUint8FixedDup: true,
+    oobUint8TrackingDup: true,
     growableUint8TrackingDup: true,
     growableUint8FixedDup: true,
     ordinaryFixedBufferDup: true,
@@ -2937,5 +2965,448 @@ scenario({
     lease3Abandoned: true,
     openCount: 3,
     world4Id: 3,
+  }),
+});
+
+property({
+  cases: [
+    {
+      runCountKey: "eagerPropertyCasesRunCalls",
+      testName: "eager want validation suppresses rejected promise in property cases without invoking async run",
+      wantCountKey: "eagerPropertyCasesWantCalls",
+    },
+    {
+      runCountKey: "eagerPropertyArbRunCalls",
+      testName: "eager want validation suppresses rejected promise in property arb without invoking async run",
+      wantCountKey: "eagerPropertyArbWantCalls",
+    },
+    {
+      runCountKey: "eagerScenarioSingleRunCalls",
+      testName: "eager want validation suppresses rejected promise in scenario single without invoking delayed run",
+      wantCountKey: "eagerScenarioSingleWantCalls",
+    },
+    {
+      runCountKey: "eagerScenarioCasesRunCalls",
+      testName: "eager want validation suppresses rejected promise in scenario cases without invoking delayed run",
+      wantCountKey: "eagerScenarioCasesWantCalls",
+    },
+    {
+      runCountKey: "eagerScenarioArbRunCalls",
+      testName: "eager want validation suppresses rejected promise in scenario arb without invoking delayed run",
+      wantCountKey: "eagerScenarioArbWantCalls",
+    },
+    {
+      runCountKey: "eagerScenarioNestedRunCalls",
+      testName: "eager want validation suppresses nested rejected promises in scenario single without invoking delayed run",
+      wantCountKey: "eagerScenarioNestedWantCalls",
+    },
+  ],
+  name: "eagerly validates rejected want() promises before invoking run() without unhandled rejections",
+  run: (entry) => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const vitestBin = path.join(root, "node_modules/.bin/vitest");
+    const res = spawnSync(
+      vitestBin,
+      [
+        "run",
+        "--config",
+        "test/fixtures/negative/vitest.fixture.config.ts",
+        "-t",
+        entry.testName,
+      ],
+      { cwd: root, encoding: "utf8" }
+    );
+    const output = stripVTControlCharacters(`${res.stdout ?? ""}${res.stderr ?? ""}`);
+    const countsMatch = /COUNTS:(\{[^\n]+\})/.exec(output);
+    const counts = countsMatch
+      ? (JSON.parse(countsMatch[1] ?? "{}") as Record<string, number>)
+      : {};
+    return {
+      exitZero: res.status === 0,
+      hasExpectedError: output.includes("TypeError: want() must be synchronous"),
+      hasShrunk: output.includes("Shrunk") || output.includes("Property failed after"),
+      hasUnhandled:
+        output.includes("Unhandled Rejection") || output.includes("Unhandled Errors"),
+      runCalls: counts[entry.runCountKey] ?? -1,
+      wantCalls: counts[entry.wantCountKey] ?? -1,
+    };
+  },
+  spec: ["evidence.runtime.eager-want-validation"],
+  timeout: 30_000,
+  want: () => ({
+    exitZero: false,
+    hasExpectedError: true,
+    hasShrunk: false,
+    hasUnhandled: false,
+    runCalls: 0,
+    wantCalls: 1,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  cases: [
+    "assertValidEvidence-object",
+    "assertValidEvidence-containers",
+    "assertEvidenceEqual-nested-actual",
+    "assertEvidenceEqual-nested-expected",
+  ] as const,
+  name: "suppresses all nested rejected thenables in assertValidEvidence and assertEvidenceEqual",
+  run: async (_world, mode) => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      let caught: unknown;
+      try {
+        if (mode === "assertValidEvidence-object") {
+          assertValidEvidence(
+            {
+              a: Promise.reject(new Error("nested-a")),
+              b: Promise.reject(new Error("nested-b")),
+            },
+            "want"
+          );
+        } else if (mode === "assertValidEvidence-containers") {
+          assertValidEvidence(
+            {
+              arr: [Promise.reject(new Error("arr-1")), Promise.reject(new Error("arr-2"))],
+              map: new Map<unknown, unknown>([
+                [Promise.reject(new Error("map-k")), Promise.reject(new Error("map-v"))],
+              ]),
+              set: new Set<unknown>([
+                Promise.reject(new Error("set-1")),
+                Promise.reject(new Error("set-2")),
+              ]),
+            },
+            "run"
+          );
+        } else if (mode === "assertEvidenceEqual-nested-actual") {
+          assertEvidenceEqual(
+            {
+              first: Promise.reject(new Error("actual-1")),
+              second: Promise.reject(new Error("actual-2")),
+            },
+            { first: 1, second: 2 }
+          );
+        } else {
+          assertEvidenceEqual(
+            { first: 1, second: 2 },
+            {
+              first: Promise.reject(new Error("expected-1")),
+              second: Promise.reject(new Error("expected-2")),
+            }
+          );
+        }
+      } catch (err) {
+        caught = err;
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+      return {
+        isTypeError: caught instanceof TypeError,
+        message: caught instanceof Error ? caught.message : "",
+        mode,
+        unhandledCount: unhandled.length,
+      };
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  },
+  spec: ["evidence.runtime.nested-thenable-suppression"],
+  want: (mode) => ({
+    isTypeError: true,
+    message:
+      mode === "assertValidEvidence-object" || mode === "assertEvidenceEqual-nested-expected"
+        ? "want() must be synchronous"
+        : "run() must be synchronous",
+    mode,
+    unhandledCount: 0,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  cases: [
+    "top-level-rejected-expected",
+    "nested-rejected-expected",
+    "throwing-then-vs-top-level-rejected-expected",
+    "throwing-then-vs-nested-rejected-expected",
+  ] as const,
+  name: "suppresses rejected expected promises before materializing a throwing getter on actual",
+  run: async (_world, mode) => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      let reads = 0;
+      const actualWithThrowingGetter =
+        mode === "throwing-then-vs-top-level-rejected-expected" ||
+        mode === "throwing-then-vs-nested-rejected-expected"
+          ? {
+              get then(): unknown {
+                reads += 1;
+                throw new Error("actual then getter boom");
+              },
+            }
+          : {
+              get boom(): number {
+                reads += 1;
+                throw new Error("actual getter boom");
+              },
+            };
+      const expected =
+        mode === "top-level-rejected-expected" ||
+        mode === "throwing-then-vs-top-level-rejected-expected"
+          ? Promise.reject(new Error("expected top-level rejection"))
+          : {
+              a: Promise.reject(new Error("expected nested rejection 1")),
+              b: Promise.reject(new Error("expected nested rejection 2")),
+            };
+      let caught: unknown;
+      try {
+        assertEvidenceEqual(actualWithThrowingGetter, expected);
+      } catch (err) {
+        caught = err;
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+      return {
+        message: caught instanceof Error ? caught.message : "",
+        mode,
+        reads,
+        unhandledCount: unhandled.length,
+      };
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  },
+  spec: ["evidence.runtime.throwing-getter-suppression"],
+  want: (mode) => ({
+    message:
+      mode === "throwing-then-vs-top-level-rejected-expected" ||
+      mode === "throwing-then-vs-nested-rejected-expected"
+        ? "actual then getter boom"
+        : "actual getter boom",
+    mode,
+    reads: 1,
+    unhandledCount: 0,
+  }),
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  cases: ["actual-nested", "expected-nested"] as const,
+  name: "rejects one-shot nested thenable without re-reading then getter or false green",
+  run: async (_world, side) => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      let reads = 0;
+      let calls = 0;
+      const nested = {
+        get then(): unknown {
+          reads += 1;
+          return reads === 1
+            ? (_resolve: unknown, reject: (reason: unknown) => void) => {
+                calls += 1;
+                reject(new Error("synthetic"));
+              }
+            : 7;
+        },
+        value: "nested ordinary",
+      };
+      const ordinary = { nested: { then: 7, value: "nested ordinary" } };
+      let caught: unknown;
+      try {
+        if (side === "actual-nested") {
+          assertEvidenceEqual({ nested }, ordinary);
+        } else {
+          assertEvidenceEqual(ordinary, { nested });
+        }
+      } catch (err) {
+        caught = err;
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+      return {
+        calls,
+        isTypeError: caught instanceof TypeError,
+        message: caught instanceof Error ? caught.message : "",
+        reads,
+        side,
+        unhandledCount: unhandled.length,
+      };
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  },
+  spec: ["evidence.runtime.nested-thenable-single-read"],
+  want: (side) => ({
+    calls: 1,
+    isTypeError: true,
+    message: side === "actual-nested" ? "run() must be synchronous" : "want() must be synchronous",
+    reads: 1,
+    side,
+    unhandledCount: 0,
+  }),
+});
+
+property({
+  cases: ["actual-top", "actual-nested", "expected-top", "expected-nested"] as const,
+  name: "reads ordinary non-thenable then getters exactly once during assertEvidenceEqual",
+  run: (mode) => {
+    let n = 0;
+    const makeOrdinary = (): { readonly then: number; readonly value: string } => ({
+      get then(): number {
+        n += 1;
+        return n;
+      },
+      value: "ordinary",
+    });
+    const plain = { then: 1, value: "ordinary" };
+    if (mode === "actual-top") {
+      assertEvidenceEqual(makeOrdinary(), plain);
+    } else if (mode === "actual-nested") {
+      assertEvidenceEqual({ nested: makeOrdinary() }, { nested: plain });
+    } else if (mode === "expected-top") {
+      assertEvidenceEqual(plain, makeOrdinary());
+    } else {
+      assertEvidenceEqual({ nested: plain }, { nested: makeOrdinary() });
+    }
+    return { mode, reads: n };
+  },
+  spec: ["evidence.runtime.ordinary-then-getter-single-read"],
+  want: (mode) => ({ mode, reads: 1 }),
+});
+
+property({
+  cases: [1, 2] as const,
+  name: "reads ordinary non-thenable then getter in want() once through property()",
+  run: (id) => ({ id, then: 1, value: "ordinary" }),
+  spec: ["evidence.runtime.ordinary-then-getter-single-read"],
+  want: (id) => {
+    let n = 0;
+    return {
+      id,
+      get then(): number {
+        n += 1;
+        return n;
+      },
+      value: "ordinary",
+    };
+  },
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  cases: [
+    "want-top-then-first",
+    "want-top-bad-first",
+    "want-nested-then-with-sibling-bad",
+    "equal-actual-top-with-rejected-expected",
+    "equal-expected-top",
+  ] as const,
+  name: "preserves SyncOnlyError without invoking unrelated getters while suppressing data-descriptor rejections",
+  run: async (_world, mode) => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      let thenReads = 0;
+      let thenCalls = 0;
+      let badReads = 0;
+      const makeTopThenable = (badFirst: boolean): Record<string, unknown> => {
+        const obj: Record<string, unknown> = {};
+        const defineBad = (): void => {
+          Object.defineProperty(obj, "bad", {
+            enumerable: true,
+            get() {
+              badReads += 1;
+              throw new Error("unrelated getter boom");
+            },
+          });
+        };
+        const defineThen = (): void => {
+          Object.defineProperty(obj, "then", {
+            enumerable: true,
+            get() {
+              thenReads += 1;
+              return (_resolve: unknown, reject: (reason: unknown) => void) => {
+                thenCalls += 1;
+                reject(new Error("thenable rejection"));
+              };
+            },
+          });
+        };
+        if (badFirst) {
+          defineBad();
+          defineThen();
+        } else {
+          defineThen();
+          defineBad();
+        }
+        obj.nested = Promise.reject(new Error("nested data rejection"));
+        return obj;
+      };
+
+      let caught: unknown;
+      try {
+        if (mode === "want-top-then-first") {
+          assertSyncWantValue(makeTopThenable(false));
+        } else if (mode === "want-top-bad-first") {
+          assertSyncWantValue(makeTopThenable(true));
+        } else if (mode === "want-nested-then-with-sibling-bad") {
+          assertSyncWantValue({
+            first: makeTopThenable(true),
+            get siblingBad(): number {
+              badReads += 1;
+              throw new Error("sibling getter boom");
+            },
+            trailing: Promise.reject(new Error("trailing data rejection")),
+          });
+        } else if (mode === "equal-actual-top-with-rejected-expected") {
+          assertEvidenceEqual(
+            makeTopThenable(false),
+            Promise.reject(new Error("expected top rejection"))
+          );
+        } else {
+          assertEvidenceEqual({ ok: true }, makeTopThenable(true));
+        }
+      } catch (err) {
+        caught = err;
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+      return {
+        badReads,
+        isSyncOnlyError: caught instanceof SyncOnlyError,
+        message: caught instanceof Error ? caught.message : "",
+        mode,
+        thenCalls,
+        thenReads,
+        unhandledCount: unhandled.length,
+      };
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  },
+  spec: ["evidence.runtime.async-invalid-skip-unrelated-getters"],
+  want: (mode) => ({
+    badReads: 0,
+    isSyncOnlyError: true,
+    message:
+      mode === "equal-actual-top-with-rejected-expected"
+        ? "run() must be synchronous"
+        : "want() must be synchronous",
+    mode,
+    thenCalls: 1,
+    thenReads: 1,
+    unhandledCount: 0,
   }),
 });

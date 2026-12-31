@@ -2,7 +2,7 @@ import * as fc from "fast-check";
 import { afterAll, test } from "vitest";
 import { arb } from "./arb.js";
 import { enterBoundary, getController, leaveBoundary } from "./boundary-store.js";
-import { SyncOnlyError, assertEvidenceEqual, isPromiseLike, prepareCase, sameFiniteInput, stableKey, suppressRejection } from "./compare.js";
+import { SyncOnlyError, assertEvidenceEqual, assertSyncWantValue, isPromiseLike, prepareCase, sameFiniteInput, stableKey, suppressRejection } from "./compare.js";
 import { validateHeader } from "./types.js";
 const MIN_DISTINCT = 20;
 const SCENARIO_RUNS = 20;
@@ -311,7 +311,7 @@ const runScenario = (options) => {
             }
             const singleRun = options.run;
             const singleWant = options.want;
-            const expected = singleWant();
+            const expected = assertSyncWantValue(singleWant());
             assertEvidenceEqual(await awaitWithSignal(singleRun(world, signal), signal), expected);
         }
         finally {
