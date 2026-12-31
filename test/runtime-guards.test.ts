@@ -6,7 +6,15 @@ import { stripVTControlCharacters } from "node:util";
 import { beforeAll, describe } from "vitest";
 
 import { enterBoundary, getController, leaveBoundary } from "../src/boundary-store.js";
-import { assertEvidenceEqual, assertValidEvidence, deepClone, prepareCase, stableKey } from "../src/compare.js";
+import {
+  SyncOnlyError,
+  assertEvidenceEqual,
+  assertSyncWantValue,
+  assertValidEvidence,
+  deepClone,
+  prepareCase,
+  stableKey,
+} from "../src/compare.js";
 import { mintRuntimeBoundary } from "../src/harness.js";
 import type { ValidSpec } from "../src/harness.js";
 import { arb, property, scenario } from "../src/index.js";
@@ -3105,4 +3113,113 @@ property({
       value: "ordinary",
     };
   },
+});
+
+scenario({
+  boundary: lifecycleCheckBoundary,
+  cases: [
+    "want-top-then-first",
+    "want-top-bad-first",
+    "want-nested-then-with-sibling-bad",
+    "equal-actual-top-with-rejected-expected",
+    "equal-expected-top",
+  ] as const,
+  name: "preserves SyncOnlyError without invoking unrelated getters while suppressing data-descriptor rejections",
+  run: async (_world, mode) => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      let thenReads = 0;
+      let thenCalls = 0;
+      let badReads = 0;
+      const makeTopThenable = (badFirst: boolean): Record<string, unknown> => {
+        const obj: Record<string, unknown> = {};
+        const defineBad = (): void => {
+          Object.defineProperty(obj, "bad", {
+            enumerable: true,
+            get() {
+              badReads += 1;
+              throw new Error("unrelated getter boom");
+            },
+          });
+        };
+        const defineThen = (): void => {
+          Object.defineProperty(obj, "then", {
+            enumerable: true,
+            get() {
+              thenReads += 1;
+              return (_resolve: unknown, reject: (reason: unknown) => void) => {
+                thenCalls += 1;
+                reject(new Error("thenable rejection"));
+              };
+            },
+          });
+        };
+        if (badFirst) {
+          defineBad();
+          defineThen();
+        } else {
+          defineThen();
+          defineBad();
+        }
+        obj.nested = Promise.reject(new Error("nested data rejection"));
+        return obj;
+      };
+
+      let caught: unknown;
+      try {
+        if (mode === "want-top-then-first") {
+          assertSyncWantValue(makeTopThenable(false));
+        } else if (mode === "want-top-bad-first") {
+          assertSyncWantValue(makeTopThenable(true));
+        } else if (mode === "want-nested-then-with-sibling-bad") {
+          assertSyncWantValue({
+            first: makeTopThenable(true),
+            get siblingBad(): number {
+              badReads += 1;
+              throw new Error("sibling getter boom");
+            },
+            trailing: Promise.reject(new Error("trailing data rejection")),
+          });
+        } else if (mode === "equal-actual-top-with-rejected-expected") {
+          assertEvidenceEqual(
+            makeTopThenable(false),
+            Promise.reject(new Error("expected top rejection"))
+          );
+        } else {
+          assertEvidenceEqual({ ok: true }, makeTopThenable(true));
+        }
+      } catch (err) {
+        caught = err;
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+      return {
+        badReads,
+        isSyncOnlyError: caught instanceof SyncOnlyError,
+        message: caught instanceof Error ? caught.message : "",
+        mode,
+        thenCalls,
+        thenReads,
+        unhandledCount: unhandled.length,
+      };
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  },
+  spec: ["evidence.runtime.async-invalid-skip-unrelated-getters"],
+  want: (mode) => ({
+    badReads: 0,
+    isSyncOnlyError: true,
+    message:
+      mode === "equal-actual-top-with-rejected-expected"
+        ? "run() must be synchronous"
+        : "want() must be synchronous",
+    mode,
+    thenCalls: 1,
+    thenReads: 1,
+    unhandledCount: 0,
+  }),
 });

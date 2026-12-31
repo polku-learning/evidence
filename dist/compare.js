@@ -130,7 +130,7 @@ const getNonGetterThenMethod = (v) => {
     }
     return undefined;
 };
-const suppressKnownThenables = (root) => {
+const suppressKnownThenables = (root, alreadySuppressed) => {
     const seen = new WeakSet();
     const walk = (value) => {
         if (value === null || (typeof value !== "object" && typeof value !== "function"))
@@ -138,12 +138,14 @@ const suppressKnownThenables = (root) => {
         if (seen.has(value))
             return;
         seen.add(value);
-        const then = getNonGetterThenMethod(value);
-        if (then !== undefined) {
-            suppressRejectionWithThen(value, then);
-        }
-        else if (types.isPromise(value)) {
-            suppressRejectionWithThen(value, Promise.prototype.then);
+        if (!alreadySuppressed?.has(value)) {
+            const then = getNonGetterThenMethod(value);
+            if (then !== undefined) {
+                suppressRejectionWithThen(value, then);
+            }
+            else if (types.isPromise(value)) {
+                suppressRejectionWithThen(value, Promise.prototype.then);
+            }
         }
         try {
             if (types.isMap(value)) {
@@ -208,7 +210,7 @@ export const assertValidEvidence = (v, phase) => {
         const then = getThenMethod(v);
         if (then !== undefined) {
             suppressRejectionWithThen(v, then);
-            containsNestedThenable(v);
+            suppressKnownThenables(v, new WeakSet([v]));
             throw new SyncOnlyError(phase === "want" ? "want() must be synchronous" : "run() must be synchronous");
         }
         assertValidEvidenceShape(v, phase);
@@ -649,8 +651,10 @@ const collectDiffs = (actual, expected, path, out, seen = new WeakMap()) => {
 };
 const observeEvidence = (root) => {
     const seen = new WeakMap();
+    const suppressed = new WeakSet();
     let isThenable = false;
     let hasNestedThenable = false;
+    const isAsyncInvalid = () => isThenable || hasNestedThenable;
     const markThenable = (value, then) => {
         if (value === root) {
             isThenable = true;
@@ -658,29 +662,55 @@ const observeEvidence = (root) => {
         else {
             hasNestedThenable = true;
         }
-        suppressRejectionWithThen(value, then);
+        if (!suppressed.has(value)) {
+            suppressed.add(value);
+            suppressRejectionWithThen(value, then);
+        }
     };
-    const checkInheritedThen = (value) => {
-        if (!Object.hasOwn(value, "then") && "then" in value) {
+    const inspectOwnOrInheritedThen = (value) => {
+        if (Object.hasOwn(value, "then")) {
+            const desc = Object.getOwnPropertyDescriptor(value, "then");
+            const raw = desc
+                ? "value" in desc
+                    ? desc.value
+                    : desc.get
+                        ? desc.get.call(value)
+                        : undefined
+                : undefined;
+            if (typeof raw === "function") {
+                markThenable(value, raw);
+                return { isThenable: true };
+            }
+            return { hasOwnThen: true, isThenable: false, ownThenRaw: raw };
+        }
+        if ("then" in value) {
             const then = value.then;
             if (typeof then === "function") {
                 markThenable(value, then);
+                return { isThenable: true };
             }
         }
+        return { hasOwnThen: false, isThenable: false, ownThenRaw: undefined };
     };
-    const materializeOwnProps = (value, copy, skipLength) => {
-        checkInheritedThen(value);
+    const materializeOwnProps = (value, copy, skipLength, thenInfo) => {
         for (const key of Reflect.ownKeys(value)) {
+            if (isAsyncInvalid())
+                return;
             if (skipLength && key === "length")
                 continue;
             const desc = Object.getOwnPropertyDescriptor(value, key);
             if (!desc)
                 continue;
-            const raw = "value" in desc ? desc.value : desc.get ? desc.get.call(value) : undefined;
-            if (key === "then" && typeof raw === "function") {
-                markThenable(value, raw);
-            }
+            const raw = key === "then" && thenInfo.hasOwnThen
+                ? thenInfo.ownThenRaw
+                : "value" in desc
+                    ? desc.value
+                    : desc.get
+                        ? desc.get.call(value)
+                        : undefined;
             const observed = walk(raw);
+            if (isAsyncInvalid())
+                return;
             Object.defineProperty(copy, key, {
                 configurable: desc.configurable,
                 enumerable: desc.enumerable,
@@ -690,6 +720,8 @@ const observeEvidence = (root) => {
         }
     };
     const walk = (value) => {
+        if (isAsyncInvalid())
+            return value;
         if (value === null || (typeof value !== "object" && typeof value !== "function"))
             return value;
         if (seen.has(value))
@@ -699,8 +731,11 @@ const observeEvidence = (root) => {
             const then = getThenMethod(value);
             if (then !== undefined) {
                 markThenable(value, then);
+                return value;
             }
             for (const key of Reflect.ownKeys(value)) {
+                if (isAsyncInvalid())
+                    return value;
                 const desc = Object.getOwnPropertyDescriptor(value, key);
                 if (desc && "value" in desc)
                     walk(desc.value);
@@ -710,23 +745,43 @@ const observeEvidence = (root) => {
         if (Array.isArray(value)) {
             const copy = new Array(value.length);
             seen.set(value, copy);
-            materializeOwnProps(value, copy, true);
+            const thenInfo = inspectOwnOrInheritedThen(value);
+            if (thenInfo.isThenable)
+                return copy;
+            materializeOwnProps(value, copy, true, thenInfo);
             return copy;
         }
         if (types.isMap(value)) {
             const copy = new Map();
             seen.set(value, copy);
-            for (const [k, v] of Map.prototype.entries.call(value))
-                copy.set(walk(k), walk(v));
-            materializeOwnProps(value, copy, false);
+            const thenInfo = inspectOwnOrInheritedThen(value);
+            if (thenInfo.isThenable)
+                return copy;
+            for (const [k, v] of Map.prototype.entries.call(value)) {
+                const ok = walk(k);
+                if (isAsyncInvalid())
+                    return copy;
+                const ov = walk(v);
+                if (isAsyncInvalid())
+                    return copy;
+                copy.set(ok, ov);
+            }
+            materializeOwnProps(value, copy, false, thenInfo);
             return copy;
         }
         if (types.isSet(value)) {
             const copy = new Set();
             seen.set(value, copy);
-            for (const item of Set.prototype.values.call(value))
-                copy.add(walk(item));
-            materializeOwnProps(value, copy, false);
+            const thenInfo = inspectOwnOrInheritedThen(value);
+            if (thenInfo.isThenable)
+                return copy;
+            for (const item of Set.prototype.values.call(value)) {
+                const oi = walk(item);
+                if (isAsyncInvalid())
+                    return copy;
+                copy.add(oi);
+            }
+            materializeOwnProps(value, copy, false, thenInfo);
             return copy;
         }
         if (!isPlainObject(value)) {
@@ -734,8 +789,11 @@ const observeEvidence = (root) => {
             const then = getThenMethod(value);
             if (then !== undefined) {
                 markThenable(value, then);
+                return value;
             }
             for (const key of Reflect.ownKeys(value)) {
+                if (isAsyncInvalid())
+                    return value;
                 const desc = Object.getOwnPropertyDescriptor(value, key);
                 if (desc && "value" in desc)
                     walk(desc.value);
@@ -744,10 +802,16 @@ const observeEvidence = (root) => {
         }
         const copy = Object.create(Object.getPrototypeOf(value));
         seen.set(value, copy);
-        materializeOwnProps(value, copy, false);
+        const thenInfo = inspectOwnOrInheritedThen(value);
+        if (thenInfo.isThenable)
+            return copy;
+        materializeOwnProps(value, copy, false, thenInfo);
         return copy;
     };
     const value = walk(root);
+    if (isAsyncInvalid()) {
+        suppressKnownThenables(root, suppressed);
+    }
     return { hasNestedThenable, isThenable, value };
 };
 export const assertEvidenceEqual = (actual, expected, input) => {
@@ -760,6 +824,10 @@ export const assertEvidenceEqual = (actual, expected, input) => {
         suppressKnownThenables(expected);
         throw err;
     }
+    if (actualObserved.isThenable || actualObserved.hasNestedThenable) {
+        suppressKnownThenables(expected);
+        throw new SyncOnlyError("run() must be synchronous");
+    }
     let expectedObserved;
     try {
         expectedObserved = observeEvidence(expected);
@@ -767,9 +835,6 @@ export const assertEvidenceEqual = (actual, expected, input) => {
     catch (err) {
         suppressKnownThenables(expected);
         throw err;
-    }
-    if (actualObserved.isThenable || actualObserved.hasNestedThenable) {
-        throw new SyncOnlyError("run() must be synchronous");
     }
     assertValidNonThenableShape(actualObserved.value, "run");
     if (expectedObserved.isThenable || expectedObserved.hasNestedThenable) {
