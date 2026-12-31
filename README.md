@@ -62,6 +62,8 @@ property({
 });
 ```
 
+For values whose internal slots cannot be cloned by this boundary, keep `cases` (or generated inputs) as plain data and reconstruct the value inside the callback. For example, with host-provided native or polyfilled `Temporal`, a case `{ at: "2027-02-01T10:00:00Z", expected: 1801476000000 }` uses `run: ({ at }) => ({ epoch: Temporal.Instant.from(at).epochMilliseconds })` and `want: ({ expected }) => ({ epoch: expected })`. For date-only inputs, pass an ISO date string and use `Temporal.PlainDate.from(date)` inside the callback in the same way.
+
 When every member of a known finite registry or Cartesian product must be checked, use `cases` regardless of its size. `arb.constantFrom(...values)` samples values, and `arb.tuple` does not guarantee every combination. For example, `arb.tuple(arb.constantFrom("a", "b", "c", "d"), arb.boolean())` has only eight distinct inputs, so it cannot satisfy the 20-distinct-input requirement. Enumerate the eight pairs as `cases` instead. Use `arb` when generated sampling is the intended contract.
 
 ### Synchronous `property` with `arb`, `seed`, and `timeout`
