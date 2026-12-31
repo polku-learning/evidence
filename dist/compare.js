@@ -64,10 +64,24 @@ const containsOpaqueInstance = (root) => {
     };
     return walk(root);
 };
+const parseArrayIndexKey = (key, length) => {
+    if (typeof key !== "string")
+        return undefined;
+    const idx = Number(key);
+    return Number.isInteger(idx) && idx >= 0 && idx < length && idx < 0xffffffff && String(idx) === key
+        ? idx
+        : undefined;
+};
+const getDenseArrayPrefixLength = (arr) => {
+    let i = 0;
+    while (i < arr.length && Object.hasOwn(arr, i)) {
+        i += 1;
+    }
+    return i;
+};
 const hasObservedElement = (arr) => {
     for (const key of Object.keys(arr)) {
-        const idx = Number(key);
-        if (Number.isInteger(idx) && idx >= 0 && idx < arr.length && idx < 0xffffffff && String(idx) === key) {
+        if (parseArrayIndexKey(key, arr.length) !== undefined) {
             return true;
         }
     }
@@ -981,15 +995,29 @@ const observeEvidence = (root) => {
         }
         return { hasOwnThen: false, isThenable: false, ownThenRaw: undefined };
     };
-    const materializeOwnProps = (value, copy, skipLength, thenInfo) => {
+    const materializeOwnProps = (value, copy, isArray, thenInfo) => {
+        const arrayLength = isArray ? value.length : 0;
+        let densePrefixLength;
         for (const key of Reflect.ownKeys(value)) {
             if (isAsyncInvalid())
                 return;
-            if (skipLength && key === "length")
+            if (isArray && key === "length")
                 continue;
             const desc = Object.getOwnPropertyDescriptor(value, key);
-            if (!desc || (!("value" in desc) && !desc.enumerable))
+            if (!desc)
                 continue;
+            if (!("value" in desc) && !desc.enumerable) {
+                let observeHiddenAccessor = key === Symbol.toStringTag;
+                if (!observeHiddenAccessor && isArray) {
+                    const idx = parseArrayIndexKey(key, arrayLength);
+                    if (idx !== undefined) {
+                        densePrefixLength ??= getDenseArrayPrefixLength(value);
+                        observeHiddenAccessor = idx < densePrefixLength;
+                    }
+                }
+                if (!observeHiddenAccessor)
+                    continue;
+            }
             const raw = key === "then" && thenInfo.hasOwnThen
                 ? thenInfo.ownThenRaw
                 : "value" in desc

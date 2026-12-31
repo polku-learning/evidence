@@ -407,3 +407,198 @@ describe("public property() and scenario() single-read verification for collecti
     expect(scenarioThenReads).toBe(6);
   });
 });
+
+describe("materializeObserved narrow non-enumerable tag and array-index observation", () => {
+  it("reads own non-enumerable Symbol.toStringTag getters once on Array, Map, Set, and plain objects", () => {
+    const factories: readonly [string, () => object][] = [
+      ["Array", () => [1]],
+      ["Map", () => new Map([["k", 1]])],
+      ["Set", () => new Set([1])],
+      ["PlainObject", () => ({ k: 1 })],
+    ];
+
+    for (const [, create] of factories) {
+      let diffReads = 0;
+      const a = attachThrowingNonEnumerableGetters(create());
+      const b = attachThrowingNonEnumerableGetters(create());
+      Object.defineProperty(a, Symbol.toStringTag, {
+        configurable: true,
+        enumerable: false,
+        get() {
+          diffReads += 1;
+          return "A";
+        },
+      });
+      Object.defineProperty(b, Symbol.toStringTag, {
+        configurable: true,
+        enumerable: false,
+        get() {
+          diffReads += 1;
+          return "B";
+        },
+      });
+      const bSnapshot = assertSyncWantValue(b);
+      expect(diffReads).toBe(1);
+      expect(() => assertEvidenceEqual(a, bSnapshot)).toThrow(/Evidence mismatch/);
+      expect(diffReads).toBe(2);
+
+      let sameReads = 0;
+      const c = attachThrowingNonEnumerableGetters(create());
+      const d = attachThrowingNonEnumerableGetters(create());
+      Object.defineProperty(c, Symbol.toStringTag, {
+        configurable: true,
+        enumerable: false,
+        get() {
+          sameReads += 1;
+          return "A";
+        },
+      });
+      Object.defineProperty(d, Symbol.toStringTag, {
+        configurable: true,
+        enumerable: false,
+        get() {
+          sameReads += 1;
+          return "A";
+        },
+      });
+      const dSnapshot = assertSyncWantValue(d);
+      expect(sameReads).toBe(1);
+      assertEvidenceEqual(c, dSnapshot);
+      expect(sameReads).toBe(2);
+
+      // Non-string Symbol.toStringTag values are ignored by Object.prototype.toString (native parity).
+      let nonStringReads = 0;
+      const e = create();
+      const f = create();
+      Object.defineProperty(e, Symbol.toStringTag, {
+        configurable: true,
+        enumerable: false,
+        get() {
+          nonStringReads += 1;
+          return 123;
+        },
+      });
+      Object.defineProperty(f, Symbol.toStringTag, {
+        configurable: true,
+        enumerable: false,
+        get() {
+          nonStringReads += 1;
+          return 456;
+        },
+      });
+      assertEvidenceEqual(e, f);
+      expect(nonStringReads).toBe(2);
+    }
+  });
+
+  it("reads own non-enumerable dense Array index accessors once and skips sparse/non-index hidden getters", () => {
+    let diffReads = 0;
+    const actualDiff = [9];
+    const expectedDiff = [9];
+    Object.defineProperty(actualDiff, "0", {
+      configurable: true,
+      enumerable: false,
+      get() {
+        diffReads += 1;
+        return 1;
+      },
+    });
+    Object.defineProperty(expectedDiff, "0", {
+      configurable: true,
+      enumerable: false,
+      get() {
+        diffReads += 1;
+        return 2;
+      },
+    });
+    attachThrowingNonEnumerableGetters(actualDiff);
+    attachThrowingNonEnumerableGetters(expectedDiff);
+
+    const expectedSnapshot = assertSyncWantValue({ items: expectedDiff });
+    expect(diffReads).toBe(1);
+    expect(() => assertEvidenceEqual({ items: actualDiff }, expectedSnapshot)).toThrow(/Evidence mismatch/);
+    expect(diffReads).toBe(2);
+
+    let sameReads = 0;
+    const actualSame = [9];
+    const expectedSame = [9];
+    Object.defineProperty(actualSame, "0", {
+      configurable: true,
+      enumerable: false,
+      get() {
+        sameReads += 1;
+        return 1;
+      },
+    });
+    Object.defineProperty(expectedSame, "0", {
+      configurable: true,
+      enumerable: false,
+      get() {
+        sameReads += 1;
+        return 1;
+      },
+    });
+    const sameSnapshot = assertSyncWantValue({ items: expectedSame });
+    expect(sameReads).toBe(1);
+    assertEvidenceEqual({ items: actualSame }, sameSnapshot);
+    expect(sameReads).toBe(2);
+
+    // Native parity: non-enumerable dense index 0 matches plain [1] and rejects [2].
+    let plainReads = 0;
+    const hiddenZero = [9];
+    Object.defineProperty(hiddenZero, "0", {
+      configurable: true,
+      enumerable: false,
+      get() {
+        plainReads += 1;
+        return 1;
+      },
+    });
+    assertEvidenceEqual({ items: hiddenZero }, { items: [1] });
+    expect(plainReads).toBe(1);
+    expect(() => assertEvidenceEqual({ items: hiddenZero }, { items: [2] })).toThrow(/Evidence mismatch/);
+    expect(plainReads).toBe(2);
+
+    // Native parity: non-enumerable index getter after a sparse hole is not read by isDeepStrictEqual.
+    const sparseA = new Array<number>(2);
+    const sparseB = new Array<number>(2);
+    Object.defineProperty(sparseA, "1", {
+      configurable: true,
+      enumerable: false,
+      get() {
+        throw new Error("sparse post-hole non-enumerable index getter must not be invoked");
+      },
+    });
+    Object.defineProperty(sparseB, "1", {
+      configurable: true,
+      enumerable: false,
+      get() {
+        throw new Error("sparse post-hole non-enumerable index getter must not be invoked");
+      },
+    });
+    assertEvidenceEqual({ items: sparseA }, { items: sparseB });
+  });
+
+  it("rejects thenables returned from observed non-enumerable tag or dense array index getters", () => {
+    const pending = new Promise<never>(() => {});
+    const tagged = [1];
+    Object.defineProperty(tagged, Symbol.toStringTag, {
+      configurable: true,
+      enumerable: false,
+      get() {
+        return pending;
+      },
+    });
+    expect(() => assertSyncWantValue(tagged)).toThrow(SyncOnlyError);
+
+    const indexed = [9];
+    Object.defineProperty(indexed, "0", {
+      configurable: true,
+      enumerable: false,
+      get() {
+        return pending;
+      },
+    });
+    expect(() => assertSyncWantValue({ items: indexed })).toThrow(SyncOnlyError);
+  });
+});

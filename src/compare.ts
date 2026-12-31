@@ -71,10 +71,25 @@ const containsOpaqueInstance = (root: unknown): boolean => {
   };
   return walk(root);
 };
+const parseArrayIndexKey = (key: PropertyKey, length: number): number | undefined => {
+  if (typeof key !== "string") return undefined;
+  const idx = Number(key);
+  return Number.isInteger(idx) && idx >= 0 && idx < length && idx < 0xffffffff && String(idx) === key
+    ? idx
+    : undefined;
+};
+
+const getDenseArrayPrefixLength = (arr: readonly unknown[]): number => {
+  let i = 0;
+  while (i < arr.length && Object.hasOwn(arr, i)) {
+    i += 1;
+  }
+  return i;
+};
+
 const hasObservedElement = (arr: readonly unknown[]): boolean => {
   for (const key of Object.keys(arr)) {
-    const idx = Number(key);
-    if (Number.isInteger(idx) && idx >= 0 && idx < arr.length && idx < 0xffffffff && String(idx) === key) {
+    if (parseArrayIndexKey(key, arr.length) !== undefined) {
       return true;
     }
   }
@@ -1081,14 +1096,27 @@ const observeEvidence = (root: unknown): ObservedEvidence => {
   const materializeOwnProps = (
     value: object,
     copy: object,
-    skipLength: boolean,
+    isArray: boolean,
     thenInfo: { readonly hasOwnThen: boolean; readonly ownThenRaw: unknown }
   ): void => {
+    const arrayLength = isArray ? (value as readonly unknown[]).length : 0;
+    let densePrefixLength: number | undefined;
     for (const key of Reflect.ownKeys(value)) {
       if (isAsyncInvalid()) return;
-      if (skipLength && key === "length") continue;
+      if (isArray && key === "length") continue;
       const desc = Object.getOwnPropertyDescriptor(value, key);
-      if (!desc || (!("value" in desc) && !desc.enumerable)) continue;
+      if (!desc) continue;
+      if (!("value" in desc) && !desc.enumerable) {
+        let observeHiddenAccessor = key === Symbol.toStringTag;
+        if (!observeHiddenAccessor && isArray) {
+          const idx = parseArrayIndexKey(key, arrayLength);
+          if (idx !== undefined) {
+            densePrefixLength ??= getDenseArrayPrefixLength(value as readonly unknown[]);
+            observeHiddenAccessor = idx < densePrefixLength;
+          }
+        }
+        if (!observeHiddenAccessor) continue;
+      }
       const raw =
         key === "then" && thenInfo.hasOwnThen
           ? thenInfo.ownThenRaw
