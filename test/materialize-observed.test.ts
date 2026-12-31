@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { SyncOnlyError, assertEvidenceEqual } from "../src/compare.js";
+import { SyncOnlyError, assertEvidenceEqual, assertSyncWantValue } from "../src/compare.js";
+import { mintRuntimeBoundary } from "../src/harness.js";
+import { property, scenario } from "../src/index.js";
 
 class MyArray<T> extends Array<T> {}
 class MyMap<K, V> extends Map<K, V> {}
@@ -154,5 +156,254 @@ describe("materializeObserved non-enumerable own property descriptors", () => {
         { value: 1 }
       )
     ).toThrow(SyncOnlyError);
+  });
+});
+
+class TaggedArray<T> extends Array<T> {
+  #tag: string;
+  constructor(tag: string, ...items: T[]) {
+    super(...items);
+    this.#tag = tag;
+  }
+  get [Symbol.toStringTag](): string {
+    return this.#tag;
+  }
+}
+
+class TaggedMap<K, V> extends Map<K, V> {
+  #tag: string;
+  constructor(tag: string, entries?: readonly (readonly [K, V])[] | null) {
+    super(entries);
+    this.#tag = tag;
+  }
+  get [Symbol.toStringTag](): string {
+    return this.#tag;
+  }
+}
+
+class TaggedSet<T> extends Set<T> {
+  #tag: string;
+  constructor(tag: string, values?: readonly T[] | null) {
+    super(values);
+    this.#tag = tag;
+  }
+  get [Symbol.toStringTag](): string {
+    return this.#tag;
+  }
+}
+
+describe("materializeObserved private-field inherited getters on collection subclasses (#145)", () => {
+  it("accepts matching Array/Map/Set subclasses with private-field Symbol.toStringTag getters and rejects mismatches", () => {
+    assertEvidenceEqual({ a: new TaggedArray("ActualArray", 1, 2) }, { a: new TaggedArray("ActualArray", 1, 2) });
+    assertEvidenceEqual({ a: new TaggedMap("ActualMap", [["x", 1]]) }, { a: new TaggedMap("ActualMap", [["x", 1]]) });
+    assertEvidenceEqual({ a: new TaggedSet("ActualSet", [1, 2]) }, { a: new TaggedSet("ActualSet", [1, 2]) });
+
+    // Differing private-backed tags on the same subclass must still reject without throwing TypeError.
+    expect(() =>
+      assertEvidenceEqual({ a: new TaggedArray("TagA", 1, 2) }, { a: new TaggedArray("TagB", 1, 2) })
+    ).toThrow(/Evidence mismatch/);
+    expect(() =>
+      assertEvidenceEqual({ a: new TaggedMap("TagA", [["x", 1]]) }, { a: new TaggedMap("TagB", [["x", 1]]) })
+    ).toThrow(/Evidence mismatch/);
+    expect(() =>
+      assertEvidenceEqual({ a: new TaggedSet("TagA", [1, 2]) }, { a: new TaggedSet("TagB", [1, 2]) })
+    ).toThrow(/Evidence mismatch/);
+
+    // Subclass vs base container must still reject without throwing TypeError.
+    expect(() => assertEvidenceEqual({ a: new TaggedArray("ActualArray", 1, 2) }, { a: [1, 2] })).toThrow(
+      /Evidence mismatch/
+    );
+    expect(() =>
+      assertEvidenceEqual({ a: new TaggedMap("ActualMap", [["x", 1]]) }, { a: new Map([["x", 1]]) })
+    ).toThrow(/Evidence mismatch/);
+    expect(() => assertEvidenceEqual({ a: new TaggedSet("ActualSet", [1, 2]) }, { a: new Set([1, 2]) })).toThrow(
+      /Evidence mismatch/
+    );
+  });
+
+  it("preserves single-read eager assertSyncWantValue snapshot semantics for private-field ordinary then getters", () => {
+    let arrayReads = 0;
+    class ThenArray<T> extends Array<T> {
+      #value = 7;
+      get then(): number {
+        arrayReads += 1;
+        return this.#value;
+      }
+    }
+    const expectedArr = new ThenArray(1, 2);
+    const actualArr = new ThenArray(1, 2);
+    const arrSnapshot = assertSyncWantValue({ value: expectedArr });
+    expect(arrayReads).toBe(1);
+    assertEvidenceEqual({ value: actualArr }, arrSnapshot);
+    expect(arrayReads).toBe(2);
+    expect(() => assertEvidenceEqual({ value: [1, 2] }, arrSnapshot)).toThrow(/Evidence mismatch/);
+    expect(arrayReads).toBe(2);
+
+    let mapReads = 0;
+    class ThenMap<K, V> extends Map<K, V> {
+      #value = 7;
+      get then(): number {
+        mapReads += 1;
+        return this.#value;
+      }
+    }
+    const expectedMap = new ThenMap([["one", 1]]);
+    const actualMap = new ThenMap([["one", 1]]);
+    const mapSnapshot = assertSyncWantValue({ value: expectedMap });
+    expect(mapReads).toBe(1);
+    assertEvidenceEqual({ value: actualMap }, mapSnapshot);
+    expect(mapReads).toBe(2);
+    expect(() => assertEvidenceEqual({ value: new Map([["one", 1]]) }, mapSnapshot)).toThrow(/Evidence mismatch/);
+    expect(mapReads).toBe(2);
+
+    let setReads = 0;
+    class ThenSet<T> extends Set<T> {
+      #value = 7;
+      get then(): number {
+        setReads += 1;
+        return this.#value;
+      }
+    }
+    const expectedSet = new ThenSet([1, 2]);
+    const actualSet = new ThenSet([1, 2]);
+    const setSnapshot = assertSyncWantValue({ value: expectedSet });
+    expect(setReads).toBe(1);
+    assertEvidenceEqual({ value: actualSet }, setSnapshot);
+    expect(setReads).toBe(2);
+    expect(() => assertEvidenceEqual({ value: new Set([1, 2]) }, setSnapshot)).toThrow(/Evidence mismatch/);
+    expect(setReads).toBe(2);
+  });
+
+  it("still rejects real thenable collection subclasses with private-field then getters", () => {
+    class AsyncArray<T> extends Array<T> {
+      #then = (resolve: (v: number) => void) => resolve(1);
+      get then(): (resolve: (v: number) => void) => void {
+        return this.#then;
+      }
+    }
+    class AsyncMap<K, V> extends Map<K, V> {
+      #then = (resolve: (v: number) => void) => resolve(1);
+      get then(): (resolve: (v: number) => void) => void {
+        return this.#then;
+      }
+    }
+    class AsyncSet<T> extends Set<T> {
+      #then = (resolve: (v: number) => void) => resolve(1);
+      get then(): (resolve: (v: number) => void) => void {
+        return this.#then;
+      }
+    }
+
+    expect(() => assertSyncWantValue({ value: new AsyncArray(1) })).toThrow(SyncOnlyError);
+    expect(() => assertSyncWantValue({ value: new AsyncMap([["a", 1]]) })).toThrow(SyncOnlyError);
+    expect(() => assertSyncWantValue({ value: new AsyncSet([1]) })).toThrow(SyncOnlyError);
+    expect(() => assertEvidenceEqual({ value: new AsyncMap([["a", 1]]) }, { value: new Map([["a", 1]]) })).toThrow(
+      SyncOnlyError
+    );
+  });
+});
+
+let propertyThenReads = 0;
+class PublicThenArray<T> extends Array<T> {
+  #value = 7;
+  get then(): number {
+    propertyThenReads += 1;
+    return this.#value;
+  }
+}
+class PublicThenMap<K, V> extends Map<K, V> {
+  #value = 7;
+  get then(): number {
+    propertyThenReads += 1;
+    return this.#value;
+  }
+}
+class PublicThenSet<T> extends Set<T> {
+  #value = 7;
+  get then(): number {
+    propertyThenReads += 1;
+    return this.#value;
+  }
+}
+
+property({
+  cases: [1, 2],
+  name: "accepts matching private-field tagged and ordinary-then collection subclasses through public property()",
+  run: (n) => ({
+    taggedArray: new TaggedArray("ActualArray", n, n + 1),
+    taggedMap: new TaggedMap("ActualMap", [["k", n]]),
+    taggedSet: new TaggedSet("ActualSet", [n]),
+    thenArray: new PublicThenArray(n),
+    thenMap: new PublicThenMap([["k", n]]),
+    thenSet: new PublicThenSet([n]),
+  }),
+  spec: ["evidence.compare.collection-subclass-private-getters.property"],
+  want: (n) => ({
+    taggedArray: new TaggedArray("ActualArray", n, n + 1),
+    taggedMap: new TaggedMap("ActualMap", [["k", n]]),
+    taggedSet: new TaggedSet("ActualSet", [n]),
+    thenArray: new PublicThenArray(n),
+    thenMap: new PublicThenMap([["k", n]]),
+    thenSet: new PublicThenSet([n]),
+  }),
+});
+
+let scenarioThenReads = 0;
+class ScenarioThenArray<T> extends Array<T> {
+  #value = 7;
+  get then(): number {
+    scenarioThenReads += 1;
+    return this.#value;
+  }
+}
+class ScenarioThenMap<K, V> extends Map<K, V> {
+  #value = 7;
+  get then(): number {
+    scenarioThenReads += 1;
+    return this.#value;
+  }
+}
+class ScenarioThenSet<T> extends Set<T> {
+  #value = 7;
+  get then(): number {
+    scenarioThenReads += 1;
+    return this.#value;
+  }
+}
+
+const subclassBoundary = mintRuntimeBoundary({
+  close: async () => {},
+  kind: "subclass-observation",
+  open: async () => ({ ready: true }),
+});
+
+scenario({
+  boundary: subclassBoundary,
+  name: "accepts matching private-field tagged and ordinary-then collection subclasses through public scenario()",
+  run: async () => ({
+    taggedArray: new TaggedArray("ActualArray", 1, 2),
+    taggedMap: new TaggedMap("ActualMap", [["x", 1]]),
+    taggedSet: new TaggedSet("ActualSet", [1, 2]),
+    thenArray: new ScenarioThenArray(1, 2),
+    thenMap: new ScenarioThenMap([["x", 1]]),
+    thenSet: new ScenarioThenSet([1, 2]),
+  }),
+  spec: ["evidence.compare.collection-subclass-private-getters.scenario"],
+  want: () => ({
+    taggedArray: new TaggedArray("ActualArray", 1, 2),
+    taggedMap: new TaggedMap("ActualMap", [["x", 1]]),
+    taggedSet: new TaggedSet("ActualSet", [1, 2]),
+    thenArray: new ScenarioThenArray(1, 2),
+    thenMap: new ScenarioThenMap([["x", 1]]),
+    thenSet: new ScenarioThenSet([1, 2]),
+  }),
+});
+
+describe("public property() and scenario() single-read verification for collection subclass then getters", () => {
+  it("read each ordinary inherited then getter once per source instance across property() and scenario()", () => {
+    // property(): 2 cases * 3 collection kinds * 2 sides (want + run) = 12 reads
+    expect(propertyThenReads).toBe(12);
+    // scenario(): 1 run * 3 collection kinds * 2 sides (want + run) = 6 reads
+    expect(scenarioThenReads).toBe(6);
   });
 });

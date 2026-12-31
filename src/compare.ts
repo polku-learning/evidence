@@ -949,6 +949,85 @@ interface ObservedEvidence {
   readonly hasNestedThenable: boolean;
 }
 
+const safeCollectionPrototypes = new WeakMap<object, WeakMap<object, object>>();
+const generatedSafeCollectionPrototypes = new WeakSet<object>();
+
+const getSafeConstructorName = (proto: object): string | undefined => {
+  const ctorDesc = Object.getOwnPropertyDescriptor(proto, "constructor");
+  if (!ctorDesc || !("value" in ctorDesc) || typeof ctorDesc.value !== "function") {
+    return undefined;
+  }
+  const nameDesc = Object.getOwnPropertyDescriptor(ctorDesc.value, "name");
+  return nameDesc && "value" in nameDesc && typeof nameDesc.value === "string" && nameDesc.value.length > 0
+    ? nameDesc.value
+    : undefined;
+};
+
+const getSafeCollectionPrototype = (origProto: object | null, baseProto: object): object | null => {
+  if (origProto === baseProto || origProto === null) return origProto;
+  if (generatedSafeCollectionPrototypes.has(origProto)) return origProto;
+  let byOrig = safeCollectionPrototypes.get(baseProto);
+  if (!byOrig) {
+    byOrig = new WeakMap<object, object>();
+    safeCollectionPrototypes.set(baseProto, byOrig);
+  }
+  let safeProto = byOrig.get(origProto);
+  if (!safeProto) {
+    safeProto = Object.create(baseProto) as object;
+    const ctor = function () {};
+    const ctorName = getSafeConstructorName(origProto);
+    if (ctorName !== undefined) {
+      Object.defineProperty(ctor, "name", { configurable: true, value: ctorName });
+    }
+    Object.defineProperty(safeProto, "constructor", {
+      configurable: true,
+      enumerable: false,
+      value: ctor,
+      writable: true,
+    });
+    generatedSafeCollectionPrototypes.add(safeProto);
+    byOrig.set(origProto, safeProto);
+  }
+  return safeProto;
+};
+
+const preserveSafeCollectionPrototype = (source: object, target: object, baseProto: object): void => {
+  const origProto = Object.getPrototypeOf(source) as object | null;
+  const safeProto = getSafeCollectionPrototype(origProto, baseProto);
+  if (safeProto !== baseProto) {
+    Object.setPrototypeOf(target, safeProto);
+  }
+};
+
+const hasInheritedToStringTagOverride = (origProto: object | null, baseProto: object): boolean => {
+  let cur = origProto;
+  while (cur !== null && cur !== baseProto && cur !== Object.prototype) {
+    if (Object.hasOwn(cur, Symbol.toStringTag)) return true;
+    cur = Object.getPrototypeOf(cur) as object | null;
+  }
+  return false;
+};
+
+const materializeInheritedToStringTag = (source: object, target: object, baseProto: object): void => {
+  const origProto = Object.getPrototypeOf(source) as object | null;
+  if (
+    origProto === baseProto ||
+    origProto === null ||
+    generatedSafeCollectionPrototypes.has(origProto) ||
+    Object.hasOwn(source, Symbol.toStringTag) ||
+    !hasInheritedToStringTagOverride(origProto, baseProto)
+  ) {
+    return;
+  }
+  const tag = (source as { [Symbol.toStringTag]?: unknown })[Symbol.toStringTag];
+  Object.defineProperty(target, Symbol.toStringTag, {
+    configurable: true,
+    enumerable: false,
+    value: typeof tag === "string" ? tag : undefined,
+    writable: true,
+  });
+};
+
 const observeEvidence = (root: unknown): ObservedEvidence => {
   const seen = new WeakMap<object, unknown>();
   const suppressed = new WeakSet<object>();
@@ -1049,16 +1128,18 @@ const observeEvidence = (root: unknown): ObservedEvidence => {
     }
     if (Array.isArray(value)) {
       const copy: unknown[] = new Array(value.length);
-      restorePrototype(value, copy, Array.prototype);
+      preserveSafeCollectionPrototype(value, copy, Array.prototype);
       seen.set(value, copy);
       const thenInfo = inspectOwnOrInheritedThen(value);
       if (thenInfo.isThenable) return copy;
       materializeOwnProps(value, copy, true, thenInfo);
+      if (isAsyncInvalid()) return copy;
+      materializeInheritedToStringTag(value, copy, Array.prototype);
       return copy;
     }
     if (types.isMap(value)) {
       const copy = new Map<unknown, unknown>();
-      restorePrototype(value, copy, Map.prototype);
+      preserveSafeCollectionPrototype(value, copy, Map.prototype);
       seen.set(value, copy);
       const thenInfo = inspectOwnOrInheritedThen(value);
       if (thenInfo.isThenable) return copy;
@@ -1070,11 +1151,13 @@ const observeEvidence = (root: unknown): ObservedEvidence => {
         Map.prototype.set.call(copy, ok, ov);
       }
       materializeOwnProps(value, copy, false, thenInfo);
+      if (isAsyncInvalid()) return copy;
+      materializeInheritedToStringTag(value, copy, Map.prototype);
       return copy;
     }
     if (types.isSet(value)) {
       const copy = new Set<unknown>();
-      restorePrototype(value, copy, Set.prototype);
+      preserveSafeCollectionPrototype(value, copy, Set.prototype);
       seen.set(value, copy);
       const thenInfo = inspectOwnOrInheritedThen(value);
       if (thenInfo.isThenable) return copy;
@@ -1084,6 +1167,8 @@ const observeEvidence = (root: unknown): ObservedEvidence => {
         Set.prototype.add.call(copy, oi);
       }
       materializeOwnProps(value, copy, false, thenInfo);
+      if (isAsyncInvalid()) return copy;
+      materializeInheritedToStringTag(value, copy, Set.prototype);
       return copy;
     }
     if (!isPlainObject(value)) {
