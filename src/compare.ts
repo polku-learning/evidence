@@ -881,7 +881,7 @@ export const stableKey = (v: unknown): string => {
       detachArrayBuffer(buffer);
     }
   }
-  return inspect(target, { compact: true, customInspect: false, depth: null, maxArrayLength: Infinity, maxStringLength: Infinity, sorted: true });
+  return inspect(target, { compact: true, customInspect: false, depth: null, maxArrayLength: Infinity, maxStringLength: Infinity, sorted: false });
 };
 
 const enterPair = (

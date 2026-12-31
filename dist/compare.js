@@ -797,7 +797,7 @@ export const stableKey = (v) => {
             detachArrayBuffer(buffer);
         }
     }
-    return inspect(target, { compact: true, customInspect: false, depth: null, maxArrayLength: Infinity, maxStringLength: Infinity, sorted: true });
+    return inspect(target, { compact: true, customInspect: false, depth: null, maxArrayLength: Infinity, maxStringLength: Infinity, sorted: false });
 };
 const enterPair = (seen, actual, expected) => {
     let expectedSet = seen.get(actual);
